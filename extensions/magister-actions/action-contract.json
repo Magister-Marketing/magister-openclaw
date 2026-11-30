@@ -5702,7 +5702,7 @@
       "action": "update_social_post",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Change one existing post's caption, media or time, naming the version magister_list_social_posts gave; media and time go in two calls. A draft changes at once; a scheduled or live post asks the user first. A live post takes a new caption only, and only on X, Facebook, LinkedIn, Pinterest, Google Business and YouTube.",
+      "description": "Change one existing post's caption, media or time, naming the version magister_list_social_posts gave; media and time go in two calls. The brand's Permissions decide whether it asks first (a draft usually changes at once, a scheduled or live post usually asks). A live post takes a new caption only, and only on X, Facebook, LinkedIn, Pinterest, Google Business and YouTube.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -5803,7 +5803,7 @@
       "action": "delete_social_post",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request approval to delete one draft, scheduled, failed or cancelled post, naming the version magister_list_social_posts gave. A published post cannot be deleted here.",
+      "description": "Delete one draft, scheduled, failed or cancelled post, naming the version magister_list_social_posts gave; the user is asked unless the brand's Permissions allow deletes. A published post cannot be deleted here.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -6769,6 +6769,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "af135108464bff7c120fe819bdd8aefe6e64456a2bcbb5a140fff228d4e5f8c9",
+  "registry_revision": "ff1098d983944bc316bfc643b36fb22aeda395fcc736864ff6a7b2389b15dbaf",
   "schema_version": 1
 }
