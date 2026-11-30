@@ -20,6 +20,7 @@ import {
   checkoutRepository,
   CI_DEFINITION_PATHS,
   detectPackageManager,
+  findPackageProjects,
   ensureRepoRoot,
   handleRepoCheckout,
   INSTALL_POLL_SECONDS,
@@ -435,6 +436,63 @@ describe("brokered checkout against a real repository", () => {
     });
     // The refusal must leave the user's work exactly as it was.
     expect(fs.readFileSync(path.join(repoDir, "README.md"), "utf8")).toBe("local edit\n");
+  });
+
+  it("lists the changes in a checkout the caller holds for it to check against its own", async () => {
+    const { repoDir } = upstreamAndCheckout();
+    await checkoutRepository(request({ session: "chat-a" }));
+    const page = path.join(repoDir, "pages", "automation");
+    fs.mkdirSync(page, { recursive: true });
+    fs.writeFileSync(path.join(page, "page.tsx"), "export default 1;\n");
+    fs.writeFileSync(path.join(repoDir, "README.md"), "edited\n");
+
+    // A later turn of the same chat (an approved plan task) checks out again.
+    // A file edit names no chat, so the refusal never says whose these are:
+    // it lists every path, and the chat carries on only if all are its own.
+    const refusal = await checkoutRepository(request({ session: "chat-a" })).then(
+      () => null,
+      (err: unknown) => err as CheckoutError,
+    );
+    expect(refusal).toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/uncommitted changes in 2 paths, and this chat holds it/),
+    });
+    expect(refusal?.message).not.toMatch(/own edits/);
+    expect(refusal?.userAction).toMatch(
+      /^Changed \(2 paths\): "README\.md", "pages\/automation\/page\.tsx"\. .*If every one of the 2 paths listed is one this chat created or edited.*do not ask the user.*magister_prepare_repo_commit/s,
+    );
+    expect(refusal?.userAction).toMatch(/If any is not, or fewer are listed, ask the user/);
+    // Whole, as the Gateway passes it on (it cuts the rest silently).
+    expect(refusal?.message.length).toBeLessThanOrEqual(300);
+    expect(refusal?.userAction?.length).toBeLessThanOrEqual(1000);
+    expect(fs.readFileSync(path.join(page, "page.tsx"), "utf8")).toBe("export default 1;\n");
+
+    // A name with ", " in it stays one quoted path, never two.
+    fs.writeFileSync(path.join(repoDir, "README.md, pages"), "x\n");
+    const tricky = await checkoutRepository(request({ session: "chat-a" })).then(
+      () => null,
+      (err: unknown) => err as CheckoutError,
+    );
+    expect(tricky?.userAction).toContain(
+      'Changed (3 paths): "README.md", "README.md, pages", "pages/automation/page.tsx".',
+    );
+    fs.rmSync(path.join(repoDir, "README.md, pages"));
+
+    // A list the Gateway could not pass on whole is never offered: a commit
+    // takes every change, so the chat must have seen each one.
+    for (let i = 0; i < 30; i += 1) {
+      fs.writeFileSync(path.join(repoDir, `generated-report-section-${i}.md`), "x\n");
+    }
+    await expect(checkoutRepository(request({ session: "chat-a" }))).rejects.toMatchObject({
+      statusCode: 409,
+      userAction: expect.stringMatching(/^Ask the user whether to keep or discard/),
+    });
+
+    // A call that names no chat cannot be placed: the person decides.
+    await expect(checkoutRepository(request())).rejects.toMatchObject({
+      statusCode: 409,
+      userAction: expect.stringMatching(/^Ask the user whether to keep or discard/),
+    });
   });
 
   it("discards dirty work only when the caller asks explicitly", async () => {
@@ -930,6 +988,9 @@ describe("two chats sharing one checkout", () => {
     });
     expect(refusal?.message).toContain(frozen.commit_sha.slice(0, 12));
     expect(refusal?.userAction).not.toContain("discard_local_changes=true");
+    // Chat B is still at work between preparing and pushing: a plan task
+    // waits for it, as for any chat at work there.
+    expect(refusal?.userAction).toMatch(/plan task.*waiting_for_repository true/s);
   });
 
   it("refuses chat A's discard, so chat B's prepared commit survives and still pushes", async () => {
@@ -953,9 +1014,15 @@ describe("two chats sharing one checkout", () => {
     await checkoutRepository(request({ session: "chat-a" }));
 
     // Clean, but chat A checked it out moments ago and is about to edit it.
+    // A plan task waits for it, and Magister continues the task later: nobody
+    // is asked to say when chat A is done.
+    const waits = expect.stringMatching(
+      /plan task.*waiting_for_repository true.*Magister continues the task/s,
+    );
     await expect(checkoutRepository(request({ session: "chat-b" }))).rejects.toMatchObject({
       statusCode: 409,
       message: expect.stringMatching(/another chat/i),
+      userAction: waits,
     });
 
     fs.writeFileSync(path.join(repoDir, "README.md"), "chat A's edit\n");
@@ -963,7 +1030,11 @@ describe("two chats sharing one checkout", () => {
     // explicit discard from chat B may take.
     await expect(
       prepareRepoCommit(prepare({ message: "Chat B", session: "chat-b" })),
-    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/another chat/i) });
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/another chat/i),
+      userAction: waits,
+    });
     await expect(
       checkoutRepository(request({ discard_local_changes: true, session: "chat-b" })),
     ).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/another chat/i) });
@@ -1161,9 +1232,11 @@ describe("two chats sharing one checkout", () => {
     );
     expect(refusal).toMatchObject({
       statusCode: 409,
-      message: expect.stringMatching(/another chat/i),
+      message: expect.stringMatching(/another chat.*has not worked there/i),
     });
     expect(refusal?.userAction).toContain("discard_local_changes=true");
+    // Abandoned work is the user's to decide: a plan task does not just wait.
+    expect(refusal?.userAction).not.toContain("waiting_for_repository");
 
     await expect(
       checkoutRepository(request({ discard_local_changes: true, session: "chat-b" })),
@@ -1233,6 +1306,79 @@ describe("two chats sharing one checkout", () => {
     await expect(
       checkoutRepository(request({ discard_local_changes: true, session: "chat-b" })),
     ).resolves.toMatchObject({ repo: "acme/site" });
+  });
+
+  it("never gives the hold back to a chat that pushes again after another chat checked out", async () => {
+    const { repoDir } = bareUpstreamAndCheckout();
+    const holder = () =>
+      JSON.parse(fs.readFileSync(path.join(repoDir, ".git", "magister-checkout.json"), "utf8"))
+        .holder?.session;
+    await checkoutRepository(request({ session: "chat-a" }));
+    fs.writeFileSync(path.join(repoDir, "a.md"), "chat A's edit\n");
+    const frozen = await prepareRepoCommit(prepare({ message: "Chat A", session: "chat-a" }));
+    const pushA = push({
+      commit_sha: frozen.commit_sha,
+      branch: "magister/feat",
+      session: "chat-a",
+    });
+    await pushRepoBranch(pushA);
+
+    // Pushed and clean, so chat B may take the checkout at once.
+    await checkoutRepository(request({ session: "chat-b", ref: "magister/feat" }));
+    expect(holder()).toBe("chat-b");
+    fs.writeFileSync(path.join(repoDir, "b.md"), "chat B's edit\n");
+
+    // A retry of chat A's push finds its commit there: it keeps no hold it
+    // lost, so chat B's edit never reads as chat A's.
+    await expect(pushRepoBranch(pushA)).resolves.toMatchObject({ status: "already_pushed" });
+    expect(holder()).toBe("chat-b");
+    await expect(checkoutRepository(request({ session: "chat-a" }))).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/another chat/i),
+    });
+  });
+
+  it("takes no hold with an install over work no chat is recorded for", async () => {
+    const { repoDir, root } = upstreamAndCheckout();
+    fakeLauncher(root);
+    const holder = () =>
+      JSON.parse(fs.readFileSync(path.join(repoDir, ".git", "magister-checkout.json"), "utf8"))
+        .holder?.session;
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), '{"lockfileVersion":3}');
+    git(repoDir, "add", "package-lock.json");
+    git(repoDir, "commit", "--quiet", "-m", "lockfile");
+    // An edit made by a call the host could not place: nobody holds the checkout.
+    fs.writeFileSync(path.join(repoDir, "unplaced.md"), "whose?\n");
+
+    try {
+      await expect(
+        installRepoDependencies({ ...install(), session: "chat-a" } as Parameters<
+          typeof installRepoDependencies
+        >[0]),
+      ).resolves.toMatchObject({ status: "installing" });
+    } finally {
+      await awaitRepositoryIdle("github", "acme/site");
+    }
+    expect(holder()).toBeUndefined();
+    // So chat A's refresh is not told the edit may be its own: the person decides.
+    await expect(checkoutRepository(request({ session: "chat-a" }))).rejects.toMatchObject({
+      statusCode: 409,
+      userAction: expect.stringMatching(/^Ask the user whether to keep or discard/),
+    });
+
+    // Over a clean tree an install takes the hold as before (a new lockfile,
+    // so it is not answered from the finished one).
+    fs.rmSync(path.join(repoDir, "unplaced.md"));
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), '{"lockfileVersion":3,"v":2}');
+    git(repoDir, "commit", "--quiet", "-am", "lockfile 2");
+    try {
+      await installRepoDependencies({ ...install(), session: "chat-a" } as Parameters<
+        typeof installRepoDependencies
+      >[0]);
+    } finally {
+      await awaitRepositoryIdle("github", "acme/site");
+    }
+    expect(holder()).toBe("chat-a");
   });
 
   it("keeps another chat's dependency install out while the holder works", async () => {
@@ -2370,10 +2516,15 @@ function fakeLauncher(
       "  --) shift; break;;",
       "  *) shift;;",
       "esac; done",
-      String.raw`printf '%s %s\n' "$P" "$*" >> "$LOG"`,
-      'REL="${W#$ROOT/}"; LAYER="$ROOT/.work/$REL"',
+      // A project's install runs with its directory as the workspace: the
+      // checkout is the nearest directory above it with a .git, as the
+      // supervisor finds it.
+      'C="$W"; while [ ! -d "$C/.git" ] && [ "$C" != "$ROOT" ]; do C="$(dirname "$C")"; done',
+      'PROJ="${W#"$C"}"; PROJ="${PROJ#/}"; [ -n "$PROJ" ] && PROJ="$PROJ/"',
+      'printf "%s %s%s\\n" "$P" "${PROJ:+[$PROJ] }" "$*" >> "$LOG"',
+      'REL="${C#$ROOT/}"; LAYER="$ROOT/.work/$REL"',
       'case "$P" in',
-      `  fetcher) ${options.fetchOutput ? `printf '%s' '${options.fetchOutput}';` : ""} mkdir -p "$LAYER/upper/node_modules"; echo x > "$LAYER/upper/node_modules/.installed"; exit ${options.fetchExit ?? 0};;`,
+      `  fetcher) ${options.fetchOutput ? `printf '%s' '${options.fetchOutput}';` : ""} mkdir -p "$LAYER/upper/\${PROJ}node_modules"; echo x > "$LAYER/upper/\${PROJ}node_modules/.installed"; exit ${options.fetchExit ?? 0};;`,
       `  tool) mkdir -p "$LAYER"; ${record}; exit 0;;`,
       // The real supervisor is root; this stand-in runs as the test user, so
       // it lifts the read-only owner directory a root-owned one stands for.
@@ -2440,9 +2591,53 @@ describe("choosing the package manager", () => {
       repo: "acme/site",
       provider: "github",
       mutation_context: undefined,
+      path: "",
     });
     expect(parseInstallRequest({ repo: "g/s/p", provider: "gitlab" }).provider).toBe("gitlab");
     expect(() => parseInstallRequest({ repo: "acme/site", token: "t" })).toThrow(/unknown fields/);
+  });
+
+  it("takes a package project's directory, case kept, and nothing outside the checkout", () => {
+    const parsed = (value: unknown) => parseInstallRequest({ repo: "acme/site", path: value }).path;
+    expect(parsed("webapp")).toBe("webapp");
+    expect(parsed("./Apps//Web/")).toBe("Apps/Web");
+    expect(parsed(".")).toBe("");
+    expect(parsed(undefined)).toBe("");
+    for (const bad of ["../other", "/etc", "apps/../../x", "a\nb", 7, "a/".repeat(10)]) {
+      expect(() => parsed(bad), String(bad)).toThrow(/inside the repository/);
+    }
+  });
+
+  it("finds the directories below the root that have their own lockfile", async () => {
+    const dir = scratch("magister-projects-");
+    const touch = (rel: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "");
+    };
+    touch("pnpm-lock.yaml");
+    touch("webapp/pnpm-lock.yaml");
+    touch("gateway/requirements.txt");
+    touch("tools/a/b/yarn.lock"); // depth 3: found
+    touch("tools/a/b/c/package-lock.json"); // depth 4: past the search
+    touch("webapp/node_modules/dep/package-lock.json"); // an installed tree
+    touch("docs/README.md");
+    fs.symlinkSync(path.join(dir, "webapp"), path.join(dir, "linked"));
+    // A project whose only lockfile is a link to a shared one.
+    touch("shared/requirements.txt");
+    fs.mkdirSync(path.join(dir, "worker"));
+    fs.symlinkSync(
+      path.join(dir, "shared", "requirements.txt"),
+      path.join(dir, "worker", "requirements.txt"),
+    );
+
+    // Shallowest first, so a cut list keeps the top-level apps.
+    expect(await findPackageProjects(dir)).toEqual([
+      "gateway",
+      "shared",
+      "webapp",
+      "worker",
+      "tools/a/b",
+    ]);
   });
 });
 
@@ -2477,6 +2672,169 @@ describe("installing dependencies", () => {
     expect(again.status).toBe("installed");
     expect(fs.readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
     await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("installs a package project below the root when asked, and says which others exist", async () => {
+    // 2026-11-23: our own repository's root lockfile installs only its root;
+    // the web app has its own, so the agent's web tests had no runner.
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    fs.mkdirSync(path.join(repoDir, "webapp"));
+    fs.writeFileSync(path.join(repoDir, "webapp", "package-lock.json"), '{"lockfileVersion":3}');
+    const log = fakeLauncher(root);
+
+    const atRoot = await settled(
+      () => installRepoDependencies(install()),
+      (r) => r.status !== "installing",
+    );
+    expect(atRoot.project).toBe(".");
+    expect(atRoot.other_projects).toEqual(["webapp"]);
+    expect(atRoot.warnings.join(" ")).toMatch(
+      /own lockfile and install separately: webapp\. Call again with path/,
+    );
+
+    const webapp = () => ({ ...install(), path: "webapp" });
+    const first = await installRepoDependencies(webapp());
+    expect(first.status).toBe("installing");
+    expect(first.manager).toBe("npm");
+    expect(first.project).toBe("webapp");
+    const done = await settled(
+      () => installRepoDependencies(webapp()),
+      (r) => r.status !== "installing",
+    );
+    expect(done.status).toBe("installed");
+    expect(done.other_projects).toEqual([]);
+    expect(done.warnings.join(" ")).not.toMatch(/install separately/);
+    expect(
+      fs.existsSync(path.join(workLayer(repoDir).upper, "webapp", "node_modules", ".installed")),
+    ).toBe(true);
+    // Both steps run with the project's directory as the sandbox workspace,
+    // so the rebuild's record names that directory and the plain command.
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n").slice(2);
+    expect(calls).toEqual([
+      "fetcher [webapp/] npm ci --no-audit --no-fund",
+      "tool [webapp/] npm rebuild",
+    ]);
+    // Each project keeps its own install: the root, then the project, then
+    // both again, start nothing (review of #2774: one record made them
+    // reinstall each other).
+    for (const call of [install(), webapp(), install(), webapp()]) {
+      expect((await installRepoDependencies(call)).status).toBe("installed");
+    }
+    expect(fs.readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("installs a project named through a link inside the checkout at its real directory", async () => {
+    // The overlay records the install under the real path; named by the link
+    // it never looked installed and started again on every call.
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), "{}");
+    fs.mkdirSync(path.join(repoDir, "packages", "app"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "packages", "app", "package-lock.json"), "{}");
+    fs.symlinkSync(path.join(repoDir, "packages", "app"), path.join(repoDir, "app"));
+    const log = fakeLauncher(root);
+    const app = () => ({ ...install(), path: "app" });
+
+    const first = await installRepoDependencies(app());
+    expect(first.project).toBe("packages/app");
+    const done = await settled(
+      () => installRepoDependencies(app()),
+      (r) => r.status !== "installing",
+    );
+    expect(done.status).toBe("installed");
+    expect((await installRepoDependencies(app())).status).toBe("installed");
+    expect(fs.readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("keeps the top-level projects when the list is cut, and says how many more", async () => {
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), "{}");
+    for (let i = 0; i < 14; i += 1) {
+      const dir = path.join(repoDir, "examples", `ex${String(i).padStart(2, "0")}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package-lock.json"), "{}");
+    }
+    fs.mkdirSync(path.join(repoDir, "webapp"));
+    fs.writeFileSync(path.join(repoDir, "webapp", "package-lock.json"), "{}");
+    fakeLauncher(root);
+
+    const receipt = await installRepoDependencies(install());
+    expect(receipt.other_projects[0]).toBe("webapp");
+    expect(receipt.other_projects).toHaveLength(12);
+    expect(receipt.warnings.join(" ")).toMatch(/and 3 more deeper down/);
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("keeps the root's install from a marker written before projects", async () => {
+    // Review of #2774: the first project install replaced the only record.
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), "{}");
+    fs.mkdirSync(path.join(repoDir, "webapp"));
+    fs.writeFileSync(path.join(repoDir, "webapp", "package-lock.json"), "{}");
+    const log = fakeLauncher(root);
+    await settled(
+      () => installRepoDependencies(install()),
+      (r) => r.status !== "installing",
+    );
+    // As the old code left it: one record, no project, no map.
+    const marker = readMarkerFile(repoDir);
+    const { project: _dropped, ...legacy } = marker.deps as Record<string, unknown>;
+    delete marker.installed_projects;
+    writeMarkerFile(repoDir, { ...marker, deps: legacy });
+
+    await settled(
+      () => installRepoDependencies({ ...install(), path: "webapp" }),
+      (r) => r.status !== "installing",
+    );
+    expect((await installRepoDependencies(install())).status).toBe("installed");
+    expect(fs.readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("reads a lockfile linked inside the checkout, never one linked out of it", async () => {
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.mkdirSync(path.join(repoDir, "requirements"));
+    fs.writeFileSync(path.join(repoDir, "requirements", "base.txt"), "pytest\n");
+    fs.symlinkSync(
+      path.join(repoDir, "requirements", "base.txt"),
+      path.join(repoDir, "requirements.txt"),
+    );
+    fakeLauncher(root);
+    expect((await installRepoDependencies(install())).manager).toBe("pip");
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("refuses a lockfile that is a link rather than read where it points", async () => {
+    const { repoDir, root } = upstreamAndCheckout();
+    const elsewhere = path.join(scratch("magister-lock-"), "package-lock.json");
+    fs.writeFileSync(elsewhere, "{}");
+    fs.symlinkSync(elsewhere, path.join(repoDir, "package-lock.json"));
+    const log = fakeLauncher(root);
+
+    await expect(installRepoDependencies(install())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("not a lockfile this machine will read"),
+    });
+    expect(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").toBe("");
+  });
+
+  it("refuses a project directory that is missing or leads out of the checkout", async () => {
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), "{}");
+    const outside = scratch("magister-outside-");
+    fs.writeFileSync(path.join(outside, "package-lock.json"), "{}");
+    fs.symlinkSync(outside, path.join(repoDir, "escape"));
+    const log = fakeLauncher(root);
+
+    for (const where of ["missing", "escape", "package-lock.json"]) {
+      await expect(
+        installRepoDependencies({ ...install(), path: where }),
+        where,
+      ).rejects.toMatchObject({ statusCode: 404 });
+    }
+    expect(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").toBe("");
   });
 
   it("reports a failed install once, then lets the next call retry", async () => {
