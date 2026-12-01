@@ -3527,6 +3527,28 @@
       "transport_modes": ["native_json"]
     },
     {
+      "capability_id": "treg",
+      "connection_slug": null,
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:treg", "call_integration_api"],
+      "minimum_native_action_registry_revision": "4ae03aa6e6ae504649f3c119ddd380529f1cfc644c3a992c6e3b4bb57f5c7abd",
+      "proxy_services": ["treg"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-treg",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "truelist",
       "connection_slug": null,
       "delegation_safe_tools": [],
@@ -4621,6 +4643,6 @@
     }
   ],
   "native_action_registry_revision": "4ae03aa6e6ae504649f3c119ddd380529f1cfc644c3a992c6e3b4bb57f5c7abd",
-  "registry_revision": "a82d2834ab477aa1069c1b09c3771d0c6cb2b0278642c54b35eda34c2115fb8f",
+  "registry_revision": "7597740c87fb15f99cb2e7d3a9f653493aff31407ef2c18aa07ad0acec217b81",
   "schema_version": 1
 }
