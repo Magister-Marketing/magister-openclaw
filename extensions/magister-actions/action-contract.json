@@ -5631,7 +5631,7 @@
       "action": "schedule_social_post",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request approval to schedule an existing draft at the exact supplied time.",
+      "description": "Request approval to schedule an existing draft at the exact supplied time: ISO 8601 with its offset, at least 5 minutes ahead.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -6769,6 +6769,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "e2dba4d4d6669c9167f152527902b1387377d793fbaa4fb6f12b8a303d18023f",
+  "registry_revision": "827d8a3d4ea3d33032f72c79586a009a5b484c47b7d91123bdf2fe4aaa759817",
   "schema_version": 1
 }
