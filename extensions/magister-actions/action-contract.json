@@ -5578,6 +5578,16 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "format": {
+                "description": "Instagram only; leave out for a feed post or Reel. story: exactly one image or video (video up to 60 s), no caption shown, gone after 24 hours. trial_reel: exactly one video, shown to non-followers first; the account needs 1,000+ followers.",
+                "enum": ["story", "trial_reel"],
+                "type": "string"
+              },
+              "graduation": {
+                "description": "With format trial_reel only. automatic: Instagram moves it to the grid if it does well; manual or left out: the person moves it from the Instagram app.",
+                "enum": ["manual", "automatic"],
+                "type": "string"
+              },
               "platform": {
                 "maxLength": 50,
                 "minLength": 1,
@@ -6769,6 +6779,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "827d8a3d4ea3d33032f72c79586a009a5b484c47b7d91123bdf2fe4aaa759817",
+  "registry_revision": "94b8af1d21f9fe6414589a9542f1d3783351ead301f1efe00409dd7ac277945d",
   "schema_version": 1
 }

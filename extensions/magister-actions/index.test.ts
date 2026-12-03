@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateToolArguments } from "@mariozechner/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalCorpusJson,
@@ -443,6 +444,90 @@ describe("typed gateway execution", () => {
       }
     },
   );
+
+  it("keeps an Instagram Story or Trial Reel format when it uploads local media", async () => {
+    // The contract names format/graduation on a platforms entry; the upload
+    // rewrite replaces media_urls only, so the Gateway gets the format asked for.
+    const platforms = [
+      { platform: "instagram", account_id: "account-1", format: "story" },
+      {
+        platform: "instagram",
+        account_id: "account-2",
+        format: "trial_reel",
+        graduation: "automatic",
+      },
+    ];
+    // The check the agent loop runs on every tool call before execute: on the
+    // contract without the fields it refused "must not have additional properties".
+    const toolCall = (rows: unknown[]) => ({
+      type: "toolCall" as const,
+      id: "call-format",
+      name: socialDraftAction.tool_name,
+      arguments: {
+        content: "Story",
+        platforms: rows,
+        media_urls: ["https://media.zernio.com/story.jpg"],
+        idempotency_key: "social-story-format-1",
+      },
+    });
+    const schemaTool = {
+      name: socialDraftAction.tool_name,
+      description: "",
+      parameters: socialDraftAction.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    expect(validateToolArguments(schemaTool, toolCall(platforms))).toMatchObject({ platforms });
+    expect(() =>
+      validateToolArguments(
+        schemaTool,
+        toolCall([{ platform: "instagram", account_id: "account-1", format: "carousel" }]),
+      ),
+    ).toThrow();
+
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const workspace = await mkdtemp(join(tmpdir(), "magister-social-format-"));
+    try {
+      await mkdir(join(workspace, "resources"));
+      const localPath = join(workspace, "resources", "story.jpg");
+      await writeFile(localPath, Buffer.from("story-jpeg-bytes"));
+      const publicUrl = "https://media.zernio.com/story.jpg";
+      let drafted: Record<string, unknown> | undefined;
+      const tool = createMagisterActionTool(
+        api({ workspaceDir: workspace }),
+        socialDraftAction,
+        async (input, init) => {
+          const url = requestUrl(input);
+          if (url.endsWith("/api/agent/actions/social_media_upload_ticket")) {
+            return new Response(
+              JSON.stringify({ uploadUrl: "https://uploads.example/story", publicUrl }),
+              { status: 200 },
+            );
+          }
+          if (url === "https://uploads.example/story") {
+            return new Response(null, { status: 200 });
+          }
+          drafted = requestBody(init);
+          return new Response(
+            JSON.stringify(envelope({ side_effect: "draft", receipt: { post_id: "post-1" } })),
+            { status: 200 },
+          );
+        },
+      );
+
+      const output = resultJson(
+        await tool.execute("social-story", {
+          content: "Story",
+          platforms,
+          media_urls: [localPath],
+          idempotency_key: "social-story-format-1",
+        }),
+      );
+
+      expect(output.ok).toBe(true);
+      expect(drafted).toMatchObject({ arguments: { platforms, media_urls: [publicUrl] } });
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
 
   it("rejects local social media that escapes generated media and resources", async () => {
     process.env.GATEWAY_TOKEN = "secret-machine-token";
