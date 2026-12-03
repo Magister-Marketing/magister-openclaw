@@ -444,6 +444,70 @@ describe("typed gateway execution", () => {
     },
   );
 
+  it("keeps an Instagram Story or Trial Reel format when it uploads local media", async () => {
+    // The contract names format/graduation on a platforms entry; the upload
+    // rewrite replaces media_urls only, so the Gateway gets the format asked for.
+    const target = socialDraftAction.input_schema as {
+      $defs: { SocialTarget: { properties: Record<string, { enum?: string[] }> } };
+    };
+    expect(target.$defs.SocialTarget.properties.format?.enum).toEqual(["story", "trial_reel"]);
+    expect(target.$defs.SocialTarget.properties.graduation?.enum).toEqual(["manual", "automatic"]);
+
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const workspace = await mkdtemp(join(tmpdir(), "magister-social-format-"));
+    try {
+      await mkdir(join(workspace, "resources"));
+      const localPath = join(workspace, "resources", "story.jpg");
+      await writeFile(localPath, Buffer.from("story-jpeg-bytes"));
+      const publicUrl = "https://media.zernio.com/story.jpg";
+      const platforms = [
+        { platform: "instagram", account_id: "account-1", format: "story" },
+        {
+          platform: "instagram",
+          account_id: "account-2",
+          format: "trial_reel",
+          graduation: "automatic",
+        },
+      ];
+      let drafted: Record<string, unknown> | undefined;
+      const tool = createMagisterActionTool(
+        api({ workspaceDir: workspace }),
+        socialDraftAction,
+        async (input, init) => {
+          const url = requestUrl(input);
+          if (url.endsWith("/api/agent/actions/social_media_upload_ticket")) {
+            return new Response(
+              JSON.stringify({ uploadUrl: "https://uploads.example/story", publicUrl }),
+              { status: 200 },
+            );
+          }
+          if (url === "https://uploads.example/story") {
+            return new Response(null, { status: 200 });
+          }
+          drafted = requestBody(init);
+          return new Response(
+            JSON.stringify(envelope({ side_effect: "draft", receipt: { post_id: "post-1" } })),
+            { status: 200 },
+          );
+        },
+      );
+
+      const output = resultJson(
+        await tool.execute("social-story", {
+          content: "Story",
+          platforms,
+          media_urls: [localPath],
+          idempotency_key: "social-story-format-1",
+        }),
+      );
+
+      expect(output.ok).toBe(true);
+      expect(drafted).toMatchObject({ arguments: { platforms, media_urls: [publicUrl] } });
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("rejects local social media that escapes generated media and resources", async () => {
     process.env.GATEWAY_TOKEN = "secret-machine-token";
     const workspace = await mkdtemp(join(tmpdir(), "magister-social-escape-"));
