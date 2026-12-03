@@ -5584,7 +5584,7 @@
                 "type": "string"
               },
               "graduation": {
-                "description": "trial_reel only. manual (default): the person moves it to the grid from the Instagram app; automatic: Instagram moves it if it does well.",
+                "description": "With format trial_reel only. automatic: Instagram moves it to the grid if it does well; manual or left out: the person moves it from the Instagram app.",
                 "enum": ["manual", "automatic"],
                 "type": "string"
               },
@@ -6779,6 +6779,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "62a124585d00fc87ef3a73ae0924e8abd6f8eed49295e86f76d17c6b98e1a241",
+  "registry_revision": "94b8af1d21f9fe6414589a9542f1d3783351ead301f1efe00409dd7ac277945d",
   "schema_version": 1
 }

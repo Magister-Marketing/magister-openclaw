@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateToolArguments } from "@mariozechner/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canonicalCorpusJson,
@@ -447,11 +448,40 @@ describe("typed gateway execution", () => {
   it("keeps an Instagram Story or Trial Reel format when it uploads local media", async () => {
     // The contract names format/graduation on a platforms entry; the upload
     // rewrite replaces media_urls only, so the Gateway gets the format asked for.
-    const target = socialDraftAction.input_schema as {
-      $defs: { SocialTarget: { properties: Record<string, { enum?: string[] }> } };
-    };
-    expect(target.$defs.SocialTarget.properties.format?.enum).toEqual(["story", "trial_reel"]);
-    expect(target.$defs.SocialTarget.properties.graduation?.enum).toEqual(["manual", "automatic"]);
+    const platforms = [
+      { platform: "instagram", account_id: "account-1", format: "story" },
+      {
+        platform: "instagram",
+        account_id: "account-2",
+        format: "trial_reel",
+        graduation: "automatic",
+      },
+    ];
+    // The check the agent loop runs on every tool call before execute: on the
+    // contract without the fields it refused "must not have additional properties".
+    const toolCall = (rows: unknown[]) => ({
+      type: "toolCall" as const,
+      id: "call-format",
+      name: socialDraftAction.tool_name,
+      arguments: {
+        content: "Story",
+        platforms: rows,
+        media_urls: ["https://media.zernio.com/story.jpg"],
+        idempotency_key: "social-story-format-1",
+      },
+    });
+    const schemaTool = {
+      name: socialDraftAction.tool_name,
+      description: "",
+      parameters: socialDraftAction.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    expect(validateToolArguments(schemaTool, toolCall(platforms))).toMatchObject({ platforms });
+    expect(() =>
+      validateToolArguments(
+        schemaTool,
+        toolCall([{ platform: "instagram", account_id: "account-1", format: "carousel" }]),
+      ),
+    ).toThrow();
 
     process.env.GATEWAY_TOKEN = "secret-machine-token";
     const workspace = await mkdtemp(join(tmpdir(), "magister-social-format-"));
@@ -460,15 +490,6 @@ describe("typed gateway execution", () => {
       const localPath = join(workspace, "resources", "story.jpg");
       await writeFile(localPath, Buffer.from("story-jpeg-bytes"));
       const publicUrl = "https://media.zernio.com/story.jpg";
-      const platforms = [
-        { platform: "instagram", account_id: "account-1", format: "story" },
-        {
-          platform: "instagram",
-          account_id: "account-2",
-          format: "trial_reel",
-          graduation: "automatic",
-        },
-      ];
       let drafted: Record<string, unknown> | undefined;
       const tool = createMagisterActionTool(
         api({ workspaceDir: workspace }),
