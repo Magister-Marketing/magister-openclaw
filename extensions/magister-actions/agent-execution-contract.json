@@ -3786,6 +3786,28 @@
       "transport_modes": ["json_v1"]
     },
     {
+      "capability_id": "screenshot",
+      "connection_slug": null,
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:screenshot"],
+      "minimum_native_action_registry_revision": "827d8a3d4ea3d33032f72c79586a009a5b484c47b7d91123bdf2fe4aaa759817",
+      "proxy_services": ["screenshot"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-screenshot",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "strapi",
       "connection_slug": "strapi",
       "delegation_safe_tools": [],
@@ -4981,6 +5003,6 @@
     }
   ],
   "native_action_registry_revision": "827d8a3d4ea3d33032f72c79586a009a5b484c47b7d91123bdf2fe4aaa759817",
-  "registry_revision": "3d36946647506b76fc0261f8a9e0bb8f353e136e9b56e6ebbd2ed1637ff5b8da",
+  "registry_revision": "8f24b8cbf8b42623dffc793274994b5fd3bc5fe82642cb39b7953360bdaad705",
   "schema_version": 1
 }
