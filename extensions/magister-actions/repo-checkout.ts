@@ -43,16 +43,145 @@ export function repoRoot(): string {
 export const STAGING_DIR_NAME = ".staging";
 
 export const MAX_REQUEST_BYTES = 16 * 1024;
-/** Same number as `backup_checkpoint.MAX_TRACKED_FILES`, so a checkout alone
- *  cannot exhaust the checkpoint budget if the root ever moves inside HOME. */
-export const MAX_CHECKOUT_FILES = 20_000;
+/** Checkouts live in `/data/repos`, outside `OPENCLAW_HOME`, so no backup
+ *  checkpoint or boot walk counts their files. It was 20,000 to match the
+ *  checkpoint's own cap in case the root ever moved inside HOME; content-heavy
+ *  sites (an article, its Markdown twin and its images per post) passed that. */
+export const MAX_CHECKOUT_FILES = 50_000;
 export const MAX_CHECKOUT_BYTES = 256 * 1024 * 1024;
+/** Files above this are not downloaded with the clone. They are fetched only
+ *  when the whole repository still fits the limits, and otherwise left out of
+ *  the working tree (they stay in the repository and in every commit). On
+ *  2026-12-03 a site repository was 97 MiB of files under 1 MiB plus 78 images
+ *  and videos over it, which together had refused every checkout of it. */
+export const LARGE_FILE_BYTES = 1024 * 1024;
+/** How long a checkout may spend fetching the files over `LARGE_FILE_BYTES`
+ *  before it leaves them out instead. */
+export const LARGE_FILES_ATTEMPT_MS = 30_000;
+/** How many left-out paths a receipt names; the count is always complete. */
+export const OMITTED_PATHS_LISTED = 20;
+/** Never left out, whatever their size: installing dependencies needs them. */
+const NEVER_OMITTED = new Set([
+  "package.json",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "uv.lock",
+  "poetry.lock",
+  "pyproject.toml",
+  "requirements.txt",
+  "Pipfile.lock",
+  "Gemfile.lock",
+  "composer.lock",
+  "Cargo.lock",
+  "go.sum",
+]);
+/** Left out when even the files under `LARGE_FILE_BYTES` do not fit: what a
+ *  site's code refers to but an agent editing it does not read. */
+const MEDIA_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "avif",
+  "bmp",
+  "tif",
+  "tiff",
+  "ico",
+  "heic",
+  "heif",
+  "psd",
+  "ai",
+  "sketch",
+  "fig",
+  "xcf",
+  "raw",
+  "cr2",
+  "nef",
+  "mp4",
+  "mov",
+  "webm",
+  "mkv",
+  "avi",
+  "m4v",
+  "mpg",
+  "mpeg",
+  "wmv",
+  "flv",
+  "mp3",
+  "wav",
+  "ogg",
+  "oga",
+  "flac",
+  "m4a",
+  "aac",
+  "opus",
+  "woff",
+  "woff2",
+  "ttf",
+  "otf",
+  "eot",
+  "pdf",
+  "zip",
+  "gz",
+  "tgz",
+  "bz2",
+  "xz",
+  "7z",
+  "rar",
+  "tar",
+  "jar",
+  "dmg",
+  "iso",
+  "exe",
+  "glb",
+  "gltf",
+  "fbx",
+  "obj",
+  "blend",
+  "usdz",
+  "onnx",
+  "pt",
+  "pth",
+  "safetensors",
+  "ckpt",
+  "h5",
+  "tflite",
+  "parquet",
+  "sqlite",
+  "db",
+]);
 /** The real guard. A per-checkout cap alone never bounds the root — N
  *  checkouts still fill a 5 GB volume. Below the supervisor's 3 GiB
  *  `REPO_ROOT_MAX_BYTES`, so a checkout admitted here still has room to install.
  *  At 1 GiB, one installed Next.js project with a build refused every other
  *  checkout. */
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** The size limits in force. Tests shrink them with `setCheckoutLimitsForTests`
+ *  rather than writing hundreds of megabytes to disk. */
+const limits = {
+  maxFiles: MAX_CHECKOUT_FILES,
+  maxBytes: MAX_CHECKOUT_BYTES,
+  largeFileBytes: LARGE_FILE_BYTES,
+  maxTotalBytes: MAX_TOTAL_BYTES,
+};
+
+/** Tests only: replace some of the size limits; `null` restores them all. */
+export function setCheckoutLimitsForTests(overrides: Partial<typeof limits> | null): void {
+  Object.assign(limits, {
+    maxFiles: MAX_CHECKOUT_FILES,
+    maxBytes: MAX_CHECKOUT_BYTES,
+    largeFileBytes: LARGE_FILE_BYTES,
+    maxTotalBytes: MAX_TOTAL_BYTES,
+    ...overrides,
+  });
+}
 export const CLONE_TIMEOUT_MS = 120_000;
 export const GIT_COMMAND_TIMEOUT_MS = 30_000;
 export const CHECKOUT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -618,6 +747,20 @@ export type CheckoutReceipt = {
   file_count: number;
   byte_size: number;
   expires_at: string;
+  /** Present only when files were left out of the working tree to fit. */
+  omitted?: OmittedFiles;
+};
+
+/** Files left out of a checkout's working tree. They are still in the
+ *  repository: every commit made here keeps them unchanged. */
+export type OmittedFiles = {
+  /** `large_files`: over `LARGE_FILE_BYTES`. `media`: images, video, audio,
+   *  fonts and archives, when even the smaller files did not fit. */
+  reason: "large_files" | "media";
+  count: number;
+  /** Up to `OMITTED_PATHS_LISTED` of them. */
+  paths: string[];
+  note: string;
 };
 
 export type PrepareRequest = {
@@ -953,7 +1096,7 @@ async function runGit(
     }
     if (abortReason === "quota") {
       throw new CheckoutError(
-        "The repository exceeded the checkout size limit while cloning.",
+        "The repository passed the checkout size limit while it was being downloaded.",
         413,
         "This repository is too large for a brokered checkout. Read the files you need one at a time through the integration API instead.",
       );
@@ -1173,6 +1316,9 @@ type CheckoutMarker = {
    *  spoofed by whoever last pushed to the remote. */
   pushed?: PushedBranch[];
   holder?: CheckoutHolder;
+  /** Why files were left out of this checkout, so a refresh does not spend
+   *  its time fetching files that did not fit the last time. */
+  omitted?: OmittedFiles["reason"];
 };
 
 /** Kept inside `.git/` on purpose: anything written into the working tree
@@ -1914,10 +2060,11 @@ async function withCheckoutLock<T>(
   repoDir: string,
   owner: string,
   task: () => Promise<T>,
+  waitMs = checkoutLockWaitMs(),
 ): Promise<T> {
   const layer = workLayer(repoDir);
   await ensureWorkLayerRoot(repoDir);
-  const deadline = Date.now() + checkoutLockWaitMs();
+  const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       await fs.promises.mkdir(layer.lock, { mode: 0o770 });
@@ -2178,24 +2325,49 @@ async function changedPaths(repoDir: string): Promise<string[]> {
     .map((entry) => entry.slice(3));
 }
 
+let remoteForTests: ((provider: RepoProvider, repo: string) => string) | null = null;
+
+/** Tests only: clone from a local repository instead of the provider, so a
+ *  fresh clone runs against real git. `null` restores the provider. */
+export function setRemoteUrlForTests(
+  remote: ((provider: RepoProvider, repo: string) => string) | null,
+): void {
+  remoteForTests = remote;
+}
+
 function remoteUrl(provider: RepoProvider, repo: string): string {
+  if (remoteForTests) {
+    return remoteForTests(provider, repo);
+  }
   // No credential and no username here: the whole point of GIT_ASKPASS is that
   // the URL stays clean enough to appear in an error message.
   return `https://${REPO_PROVIDERS[provider].host}/${repo}.git`;
 }
 
+/** How to treat files that may not fit: `auto` fetches the files over
+ *  `LARGE_FILE_BYTES` when the whole tree still fits and leaves them out when
+ *  it does not; `large_files` leaves them out without trying (a refresh of a
+ *  checkout that already had to); `media` leaves out images, video, audio,
+ *  fonts and archives (a clone whose smaller files alone did not fit). */
+type MaterializeMode = "auto" | OmittedFiles["reason"];
+
+/** Fetch `ref` (the default branch when absent) and make the working tree
+ *  that commit. A partial clone's fetch keeps the clone's filter, so a refresh
+ *  downloads the new commit's large files only if they are then checked out. */
 async function fetchRef(
   repoDir: string,
   request: CheckoutRequest,
   ref: { ref: string; isSha: boolean } | null,
   budget: () => Promise<boolean>,
-): Promise<void> {
+  mode: MaterializeMode,
+  deadline = Date.now() + CLONE_TIMEOUT_MS,
+): Promise<OmittedFiles | undefined> {
   const target = ref ? ref.ref : "HEAD";
   const fetched = await runGit(["fetch", "--depth", "1", "--no-tags", "origin", "--", target], {
     cwd: repoDir,
     token: request.token,
     provider: request.provider,
-    timeoutMs: CLONE_TIMEOUT_MS,
+    timeoutMs: remaining(deadline),
     onTick: budget,
   });
   if (fetched.code !== 0) {
@@ -2205,9 +2377,206 @@ async function fetchRef(
       truncate(fetched.stderr),
     );
   }
-  const checkedOut = await runGit(["checkout", "--detach", "--force", "FETCH_HEAD"], {
-    cwd: repoDir,
+  return materialize(repoDir, await resolveCommit(repoDir, "FETCH_HEAD"), request, ref, {
+    mode,
+    deadline,
+    budget,
+  });
+}
+
+/** What is left of a checkout's time, refusing once it has run out: every git
+ *  step of one checkout shares `CLONE_TIMEOUT_MS`, which keeps the whole call
+ *  inside the Gateway's wait for it. */
+function remaining(deadline: number): number {
+  const left = deadline - Date.now();
+  if (left < 1_000) {
+    throw new CheckoutError(
+      `The checkout took longer than ${Math.round(CLONE_TIMEOUT_MS / 1000)}s.`,
+      504,
+      "Retry with a smaller repository, or narrow the ref.",
+    );
+  }
+  return left;
+}
+
+async function resolveCommit(dir: string, rev: string): Promise<string> {
+  const resolved = await runGit(["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`], {
+    cwd: dir,
     timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+  });
+  const sha = resolved.stdout.trim();
+  if (resolved.code !== 0 || !SHA_RE.test(sha)) {
+    throw new CheckoutError(`Could not resolve ${rev}.`, 422, truncate(resolved.stderr));
+  }
+  return sha;
+}
+
+type TreeEntry = { path: string; oid: string };
+
+type TreeInventory = {
+  entries: TreeEntry[];
+  /** Files whose contents are not on disk yet (a partial clone left them out). */
+  missing: Set<string>;
+  /** What the files whose contents are on disk take. */
+  presentBytes: number;
+};
+
+/** Every file of `commit`, and which of them a partial clone did not download.
+ *
+ *  Reads only what is already on disk. `rev-list --missing=print` and
+ *  `cat-file --batch-all-objects` never fetch, where `ls-tree -l` fetches each
+ *  missing file one at a time to learn its size (minutes on a large repo). */
+async function treeInventory(dir: string, commit: string): Promise<TreeInventory> {
+  const listed = await runGit(["ls-tree", "-r", "-z", "--full-tree", commit], {
+    cwd: dir,
+    timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+  });
+  if (listed.code !== 0) {
+    throw new CheckoutError("Could not list the repository's files.", 422, truncate(listed.stderr));
+  }
+  const entries: TreeEntry[] = [];
+  for (const record of listed.stdout.split("\0")) {
+    // `<mode> <type> <oid>\t<path>`; a submodule is a `commit` and is never checked out.
+    const tab = record.indexOf("\t");
+    const [, type, oid] = record.slice(0, Math.max(tab, 0)).split(" ");
+    if (tab > 0 && type === "blob" && oid) {
+      entries.push({ path: record.slice(tab + 1), oid });
+    }
+  }
+  const walked = await runGit(
+    ["rev-list", "--objects", "--no-object-names", "--missing=print", commit],
+    { cwd: dir, timeoutMs: GIT_COMMAND_TIMEOUT_MS },
+  );
+  if (walked.code !== 0) {
+    throw new CheckoutError(
+      "Could not read the repository's objects.",
+      422,
+      truncate(walked.stderr),
+    );
+  }
+  const missing = new Set(
+    walked.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("?"))
+      .map((line) => line.slice(1).trim()),
+  );
+  const objects = await runGit(
+    [
+      "cat-file",
+      "--batch-all-objects",
+      "--unordered",
+      "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+    ],
+    { cwd: dir, timeoutMs: GIT_COMMAND_TIMEOUT_MS },
+  );
+  const sizes = new Map<string, number>();
+  for (const line of objects.stdout.split("\n")) {
+    const [oid, type, size] = line.split(" ");
+    if (type === "blob") {
+      sizes.set(oid, Number(size));
+    }
+  }
+  let presentBytes = 0;
+  for (const entry of entries) {
+    if (!missing.has(entry.oid)) {
+      presentBytes += sizes.get(entry.oid) ?? 0;
+    }
+  }
+  return { entries, missing, presentBytes };
+}
+
+function extensionOf(file: string): string {
+  const base = path.posix.basename(file);
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+}
+
+/** The files to leave out: those not downloaded (the large ones, in a clone
+ *  filtered by size), plus images, video, audio, fonts and archives when
+ *  `media`. A clone with no file contents at all passes `withMissing: false`,
+ *  since everything is missing there. A lockfile, and a path a sparse pattern
+ *  cannot spell (a newline in it), are always kept. */
+function omissionsFor(tree: TreeInventory, media: boolean, withMissing: boolean): TreeEntry[] {
+  return tree.entries.filter(
+    (entry) =>
+      !entry.path.includes("\n") &&
+      !NEVER_OMITTED.has(path.posix.basename(entry.path)) &&
+      ((withMissing && tree.missing.has(entry.oid)) ||
+        (media && MEDIA_EXTENSIONS.has(extensionOf(entry.path)))),
+  );
+}
+
+/** One left-out file as a sparse-checkout pattern: anchored, and with every
+ *  character gitignore syntax would read as a wildcard, an escape or a dropped
+ *  trailing space escaped, so it matches that one path and nothing else. */
+function exclusionPattern(file: string): string {
+  const escaped = file
+    .replace(/[\\*?[\]!#]/g, (character) => `\\${character}`)
+    .replace(/ +$/, (spaces) => "\\ ".repeat(spaces.length));
+  return `!/${escaped}`;
+}
+
+function sparseFile(dir: string): string {
+  return path.join(dir, ".git", "info", "sparse-checkout");
+}
+
+/** Leave `omit` out of the working tree from the next checkout on. A checkout
+ *  that never left anything out is not touched; one that did goes back to
+ *  `/*` alone, which includes every file again (turning sparse checkout off
+ *  instead would leave the skip-worktree bits behind on the old paths). */
+async function setOmissions(dir: string, omit: TreeEntry[]): Promise<void> {
+  const file = sparseFile(dir);
+  const wasSparse = await fs.promises
+    .stat(file)
+    .then(() => true)
+    .catch(() => false);
+  if (omit.length === 0 && !wasSparse) {
+    return;
+  }
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(
+    file,
+    `${["/*", ...omit.map((entry) => exclusionPattern(entry.path))].join("\n")}\n`,
+  );
+  const enabled = await runGit(["config", "core.sparseCheckout", "true"], {
+    cwd: dir,
+    timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+  });
+  if (enabled.code !== 0) {
+    throw new CheckoutError(
+      "Could not set which files to leave out.",
+      422,
+      truncate(enabled.stderr),
+    );
+  }
+  // A left-out file still on disk would be read as present by git (it clears
+  // the skip-worktree bit of a file it finds), and as changed if a stopped
+  // download had cut it short. Every one of them is a tracked file of a clean
+  // or discarded tree, or a file this checkout just wrote.
+  for (const entry of omit) {
+    const target = path.resolve(dir, entry.path);
+    if (target.startsWith(`${dir}${path.sep}`)) {
+      await fs.promises.rm(target, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
+async function checkoutCommit(
+  dir: string,
+  commit: string,
+  request: CheckoutRequest,
+  ref: { ref: string; isSha: boolean } | null,
+  timeoutMs: number,
+  budget: () => Promise<boolean>,
+): Promise<void> {
+  // With the credential: in a partial clone this is what downloads the
+  // contents of every file it writes.
+  const checkedOut = await runGit(["checkout", "--detach", "--force", commit], {
+    cwd: dir,
+    token: request.token,
+    provider: request.provider,
+    timeoutMs,
+    onTick: budget,
   });
   if (checkedOut.code !== 0) {
     throw new CheckoutError(
@@ -2216,6 +2585,140 @@ async function fetchRef(
       truncate(checkedOut.stderr),
     );
   }
+}
+
+async function packFiles(dir: string): Promise<Set<string>> {
+  return new Set(
+    await fs.promises
+      .readdir(path.join(dir, ".git", "objects", "pack"))
+      .catch(() => [] as string[]),
+  );
+}
+
+/** Undo a download of the large files that did not fit: the packs it wrote
+ *  (finished or cut short) and the index lock a stopped checkout leaves. The
+ *  objects in them are the remote's and are fetched again if ever needed. */
+async function abandonDownload(dir: string, before: Set<string>): Promise<void> {
+  const packDir = path.join(dir, ".git", "objects", "pack");
+  for (const name of await packFiles(dir)) {
+    if (!before.has(name)) {
+      await fs.promises.rm(path.join(packDir, name), { force: true });
+    }
+  }
+  await fs.promises.rm(path.join(dir, ".git", "index.lock"), { force: true });
+}
+
+/** The top-level folders with the most files, for a refusal to name what made
+ *  a repository too big. */
+function largestFolders(entries: TreeEntry[]): string {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    const slash = entry.path.indexOf("/");
+    const top = slash < 0 ? "(top level)" : `${entry.path.slice(0, slash)}/`;
+    counts.set(top, (counts.get(top) ?? 0) + 1);
+  }
+  return [...counts]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([folder, files]) => `${folder} ${files}`)
+    .join(", ");
+}
+
+function describeOmissions(
+  reason: OmittedFiles["reason"],
+  omit: TreeEntry[],
+  provider: RepoProvider,
+): OmittedFiles {
+  const files = `file${omit.length === 1 ? "" : "s"}`;
+  const what =
+    reason === "large_files"
+      ? `${omit.length} ${files} over ${limits.largeFileBytes / (1024 * 1024)} MiB`
+      : `${omit.length} image, video, audio, font, archive and large ${files}`;
+  return {
+    reason,
+    count: omit.length,
+    paths: omit.slice(0, OMITTED_PATHS_LISTED).map((entry) => entry.path),
+    note:
+      `${what} were left out of the working tree so the checkout fits its ` +
+      `${limits.maxBytes / (1024 * 1024)} MiB limit. They are still in the repository, and ` +
+      `every commit made here keeps them unchanged. Read one through the ` +
+      `${REPO_PROVIDERS[provider].label} integration if you need it; a build that needs them can fail.`,
+  };
+}
+
+/** Make the working tree `commit`, leaving out what does not fit (see
+ *  `MaterializeMode`). */
+async function materialize(
+  dir: string,
+  commit: string,
+  request: CheckoutRequest,
+  ref: { ref: string; isSha: boolean } | null,
+  options: { mode: MaterializeMode; deadline: number; budget: () => Promise<boolean> },
+): Promise<OmittedFiles | undefined> {
+  const { mode, deadline, budget } = options;
+  const tree = await treeInventory(dir, commit);
+  // What the files already downloaded take on disk: in the tree once checked
+  // out, and in `.git` already (compressed, though media hardly compresses).
+  const gitBytes = (
+    await measureTree(path.join(dir, ".git"), {
+      maxFiles: Number.POSITIVE_INFINITY,
+      maxBytes: Number.POSITIVE_INFINITY,
+    })
+  ).bytes;
+  const smallFilesFit = tree.presentBytes + gitBytes <= limits.maxBytes;
+  // A clone with no contents (`media`) leaves the media out; so does one whose
+  // files under LARGE_FILE_BYTES alone do not fit, together with the large ones.
+  const reason: OmittedFiles["reason"] =
+    mode === "media" || !smallFilesFit ? "media" : "large_files";
+  const omit = omissionsFor(tree, reason === "media", mode !== "media");
+  const kept = tree.entries.length - omit.length;
+  if (kept > limits.maxFiles) {
+    throw new CheckoutError(
+      `${request.repo} has ${kept} files to check out, over the limit of ${limits.maxFiles}.`,
+      413,
+      `This repository is too large for a brokered checkout (most files: ${largestFolders(tree.entries)}). ` +
+        `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
+    );
+  }
+  if (omit.length === 0) {
+    await setOmissions(dir, []);
+    await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
+    return undefined;
+  }
+  // Each large file is at least LARGE_FILE_BYTES, once in the tree and once in
+  // `.git`, so past this they cannot fit and are not worth downloading.
+  const mightFit =
+    tree.presentBytes + gitBytes + 2 * omit.length * limits.largeFileBytes <= limits.maxBytes;
+  if (mode === "auto" && reason === "large_files" && mightFit) {
+    const before = await packFiles(dir);
+    try {
+      await setOmissions(dir, []);
+      await checkoutCommit(
+        dir,
+        commit,
+        request,
+        ref,
+        Math.min(LARGE_FILES_ATTEMPT_MS, remaining(deadline)),
+        budget,
+      );
+      if (await budget()) {
+        return undefined;
+      }
+    } catch (error) {
+      // Over the size limit (413) or out of time (504): leave them out
+      // instead. Anything else is a real failure.
+      if (
+        !(error instanceof CheckoutError) ||
+        (error.statusCode !== 413 && error.statusCode !== 504)
+      ) {
+        throw error;
+      }
+    }
+    await abandonDownload(dir, before);
+  }
+  await setOmissions(dir, omit);
+  await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
+  return describeOmissions(reason, omit, request.provider);
 }
 
 function describeRef(ref: { ref: string; isSha: boolean } | null): string {
@@ -2250,6 +2753,7 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
 
   const { session } = request;
   let status: CheckoutReceipt["status"];
+  let omitted: OmittedFiles | undefined;
   if (existing) {
     status = await withCheckoutLock(repoDir, "host:checkout", async () => {
       const marker = await readMarker(repoDir);
@@ -2306,24 +2810,30 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
         await stampMarker(repoDir, full, { deps: undefined, installed_projects: undefined });
       }
       const before = await headSha(repoDir);
-      await fetchRef(repoDir, request, ref, () => withinCheckoutBudget(repoDir));
+      omitted = await fetchRef(
+        repoDir,
+        request,
+        ref,
+        () => withinCheckoutBudget(repoDir),
+        marker?.omitted ?? "auto",
+      );
       return (await headSha(repoDir)) === before ? "already_current" : "refreshed";
     });
   } else {
     await ensureRoomForNewCheckout();
-    await cloneFresh(repoDir, request, ref);
+    omitted = await cloneFresh(repoDir, request, ref);
     status = "checked_out";
   }
 
   const stats = await measureTree(repoDir, {
-    maxFiles: MAX_CHECKOUT_FILES,
-    maxBytes: MAX_CHECKOUT_BYTES,
+    maxFiles: limits.maxFiles,
+    maxBytes: limits.maxBytes,
   });
   if (stats.exceeded) {
     await fs.promises.rm(repoDir, { recursive: true, force: true });
     await pruneEmptyAncestors(path.dirname(repoDir));
     throw new CheckoutError(
-      `${full} exceeds the checkout limit of ${MAX_CHECKOUT_FILES} files or ${Math.round(MAX_CHECKOUT_BYTES / (1024 * 1024))} MiB.`,
+      `${full} exceeds the checkout limit of ${limits.maxFiles} files or ${Math.round(limits.maxBytes / (1024 * 1024))} MiB.`,
       413,
       `This repository is too large for a brokered checkout. Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
@@ -2340,7 +2850,9 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
   await stampMarker(
     repoDir,
     full,
-    status === "already_current" ? held : { base_sha: head, prepared: [], ...held },
+    status === "already_current"
+      ? { ...held, omitted: omitted?.reason }
+      : { base_sha: head, prepared: [], ...held, omitted: omitted?.reason },
   );
   return {
     status,
@@ -2352,67 +2864,198 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
     file_count: stats.files,
     byte_size: stats.bytes,
     expires_at: new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
+    ...(omitted ? { omitted } : {}),
   };
 }
 
 async function withinCheckoutBudget(dir: string): Promise<boolean> {
   const stats = await measureTree(dir, {
-    maxFiles: MAX_CHECKOUT_FILES,
-    maxBytes: MAX_CHECKOUT_BYTES,
+    maxFiles: limits.maxFiles,
+    maxBytes: limits.maxBytes,
   });
   return !stats.exceeded;
 }
 
 async function ensureRoomForNewCheckout(): Promise<void> {
-  if ((await totalBytes()) < MAX_TOTAL_BYTES) {
+  if ((await totalBytes()) < limits.maxTotalBytes) {
     return;
   }
   await sweepExpiredCheckouts();
-  if ((await totalBytes()) >= MAX_TOTAL_BYTES) {
+  if ((await totalBytes()) < limits.maxTotalBytes) {
+    return;
+  }
+  await evictIdleCheckouts();
+  if ((await totalBytes()) >= limits.maxTotalBytes) {
     throw new CheckoutError(
-      `Checked-out repositories already use the full ${Math.round(MAX_TOTAL_BYTES / (1024 * 1024))} MiB budget.`,
+      `Checked-out repositories already use the full ${Math.round(limits.maxTotalBytes / (1024 * 1024))} MiB budget.`,
       507,
       "Finish or abandon the current repository work; unused checkouts are removed automatically after 24 hours.",
     );
   }
 }
 
+/** A checkout nobody has used for this long, with nothing in it that is not
+ *  on the remote, may be removed to make room for another repository. */
+export const EVICT_IDLE_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Make room for a new checkout by removing idle ones, least recently used
+ * first, until the budget has room.
+ *
+ * Without this a machine that had checked out two repositories and installed
+ * their dependencies refused every other repository until the 24-hour TTL,
+ * whatever its size (2026-12-03: a 5 MB repository, twelve hours after the
+ * other two were last used). Only what the remote can give back goes: a
+ * checkout with uncommitted changes in its tree or its work layer, commits it
+ * has not pushed, or an install still running is kept, as is one used within
+ * `EVICT_IDLE_MS` or with an operation in flight.
+ */
+export async function evictIdleCheckouts(now = Date.now()): Promise<{ removed: string[] }> {
+  const idle: Array<{ repoDir: string; age: number }> = [];
+  for (const repoDir of await listCheckouts()) {
+    if (inFlight.has(repoKeyForDir(repoDir))) {
+      continue;
+    }
+    const age = await markerAge(repoDir, now);
+    if (age >= EVICT_IDLE_MS) {
+      idle.push({ repoDir, age });
+    }
+  }
+  const removed: string[] = [];
+  for (const { repoDir } of idle.toSorted((a, b) => b.age - a.age)) {
+    if ((await totalBytes()) < limits.maxTotalBytes) {
+      break;
+    }
+    try {
+      // Taken with no wait, like the sweep: a checkout something is working
+      // in is not idle.
+      const evicted = await withCheckoutLock(
+        repoDir,
+        "host:evict",
+        async () => {
+          const marker = await readMarker(repoDir);
+          if (unpushedCommits(marker).length > 0) {
+            return false;
+          }
+          if (marker?.deps?.state === "running" && !installIsStale(marker.deps)) {
+            return false;
+          }
+          if ((await changedPaths(repoDir)).length > 0) {
+            return false;
+          }
+          if ((await shadowedTrackedFiles(repoDir, await trackedFiles(repoDir))).length > 0) {
+            return false;
+          }
+          await workLayerControl(repoDir, "remove-work-layer");
+          await fs.promises.rm(repoDir, { recursive: true, force: true });
+          return true;
+        },
+        0,
+      );
+      if (evicted) {
+        await pruneEmptyAncestors(path.dirname(repoDir));
+        removed.push(repoDir);
+      }
+    } catch {
+      // Busy, or its state could not be read: it stays.
+      continue;
+    }
+  }
+  return { removed };
+}
+
 async function cloneFresh(
   repoDir: string,
   request: CheckoutRequest,
   ref: { ref: string; isSha: boolean } | null,
-): Promise<void> {
+): Promise<OmittedFiles | undefined> {
   const staging = path.join(repoRoot(), STAGING_DIR_NAME, `clone-${process.pid}-${Date.now()}`);
   await fs.promises.mkdir(path.dirname(staging), { recursive: true, mode: 0o700 });
+  const deadline = Date.now() + CLONE_TIMEOUT_MS;
+  const budget = () => withinCheckoutBudget(staging);
   try {
-    const args = ["clone", "--depth", "1", "--single-branch", "--no-tags"];
-    if (ref && !ref.isSha) {
-      args.push("--branch", ref.ref);
-    }
-    args.push("--", remoteUrl(request.provider, request.repo), staging);
-    const cloned = await runGit(args, {
-      token: request.token,
-      provider: request.provider,
-      timeoutMs: CLONE_TIMEOUT_MS,
-      onTick: () => withinCheckoutBudget(staging),
-    });
-    if (cloned.code !== 0) {
-      throw new CheckoutError(
-        `Could not clone ${request.repo} at ${describeRef(ref)}.`,
-        422,
-        truncate(cloned.stderr),
+    // Files over LARGE_FILE_BYTES are not downloaded here; `materialize`
+    // fetches them when the whole tree fits. Should even the smaller files
+    // not fit, start again with no file contents, and leave the media out.
+    let mode: MaterializeMode = "auto";
+    let fits: boolean;
+    try {
+      await cloneWithFilter(
+        staging,
+        request,
+        ref,
+        `blob:limit=${limits.largeFileBytes}`,
+        deadline,
+        budget,
       );
+      // The size is polled every few seconds, so a fast download can finish
+      // past the limit before a poll sees it.
+      fits = await budget();
+    } catch (error) {
+      if (!(error instanceof CheckoutError) || error.statusCode !== 413) {
+        throw error;
+      }
+      fits = false;
     }
-    if (ref?.isSha) {
-      await fetchRef(staging, request, ref, () => withinCheckoutBudget(staging));
+    if (!fits) {
+      await fs.promises.rm(staging, { recursive: true, force: true });
+      await cloneWithFilter(staging, request, ref, "blob:none", deadline, budget);
+      mode = "media";
     }
+    const omitted = ref?.isSha
+      ? await fetchRef(staging, request, ref, budget, mode, deadline)
+      : await materialize(staging, await resolveCommit(staging, "HEAD"), request, ref, {
+          mode,
+          deadline,
+          budget,
+        });
     // 0755: the sandbox must traverse owner directories to reach the checkout,
     // and cannot rely on the shared group (see makeReadableByTools).
     await fs.promises.mkdir(path.dirname(repoDir), { recursive: true, mode: 0o755 });
     await fs.promises.chmod(path.dirname(repoDir), 0o755);
     await fs.promises.rename(staging, repoDir);
+    return omitted;
   } finally {
     await fs.promises.rm(staging, { recursive: true, force: true });
+  }
+}
+
+/** A shallow clone of one branch with no working tree yet, downloading only
+ *  the file contents `filter` lets through. A host that does not support
+ *  filters sends everything, which the size budget still bounds. */
+async function cloneWithFilter(
+  staging: string,
+  request: CheckoutRequest,
+  ref: { ref: string; isSha: boolean } | null,
+  filter: string,
+  deadline: number,
+  budget: () => Promise<boolean>,
+): Promise<void> {
+  const args = [
+    "clone",
+    "--depth",
+    "1",
+    "--single-branch",
+    "--no-tags",
+    "--no-checkout",
+    `--filter=${filter}`,
+  ];
+  if (ref && !ref.isSha) {
+    args.push("--branch", ref.ref);
+  }
+  args.push("--", remoteUrl(request.provider, request.repo), staging);
+  const cloned = await runGit(args, {
+    token: request.token,
+    provider: request.provider,
+    timeoutMs: remaining(deadline),
+    onTick: budget,
+  });
+  if (cloned.code !== 0) {
+    throw new CheckoutError(
+      `Could not clone ${request.repo} at ${describeRef(ref)}.`,
+      422,
+      truncate(cloned.stderr),
+    );
   }
 }
 
