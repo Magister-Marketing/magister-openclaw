@@ -826,7 +826,7 @@ export class DraftVerificationStream {
           try {
             const reply = await toolFreeCall(
               original,
-              figuresLabelInstruction(),
+              figuresLabelInstruction(this.contract.answerLabels),
               MAX_LABEL_PASS_TOKENS,
               labelMs,
             );
