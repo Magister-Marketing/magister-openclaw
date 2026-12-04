@@ -1051,7 +1051,19 @@ async function runGit(
   }
   const child = spawn(
     "git",
-    ["-c", "credential.helper=", "-c", "advice.detachedHead=false", ...args],
+    // No automatic gc: it detaches from the process group (so no kill reaches
+    // it) and repacks while a stopped download's packs are being removed.
+    [
+      "-c",
+      "credential.helper=",
+      "-c",
+      "advice.detachedHead=false",
+      "-c",
+      "gc.auto=0",
+      "-c",
+      "maintenance.auto=false",
+      ...args,
+    ],
     {
       cwd,
       env,
@@ -1854,6 +1866,26 @@ async function listCheckouts(): Promise<string[]> {
   return found;
 }
 
+/** Whether any folder under `dir`, to the deepest checkout layout, is a checkout. */
+async function containsCheckout(dir: string): Promise<boolean> {
+  const stack: Array<{ dir: string; depth: number }> = [{ dir, depth: 0 }];
+  while (stack.length > 0) {
+    const current = stack.pop() as { dir: string; depth: number };
+    const entries = await fs.promises
+      .readdir(current.dir, { withFileTypes: true })
+      .catch(() => [] as fs.Dirent[]);
+    for (const entry of entries) {
+      if (entry.name === ".git") {
+        return true;
+      }
+      if (entry.isDirectory() && current.depth + 1 < MAX_CHECKOUT_DEPTH) {
+        stack.push({ dir: path.join(current.dir, entry.name), depth: current.depth + 1 });
+      }
+    }
+  }
+  return false;
+}
+
 /** The `inFlight` key for a checkout directory — the same `provider:path`
  *  the repository lock uses, so the sweeper and the lock agree on identity.
  *  A directory under a host name belongs to that host; anything else is the
@@ -2545,11 +2577,8 @@ function sparseFile(dir: string): string {
  *  that never left anything out is not touched; one that did goes back to
  *  `/*` alone, which includes every file again (turning sparse checkout off
  *  instead would leave the skip-worktree bits behind on the old paths). */
-async function setOmissions(
-  dir: string,
-  omit: TreeEntry[],
-  patterns: string[] = omit.map((entry) => exclusionPattern(entry.path)),
-): Promise<void> {
+async function setOmissions(dir: string, omit: TreeEntry[]): Promise<void> {
+  const patterns = omit.map((entry) => exclusionPattern(entry.path));
   const file = sparseFile(dir);
   const wasSparse = await fs.promises
     .stat(file)
@@ -2601,9 +2630,9 @@ async function removeInside(dir: string, relative: string): Promise<void> {
     .catch(() => undefined);
 }
 
-/** Changed paths this checkout left out, read from its own patterns: git's
- *  skip-worktree bit cannot tell, since a version that finds the file on disk
- *  clears it (2.50) and one that does not keeps it and skips the file (2.39). */
+/** Changed paths this checkout left out, read from its own exact patterns
+ *  rather than git's skip-worktree bit, whose handling of a left-out file
+ *  found on disk differs between git versions. */
 async function changedLeftOutFiles(repoDir: string): Promise<string[]> {
   const patterns = await fs.promises.readFile(sparseFile(repoDir), "utf8").catch(() => "");
   const leftOut = new Set(
@@ -2628,13 +2657,21 @@ async function checkoutCommit(
 ): Promise<void> {
   // With the credential: in a partial clone this is what downloads the
   // contents of every file it writes.
-  const checkedOut = await runGit(["checkout", "--detach", "--force", commit], {
-    cwd: dir,
-    token: request.token,
-    provider: request.provider,
-    timeoutMs,
-    onTick: budget,
-  });
+  let checkedOut: GitResult;
+  try {
+    checkedOut = await runGit(["checkout", "--detach", "--force", commit], {
+      cwd: dir,
+      token: request.token,
+      provider: request.provider,
+      timeoutMs,
+      onTick: budget,
+    });
+  } catch (error) {
+    // A checkout stopped by the size poll or the deadline leaves its index
+    // lock, which would refuse every later git command in this checkout.
+    await fs.promises.rm(path.join(dir, ".git", "index.lock"), { force: true });
+    throw error;
+  }
   if (checkedOut.code !== 0) {
     throw new CheckoutError(
       `Could not check out ${describeRef(ref)}.`,
@@ -2729,16 +2766,11 @@ async function materialize(
     mode === "media" || !smallFilesFit ? "media" : "large_files";
   const omit = omissionsFor(tree, reason === "media", mode !== "media");
   const kept = tree.entries.length - omit.length;
-  // git matches every file against every pattern. With no contents downloaded,
-  // what is left out is exactly the media, so one pattern per extension does;
-  // otherwise each file is its own pattern, and their number is capped.
-  const patterns =
-    mode === "media"
-      ? [...new Set(omit.map((entry) => entry.path.slice(entry.path.lastIndexOf(".") + 1)))].map(
-          (extension) => `!*.${exclusionPattern(extension).slice(2)}`,
-        )
-      : undefined;
-  if (!patterns && omit.length > limits.maxOmitted) {
+  // One exact pattern per file, never a wildcard: a pattern like `*.ai` would
+  // also hide folders such as `acme.ai/`, and only exact paths let prepare
+  // refuse a change to a left-out file. git matches every file against every
+  // pattern, so their number is capped.
+  if (omit.length > limits.maxOmitted) {
     throw new CheckoutError(
       `${request.repo} has ${omit.length} files that would have to be left out, over the limit of ${limits.maxOmitted}.`,
       413,
@@ -2790,7 +2822,7 @@ async function materialize(
     }
     await abandonDownload(dir, before);
   }
-  await setOmissions(dir, omit, patterns);
+  await setOmissions(dir, omit);
   await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
   return describeOmissions(reason, omit, request.provider);
 }
@@ -2828,6 +2860,13 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
     // Files written where a checkout was removed (after it sat idle) are not
     // a checkout, and a fresh clone cannot be moved over them.
     const stray = await fs.promises.readdir(repoDir).catch(() => [] as string[]);
+    if (stray.length > 0 && (await containsCheckout(repoDir))) {
+      throw new CheckoutError(
+        `${full} is not a repository path here: another checkout is inside it.`,
+        409,
+        "Check the repository path; nothing was changed.",
+      );
+    }
     if (stray.length > 0) {
       if (!request.discard_local_changes) {
         throw new CheckoutError(
@@ -3024,6 +3063,12 @@ export async function evictIdleCheckouts(now = Date.now()): Promise<{ removed: s
         async () => {
           const marker = await readMarker(repoDir);
           if (unpushedCommits(marker).length > 0) {
+            return false;
+          }
+          // The marker is the only record of which branches this checkout
+          // pushed, and a follow-up push to its own pull request needs it.
+          const pushedSince = Date.now() - CHECKOUT_TTL_MS;
+          if ((marker?.pushed ?? []).some((branch) => Date.parse(branch.pushed_at) > pushedSince)) {
             return false;
           }
           if (marker?.deps?.state === "running" && !installIsStale(marker.deps)) {

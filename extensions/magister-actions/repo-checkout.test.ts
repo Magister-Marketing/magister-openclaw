@@ -3381,10 +3381,50 @@ describe("a repository larger than the checkout limits", () => {
 
     expect(receipt.omitted).toMatchObject({ reason: "media", count: 40 });
     expect(receipt.byte_size).toBeLessThanOrEqual(250 * KiB);
-    // One pattern per extension, not per file.
-    expect(
-      fs.readFileSync(path.join(receipt.path, ".git", "info", "sparse-checkout"), "utf8"),
-    ).toBe("/*\n!*.webp\n");
+    // Exact paths, never a wildcard that could also hide a folder.
+    const patterns = fs.readFileSync(
+      path.join(receipt.path, ".git", "info", "sparse-checkout"),
+      "utf8",
+    );
+    expect(patterns).toContain("!/public/img-0.webp\n");
+    expect(patterns).not.toMatch(/^!\*/m);
+  });
+
+  it("in media mode keeps a folder named like a media file, and refuses a commit changing a left-out image", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 200 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`public/img-${index}.png`, randomBytes(10 * KiB)]),
+    );
+    filteredOrigin({ "sites/acme.png/index.html": "<h1>acme</h1>\n", ...images });
+
+    const receipt = await checkoutRepository(request());
+    expect(receipt.omitted?.reason).toBe("media");
+    expect(present(receipt.path, "sites/acme.png/index.html")).toBe(true);
+
+    fs.mkdirSync(path.join(receipt.path, "public"), { recursive: true });
+    fs.writeFileSync(path.join(receipt.path, "public/new.png"), "new\n");
+    const prepared = await prepareRepoCommit(prepare());
+    expect(prepared.changed_files).toEqual([{ path: "public/new.png", change: "added" }]);
+
+    fs.writeFileSync(path.join(receipt.path, "public/img-0.png"), "changed\n");
+    await expect(prepareRepoCommit(prepare({ message: "Change an image" }))).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("public/img-0.png"),
+    });
+  });
+
+  it("refuses a path with another checkout inside it, even when told to discard", async () => {
+    filteredOrigin({ "README.md": "hi\n" });
+    const root = process.env.MAGISTER_REPO_ROOT as string;
+    fs.mkdirSync(path.join(root, "acme", "site", "nested", ".git"), { recursive: true });
+
+    await expect(
+      checkoutRepository(request({ discard_local_changes: true })),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("another checkout is inside it"),
+    });
+    expect(fs.existsSync(path.join(root, "acme", "site", "nested", ".git"))).toBe(true);
   });
 
   it("keeps Yarn's checked-in release and Plug'n'Play files, whatever their size", async () => {
@@ -3500,6 +3540,28 @@ describe("making room for a new checkout", () => {
 
     await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
     expect(fs.readFileSync(path.join(dirty, "README.md"), "utf8")).toBe("unsaved\n");
+  });
+
+  it("keeps an idle checkout that pushed a branch within the TTL", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const pushed = existingCheckout(root, "pushed", EVICT_IDLE_MS + 60_000);
+    const markerFile = path.join(pushed, ".git", "magister-checkout.json");
+    const marker = JSON.parse(fs.readFileSync(markerFile, "utf8"));
+    marker.pushed = [
+      {
+        branch: "magister/x",
+        sha: "a".repeat(40),
+        pushed_at: new Date(Date.now() - EVICT_IDLE_MS - 60_000).toISOString(),
+      },
+    ];
+    fs.writeFileSync(markerFile, JSON.stringify(marker));
+    setCheckoutLimitsForTests({ maxTotalBytes: 1 });
+
+    const { removed } = await evictIdleCheckouts();
+
+    expect(removed).toEqual([]);
+    expect(fs.existsSync(pushed)).toBe(true);
   });
 
   it("stops removing once there is room", async () => {
