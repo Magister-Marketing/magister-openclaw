@@ -1120,9 +1120,16 @@ async function runGit(
       // A git command killed mid-write leaves its locks (the index, a
       // shallow fetch's, HEAD's, the config's), which would refuse every
       // later command in this checkout.
-      for (const lock of ["index.lock", "shallow.lock", "HEAD.lock", "config.lock"]) {
+      for (const lock of [
+        "index.lock",
+        "shallow.lock",
+        "HEAD.lock",
+        "config.lock",
+        "packed-refs.lock",
+      ]) {
         await fs.promises.rm(path.join(cwd, ".git", lock), { force: true });
       }
+      await removeRefLocks(path.join(cwd, ".git", "refs"));
     }
     if (abortReason === "timeout") {
       throw new CheckoutError(
@@ -1143,6 +1150,21 @@ async function runGit(
     clearTimeout(timer);
     if (poll) {
       clearInterval(poll);
+    }
+  }
+}
+
+/** Ref locks a fetch killed while updating its remote-tracking ref leaves. */
+async function removeRefLocks(dir: string, depth = 0): Promise<void> {
+  const entries = await fs.promises
+    .readdir(dir, { withFileTypes: true })
+    .catch(() => [] as fs.Dirent[]);
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory() && depth < 8) {
+      await removeRefLocks(full, depth + 1);
+    } else if (entry.isFile() && entry.name.endsWith(".lock")) {
+      await fs.promises.rm(full, { force: true });
     }
   }
 }
@@ -2418,7 +2440,6 @@ async function fetchRef(
   budget: () => Promise<boolean>,
   mode: MaterializeMode,
   deadline = Date.now() + CLONE_TIMEOUT_MS,
-  fresh = false,
 ): Promise<OmittedFiles | undefined> {
   const target = ref ? ref.ref : "HEAD";
   const fetched = await runGit(["fetch", "--depth", "1", "--no-tags", "origin", "--", target], {
@@ -2439,7 +2460,6 @@ async function fetchRef(
     mode,
     deadline,
     budget,
-    fresh,
   });
 }
 
@@ -2681,6 +2701,16 @@ async function changedLeftOutFiles(repoDir: string): Promise<string[]> {
   return (await changedPaths(repoDir)).filter((file) => leftOut.has(file));
 }
 
+/** A folder still on disk with something in it: removed, emptied, or
+ *  replaced by a file all count as gone. */
+function folderHasEntries(folder: string): boolean {
+  try {
+    return fs.statSync(folder).isDirectory() && fs.readdirSync(folder).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Left-out files whose folder the caller deleted or moved: the nearest
  *  folder with visible tracked files is gone, and all of them with it. `add -A`
  *  cannot stage their deletion, so the commit would keep them in place. */
@@ -2725,7 +2755,7 @@ async function leftOutInRemovedFolders(repoDir: string): Promise<string[]> {
       const folder = file.slice(0, slash);
       const files = visible.get(folder) ?? 0;
       if (files > 0) {
-        return deleted.get(folder) === files && !fs.existsSync(path.join(repoDir, folder));
+        return deleted.get(folder) === files && !folderHasEntries(path.join(repoDir, folder));
       }
     }
     return false;
@@ -2835,11 +2865,21 @@ export const INODE_FLOOR = INODE_FLOOR_DEFAULT;
 async function ensureFreeInodes(
   dir: string,
   entries: TreeEntry[],
-  omitted: number,
+  omit: TreeEntry[],
   repo: string,
 ): Promise<void> {
+  // Only what this checkout will create takes inodes: on a refresh, a file
+  // already in the index and a folder already on disk reuse their own.
+  const listed = await runGit(["ls-files", "-z"], { cwd: dir, timeoutMs: GIT_COMMAND_TIMEOUT_MS });
+  const indexed = new Set(listed.code === 0 ? listed.stdout.split("\0").filter(Boolean) : []);
+  const skipped = new Set(omit.map((entry) => entry.path));
+  let files = 0;
   const folders = new Set<string>();
   for (const entry of entries) {
+    if (skipped.has(entry.path) || indexed.has(entry.path)) {
+      continue;
+    }
+    files += 1;
     for (
       let slash = entry.path.indexOf("/");
       slash > 0;
@@ -2848,12 +2888,18 @@ async function ensureFreeInodes(
       folders.add(entry.path.slice(0, slash));
     }
   }
-  const needed = entries.length - omitted + folders.size + limits.inodeFloor;
+  let newFolders = 0;
+  for (const folder of folders) {
+    if (!fs.existsSync(path.join(dir, folder))) {
+      newFolders += 1;
+    }
+  }
+  const needed = files + newFolders + limits.inodeFloor;
   const stats = await fs.promises.statfs(dir).catch(() => null);
   // A filesystem that does not count inodes reports none at all.
   if (stats && stats.files > 0 && stats.ffree < needed) {
     throw new CheckoutError(
-      `${repo} needs about ${needed - limits.inodeFloor} files and folders, and the brand's volume has ${stats.ffree} left.`,
+      `${repo} needs about ${needed - limits.inodeFloor} new files and folders, and the brand's volume has ${stats.ffree} left.`,
       507,
       "Finish or abandon other repository work on this brand, or use the integration to read individual files.",
     );
@@ -2871,7 +2917,6 @@ async function materialize(
     mode: MaterializeMode;
     deadline: number;
     budget: () => Promise<boolean>;
-    fresh?: boolean;
   },
 ): Promise<OmittedFiles | undefined> {
   const { mode, deadline, budget } = options;
@@ -2910,11 +2955,8 @@ async function materialize(
       `This repository is too large for a brokered checkout (most files: ${largestFolders(tree.entries)}). ` +
         `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
-  } // Only a fresh clone takes new inodes for every file; a refresh reuses
-  // the checkout's own.
-  if (options.fresh) {
-    await ensureFreeInodes(dir, tree.entries, omit.length, request.repo);
   }
+  await ensureFreeInodes(dir, tree.entries, omit, request.repo);
 
   if (omit.length === 0) {
     await setOmissions(dir, []);
@@ -3281,12 +3323,11 @@ async function cloneFresh(
       mode = "media";
     }
     const omitted = ref?.isSha
-      ? await fetchRef(staging, request, ref, budget, mode, deadline, true)
+      ? await fetchRef(staging, request, ref, budget, mode, deadline)
       : await materialize(staging, await resolveCommit(staging, "HEAD"), request, ref, {
           mode,
           deadline,
           budget,
-          fresh: true,
         });
     // 0755: the sandbox must traverse owner directories to reach the checkout,
     // and cannot rely on the shared group (see makeReadableByTools).

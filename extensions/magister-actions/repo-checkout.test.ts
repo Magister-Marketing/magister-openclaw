@@ -3472,14 +3472,46 @@ describe("a repository larger than the checkout limits", () => {
     await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
   });
 
-  it("checks free inodes only when cloning, so a refresh never refuses its own files", async () => {
-    filteredOrigin({ "README.md": "hi\n" });
+  it("counts only the files a refresh adds against free inodes, never the checkout's own", async () => {
+    const { origin, seed } = filteredOrigin({ "README.md": "hi\n", "src/a.ts": "a\n" });
     await checkoutRepository(request());
-    setCheckoutLimitsForTests({ inodeFloor: Number.MAX_SAFE_INTEGER / 2 });
-
+    writeFiles(seed, { "src/b.ts": "b\n" });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "second");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    // A volume with room for a few new files above the floor, not for the whole tree again.
+    const statfs = vi
+      .spyOn(fs.promises, "statfs")
+      .mockResolvedValue({ files: 64_000, ffree: 2_100 } as Awaited<
+        ReturnType<typeof fs.promises.statfs>
+      >);
     const refreshed = await checkoutRepository(request());
+    expect(refreshed.status).toBe("refreshed");
 
-    expect(refreshed.status).toBe("already_current");
+    writeFiles(
+      seed,
+      Object.fromEntries(
+        Array.from({ length: 200 }, (_, index) => [`many/f-${index}.ts`, `${index}\n`]),
+      ),
+    );
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "third");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
+    statfs.mockRestore();
+  });
+
+  it("refuses a commit that empties a folder of its visible files while left-out ones stay", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "public/index.html": "<h1>hi</h1>\n",
+      ...videos(3, 200 * KiB),
+    });
+    const receipt = await checkoutRepository(request());
+    fs.rmSync(path.join(receipt.path, "public/index.html"));
+
+    await expect(prepareRepoCommit(prepare())).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it("lets a commit delete a visible file beside left-out ones while their folder stays", async () => {
@@ -3487,6 +3519,7 @@ describe("a repository larger than the checkout limits", () => {
     filteredOrigin({
       "README.md": "hi\n",
       "public/index.html": "<h1>hi</h1>\n",
+      "public/about.html": "<h1>about</h1>\n",
       ...videos(3, 200 * KiB),
     });
     const receipt = await checkoutRepository(request());
