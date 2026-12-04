@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -19,6 +20,10 @@ import {
   awaitRepositoryIdle,
   checkoutRepository,
   CI_DEFINITION_PATHS,
+  EVICT_IDLE_MS,
+  evictIdleCheckouts,
+  setCheckoutLimitsForTests,
+  setRemoteUrlForTests,
   detectPackageManager,
   findPackageProjects,
   ensureRepoRoot,
@@ -3164,5 +3169,515 @@ describe("brokered checkout route", () => {
 
     expect(response.status).toBe(401);
     expect(diagnostics.some((event) => event.type === "http.request.error")).toBe(false);
+  });
+});
+
+describe("a repository larger than the checkout limits", () => {
+  const KiB = 1024;
+
+  afterEach(() => {
+    setRemoteUrlForTests(null);
+    setCheckoutLimitsForTests(null);
+  });
+
+  function writeFiles(dir: string, files: Record<string, string | Buffer>): void {
+    for (const [relative, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, relative)), { recursive: true });
+      fs.writeFileSync(path.join(dir, relative), content);
+    }
+  }
+
+  /** A bare upstream that allows what GitHub and GitLab allow (filtered
+   *  clones, and fetching one object by id), which fresh checkouts clone. */
+  function filteredOrigin(files: Record<string, string | Buffer>): {
+    origin: string;
+    seed: string;
+  } {
+    const seed = scratch("magister-seed-");
+    git(seed, "init", "--quiet", "--initial-branch=main");
+    writeFiles(seed, files);
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "first");
+    const origin = scratch("magister-bare-");
+    git(origin, "init", "--quiet", "--bare", "--initial-branch=main");
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    process.env.MAGISTER_REPO_ROOT = scratch("magister-repos-");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    return { origin, seed };
+  }
+
+  function present(repoDir: string, relative: string): boolean {
+    return fs.existsSync(path.join(repoDir, relative));
+  }
+
+  /** Objects of HEAD not on disk: what the checkout never downloaded. */
+  function notDownloaded(repoDir: string): number {
+    return git(repoDir, "rev-list", "--objects", "--missing=print", "HEAD")
+      .split("\n")
+      .filter((line) => line.startsWith("?")).length;
+  }
+
+  const videos = (count: number, size: number) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [`public/video-${index}.mp4`, randomBytes(size)]),
+    );
+
+  it("checks out every file, the large ones too, when the whole repository fits", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB });
+    filteredOrigin({ "README.md": "hi\n", "public/hero.png": randomBytes(32 * KiB) });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.status).toBe("checked_out");
+    expect(receipt.omitted).toBeUndefined();
+    expect(fs.statSync(path.join(receipt.path, "public/hero.png")).size).toBe(32 * KiB);
+    expect(git(receipt.path, "status", "--porcelain")).toBe("");
+    expect(notDownloaded(receipt.path)).toBe(0);
+  });
+
+  it("leaves the large files out when they do not fit, keeps the lockfile, and says which", async () => {
+    // Before: every checkout of this repository was refused as too large.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "src/app.ts": "export const app = 1;\n",
+      "package-lock.json": JSON.stringify({ padding: "x".repeat(10 * KiB) }),
+      ...videos(3, 200 * KiB),
+    });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.status).toBe("checked_out");
+    expect(receipt.omitted).toMatchObject({ reason: "large_files", count: 3 });
+    expect(receipt.omitted?.paths.toSorted()).toEqual([
+      "public/video-0.mp4",
+      "public/video-1.mp4",
+      "public/video-2.mp4",
+    ]);
+    expect(receipt.omitted?.note).toContain("still in the repository");
+    expect(present(receipt.path, "public/video-0.mp4")).toBe(false);
+    expect(present(receipt.path, "src/app.ts")).toBe(true);
+    expect(present(receipt.path, "package-lock.json")).toBe(true);
+    expect(receipt.byte_size).toBeLessThanOrEqual(400 * KiB);
+    // The download that did not fit was dropped, not kept in .git.
+    expect(notDownloaded(receipt.path)).toBe(3);
+    expect(git(receipt.path, "status", "--porcelain")).toBe("");
+  });
+
+  it("keeps the left-out files unchanged in a commit it prepares and pushes", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    const { origin } = filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+    const receipt = await checkoutRepository(request());
+    expect(receipt.omitted?.count).toBe(3);
+
+    fs.writeFileSync(path.join(receipt.path, "README.md"), "edited\n");
+    const prepared = await prepareRepoCommit(prepare());
+    expect(prepared.changed_files).toEqual([{ path: "README.md", change: "modified" }]);
+    const pushed = await pushRepoBranch(push({ commit_sha: prepared.commit_sha }));
+
+    expect(pushed.status).toBe("pushed");
+    const onMain = git(origin, "ls-tree", "-r", "main", "--", "public");
+    const onBranch = git(origin, "ls-tree", "-r", "magister/readme", "--", "public");
+    expect(onBranch).toBe(onMain);
+    expect(onBranch.split("\n").filter(Boolean)).toHaveLength(3);
+  });
+
+  it("leaves a new large file out on refresh without downloading it", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    const { origin, seed } = filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+    const first = await checkoutRepository(request());
+    expect(first.omitted?.count).toBe(3);
+
+    writeFiles(seed, { "README.md": "second\n", "public/new.mp4": randomBytes(8 * KiB) });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "second");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+
+    const refreshed = await checkoutRepository(request());
+
+    expect(refreshed.status).toBe("refreshed");
+    expect(refreshed.omitted).toMatchObject({ reason: "large_files", count: 4 });
+    expect(fs.readFileSync(path.join(refreshed.path, "README.md"), "utf8")).toBe("second\n");
+    expect(present(refreshed.path, "public/new.mp4")).toBe(false);
+    expect(notDownloaded(refreshed.path)).toBe(4);
+  });
+
+  it("leaves images and media out when even the smaller files do not fit", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 200 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`public/img-${index}.png`, randomBytes(10 * KiB)]),
+    );
+    filteredOrigin({ "src/app.ts": "export const app = 1;\n", "package.json": "{}\n", ...images });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.status).toBe("checked_out");
+    expect(receipt.omitted).toMatchObject({ reason: "media", count: 30 });
+    expect(present(receipt.path, "src/app.ts")).toBe(true);
+    expect(present(receipt.path, "package.json")).toBe(true);
+    expect(present(receipt.path, "public/img-0.png")).toBe(false);
+    expect(receipt.byte_size).toBeLessThanOrEqual(200 * KiB);
+    expect(git(receipt.path, "status", "--porcelain")).toBe("");
+  });
+
+  it("never follows a folder the old commit made a link when removing a left-out file", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    const outside = scratch("magister-outside-");
+    fs.writeFileSync(path.join(outside, "victim.txt"), "keep me\n");
+    const { origin, seed } = filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+    fs.symlinkSync(outside, path.join(seed, "x"));
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "link");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    const first = await checkoutRepository(request());
+    expect(first.omitted?.reason).toBe("large_files");
+
+    git(seed, "rm", "--quiet", "x");
+    writeFiles(seed, { "x/victim.txt": randomBytes(8 * KiB) });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "folder");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+
+    const refreshed = await checkoutRepository(request());
+
+    expect(refreshed.status).toBe("refreshed");
+    expect(fs.readFileSync(path.join(outside, "victim.txt"), "utf8")).toBe("keep me\n");
+  });
+
+  it("refuses to prepare a commit that changes a left-out file, naming it", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+    const receipt = await checkoutRepository(request());
+    fs.writeFileSync(path.join(receipt.path, "README.md"), "edited\n");
+    fs.mkdirSync(path.join(receipt.path, "public"), { recursive: true });
+    fs.writeFileSync(path.join(receipt.path, "public/video-0.mp4"), "compressed\n");
+
+    await expect(prepareRepoCommit(prepare())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("public/video-0.mp4"),
+    });
+  });
+
+  it("refuses rather than leave out more files than git can match quickly", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB, maxOmitted: 2 });
+    filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({
+      statusCode: 413,
+      message: expect.stringContaining("would have to be left out"),
+    });
+  });
+
+  it("leaves the media out when the smaller files download within the limit but not once checked out too", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 250 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 40 }, (_, index) => [`public/img-${index}.webp`, randomBytes(4 * KiB)]),
+    );
+    filteredOrigin({ "src/app.ts": "export const app = 1;\n", ...images });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.omitted).toMatchObject({ reason: "media", count: 40 });
+    expect(receipt.byte_size).toBeLessThanOrEqual(250 * KiB);
+    // Exact paths, never a wildcard that could also hide a folder.
+    const patterns = fs.readFileSync(
+      path.join(receipt.path, ".git", "info", "sparse-checkout"),
+      "utf8",
+    );
+    expect(patterns).toContain("!/public/img-0.webp\n");
+    expect(patterns).not.toMatch(/^!\*/m);
+  });
+
+  it("in media mode keeps a folder named like a media file, and refuses a commit changing a left-out image", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 200 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`public/img-${index}.png`, randomBytes(10 * KiB)]),
+    );
+    filteredOrigin({ "sites/acme.png/index.html": "<h1>acme</h1>\n", ...images });
+
+    const receipt = await checkoutRepository(request());
+    expect(receipt.omitted?.reason).toBe("media");
+    expect(present(receipt.path, "sites/acme.png/index.html")).toBe(true);
+
+    fs.mkdirSync(path.join(receipt.path, "public"), { recursive: true });
+    fs.writeFileSync(path.join(receipt.path, "public/new.png"), "new\n");
+    const prepared = await prepareRepoCommit(prepare());
+    expect(prepared.changed_files).toEqual([{ path: "public/new.png", change: "added" }]);
+
+    fs.writeFileSync(path.join(receipt.path, "public/img-0.png"), "changed\n");
+    await expect(prepareRepoCommit(prepare({ message: "Change an image" }))).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("public/img-0.png"),
+    });
+  });
+
+  it("refuses a path with another checkout inside it, even when told to discard", async () => {
+    filteredOrigin({ "README.md": "hi\n" });
+    const root = process.env.MAGISTER_REPO_ROOT as string;
+    fs.mkdirSync(path.join(root, "acme", "site", "nested", ".git"), { recursive: true });
+
+    await expect(
+      checkoutRepository(request({ discard_local_changes: true })),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("another checkout is inside it"),
+    });
+    expect(fs.existsSync(path.join(root, "acme", "site", "nested", ".git"))).toBe(true);
+  });
+
+  it("in media mode still leaves out the large files the first clone found", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 200 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`public/img-${index}.png`, randomBytes(10 * KiB)]),
+    );
+    filteredOrigin({
+      "src/app.ts": "export const app = 1;\n",
+      "data/big.json": randomBytes(150 * KiB),
+      ...images,
+    });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.omitted).toMatchObject({ reason: "media", count: 31 });
+    expect(present(receipt.path, "data/big.json")).toBe(false);
+    expect(present(receipt.path, "src/app.ts")).toBe(true);
+
+    const refreshed = await checkoutRepository(request());
+    expect(refreshed.status).toBe("already_current");
+    expect(refreshed.omitted?.count).toBe(31);
+  });
+
+  it("refuses a commit that deletes a folder holding left-out files, naming them", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "public/index.html": "<h1>hi</h1>\n",
+      ...videos(3, 200 * KiB),
+    });
+    const receipt = await checkoutRepository(request());
+    fs.rmSync(path.join(receipt.path, "public"), { recursive: true, force: true });
+
+    await expect(prepareRepoCommit(prepare())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("public/video-0.mp4"),
+    });
+  });
+
+  it("refuses a checkout that would take the volume's last inodes", async () => {
+    setCheckoutLimitsForTests({ inodeFloor: Number.MAX_SAFE_INTEGER / 2 });
+    filteredOrigin({ "README.md": "hi\n" });
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
+  });
+
+  it("counts only the files a refresh adds against free inodes, never the checkout's own", async () => {
+    const { origin, seed } = filteredOrigin({ "README.md": "hi\n", "src/a.ts": "a\n" });
+    await checkoutRepository(request());
+    writeFiles(seed, { "src/b.ts": "b\n" });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "second");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    // A volume with room for a few new files above the floor, not for the whole tree again.
+    const statfs = vi
+      .spyOn(fs.promises, "statfs")
+      .mockResolvedValue({ files: 64_000, ffree: 2_100 } as Awaited<
+        ReturnType<typeof fs.promises.statfs>
+      >);
+    const refreshed = await checkoutRepository(request());
+    expect(refreshed.status).toBe("refreshed");
+
+    writeFiles(
+      seed,
+      Object.fromEntries(
+        Array.from({ length: 200 }, (_, index) => [`many/f-${index}.ts`, `${index}\n`]),
+      ),
+    );
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "third");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
+    statfs.mockRestore();
+  });
+
+  it("refuses a commit that empties a folder of its visible files while left-out ones stay", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "public/index.html": "<h1>hi</h1>\n",
+      ...videos(3, 200 * KiB),
+    });
+    const receipt = await checkoutRepository(request());
+    fs.rmSync(path.join(receipt.path, "public/index.html"));
+
+    await expect(prepareRepoCommit(prepare())).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("lets a commit delete a visible file beside left-out ones while their folder stays", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "public/index.html": "<h1>hi</h1>\n",
+      "public/about.html": "<h1>about</h1>\n",
+      ...videos(3, 200 * KiB),
+    });
+    const receipt = await checkoutRepository(request());
+    fs.rmSync(path.join(receipt.path, "public/index.html"));
+
+    const prepared = await prepareRepoCommit(prepare());
+
+    expect(prepared.changed_files).toEqual([{ path: "public/index.html", change: "deleted" }]);
+  });
+
+  it("keeps Yarn's checked-in release and Plug'n'Play files, whatever their size", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      ".yarn/releases/yarn-4.cjs": randomBytes(8 * KiB),
+      ".pnp.cjs": randomBytes(8 * KiB),
+      ...videos(3, 200 * KiB),
+    });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.omitted?.count).toBe(3);
+    expect(present(receipt.path, ".yarn/releases/yarn-4.cjs")).toBe(true);
+    expect(present(receipt.path, ".pnp.cjs")).toBe(true);
+  });
+
+  it("refuses over files written where a removed checkout was, until the caller discards them", async () => {
+    filteredOrigin({ "README.md": "hi\n" });
+    const stray = path.join(process.env.MAGISTER_REPO_ROOT as string, "acme", "site");
+    fs.mkdirSync(path.join(stray, "src"), { recursive: true });
+    fs.writeFileSync(path.join(stray, "src", "a.ts"), "edit\n");
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("no longer checked out"),
+    });
+    expect(fs.existsSync(path.join(stray, "src", "a.ts"))).toBe(true);
+
+    const receipt = await checkoutRepository(request({ discard_local_changes: true }));
+    expect(receipt.status).toBe("checked_out");
+    expect(present(receipt.path, "README.md")).toBe(true);
+  });
+
+  it("refuses a repository with too many files, naming where they are", async () => {
+    setCheckoutLimitsForTests({ maxFiles: 10 });
+    filteredOrigin(
+      Object.fromEntries(
+        Array.from({ length: 20 }, (_, index) => [`content/post-${index}.md`, `# ${index}\n`]),
+      ),
+    );
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({
+      statusCode: 413,
+      userAction: expect.stringContaining("content/ 20"),
+    });
+    expect(fs.existsSync(path.join(process.env.MAGISTER_REPO_ROOT as string, "acme", "site"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("making room for a new checkout", () => {
+  afterEach(() => {
+    setRemoteUrlForTests(null);
+    setCheckoutLimitsForTests(null);
+  });
+
+  /** A checkout of `name` last used `ageMs` ago, cloned from a fresh upstream. */
+  function existingCheckout(root: string, name: string, ageMs: number): string {
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    fs.writeFileSync(path.join(origin, "README.md"), `${name}\n`);
+    git(origin, "add", "README.md");
+    git(origin, "commit", "--quiet", "-m", "first");
+    const repoDir = path.join(root, "acme", name);
+    fs.mkdirSync(path.dirname(repoDir), { recursive: true });
+    git(root, "clone", "--quiet", "--depth", "1", `file://${origin}`, repoDir);
+    fs.writeFileSync(
+      path.join(repoDir, ".git", "magister-checkout.json"),
+      JSON.stringify({
+        repo: `acme/${name}`,
+        last_used_at: new Date(Date.now() - ageMs).toISOString(),
+      }),
+    );
+    return repoDir;
+  }
+
+  function newUpstream(): void {
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    fs.writeFileSync(path.join(origin, "README.md"), "site\n");
+    git(origin, "add", "README.md");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+  }
+
+  it("removes an idle checkout with nothing unsaved, oldest first, then checks out", async () => {
+    // Before: refused with 507 until the idle checkouts reached their 24-hour TTL.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const idle = existingCheckout(root, "idle", EVICT_IDLE_MS + 60_000);
+    const recent = existingCheckout(root, "recent", 60_000);
+    newUpstream();
+    // Room for what is left once the idle one is gone.
+    const recentBytes = measureTree(recent, { maxFiles: Infinity, maxBytes: Infinity });
+    setCheckoutLimitsForTests({ maxTotalBytes: (await recentBytes).bytes + 1 });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.status).toBe("checked_out");
+    expect(fs.existsSync(idle)).toBe(false);
+    expect(fs.existsSync(recent)).toBe(true);
+  });
+
+  it("never removes a checkout with uncommitted work, and refuses instead", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const dirty = existingCheckout(root, "dirty", EVICT_IDLE_MS + 60_000);
+    fs.writeFileSync(path.join(dirty, "README.md"), "unsaved\n");
+    newUpstream();
+    setCheckoutLimitsForTests({ maxTotalBytes: 1 });
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
+    expect(fs.readFileSync(path.join(dirty, "README.md"), "utf8")).toBe("unsaved\n");
+  });
+
+  it("keeps an idle checkout that pushed a branch within the TTL", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const pushed = existingCheckout(root, "pushed", EVICT_IDLE_MS + 60_000);
+    const markerFile = path.join(pushed, ".git", "magister-checkout.json");
+    const marker = JSON.parse(fs.readFileSync(markerFile, "utf8"));
+    marker.pushed = [
+      {
+        branch: "magister/x",
+        sha: "a".repeat(40),
+        pushed_at: new Date(Date.now() - EVICT_IDLE_MS - 60_000).toISOString(),
+      },
+    ];
+    fs.writeFileSync(markerFile, JSON.stringify(marker));
+    setCheckoutLimitsForTests({ maxTotalBytes: 1 });
+
+    const { removed } = await evictIdleCheckouts();
+
+    expect(removed).toEqual([]);
+    expect(fs.existsSync(pushed)).toBe(true);
+  });
+
+  it("stops removing once there is room", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const oldest = existingCheckout(root, "oldest", EVICT_IDLE_MS + 120_000);
+    const older = existingCheckout(root, "older", EVICT_IDLE_MS + 60_000);
+    const olderBytes = (await measureTree(older, { maxFiles: Infinity, maxBytes: Infinity })).bytes;
+    setCheckoutLimitsForTests({ maxTotalBytes: olderBytes + 1 });
+
+    const { removed } = await evictIdleCheckouts();
+
+    expect(removed).toEqual([oldest]);
+    expect(fs.existsSync(older)).toBe(true);
   });
 });
