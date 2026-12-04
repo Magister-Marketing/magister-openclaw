@@ -12,6 +12,7 @@ import {
   PASTE_NOTE_MARKER,
   requestAnswerLabels,
   ungroundedFigures,
+  type FigureEdit,
 } from "./draft-verification.js";
 
 describe("request-grounded draft checks", () => {
@@ -356,9 +357,9 @@ describe("figures grounded in tool output", () => {
       },
     ];
 
-    it("reads the answer block the request asks for, and not data, steps or quoted material", () => {
+    it("reads the answer block the request lays out with placeholders, and nothing else", () => {
       expect(deriveDraftContract(brief)).toEqual({ figuresGrounded: true, answerLabels: labels });
-      expect(requestAnswerLabels("Answer each:\n- **Q1:** <rate>\n- **Q2:** <count>")).toEqual([
+      expect(requestAnswerLabels("Answer each:\n- **Q1:** <rate>\n- **Q2:** [count]")).toEqual([
         "Q1",
         "Q2",
       ]);
@@ -372,8 +373,11 @@ describe("figures grounded in tool output", () => {
         "Spend:\nWeek 1: $1,234\nWeek 2: $2,468\nWeek 3: $3,100",
         "A1: 5\nA2: 6",
         "Step 1: load the export\nStep 2: group it by week",
+        "Q1: What did pb-video spend over the 28 days?\nQ2: What did it spend a week?",
+        "V1: Save 20% today\nV2: Free shipping this week",
+        Array.from({ length: 30 }, (_, i) => `A${i + 1}: <x>`).join("\n"),
       ]) {
-        expect(requestAnswerLabels(request), request).toEqual([]);
+        expect(requestAnswerLabels(request), request.slice(0, 40)).toEqual([]);
       }
     });
 
@@ -396,82 +400,16 @@ describe("figures grounded in tool output", () => {
       expect(figuresLabelInstruction()).not.toContain("answer lines");
     });
 
-    it("keeps the answer block exactly as drafted when an edit would add to, remove or split an answer line", () => {
+    it("removes working appended after an answer's unchanged figure", () => {
+      // Each edit only appended to an answer line: none is left, and the draft ships as written.
       expect(applyFigureEdits(draft, shownAfter, labels)).toBeUndefined();
       // Without the request's labels the edits apply as before.
       expect(applyFigureEdits(draft, shownAfter)).toContain("A3: 2,254 (225380 ÷ 100");
-      for (const edit of [
-        { find: "A5: 484  \n", replace: "" },
-        { find: "A5: 484", replace: "A5: about five hundred" },
-        // Operands first: the line must not end up stating 225380.
-        { find: "A3: 2,254", replace: "A3: 225380 ÷ 100 = 2,254" },
-        { find: "A3: 2,254", replace: "A3: 2,254\n(225380 ÷ 100 = 2,253.8)" },
-        { find: "A3: 2,254", replace: "A3: $2.2K" },
-      ]) {
-        expect(applyFigureEdits(draft, [edit], labels), edit.replace).toBeUndefined();
-      }
-    });
-
-    it("applies the arithmetic in the body and a corrected figure on the line, which ground the answers", () => {
+      // With the arithmetic also shown in the body, the body edits apply and ground the answers.
       const patched = applyFigureEdits(draft, [...shownAfter, ...groundInBody], labels);
-      expect(patched).toBeDefined();
       expect(patched!.endsWith(answers)).toBe(true);
       expect(ungroundedFigures(patched!, evidence)).toEqual([]);
-      expect(applyFigureEdits(draft, [{ find: "A3: 2,254", replace: "A3: 2,253.8" }], labels)).toBe(
-        body + answers.replace("A3: 2,254", "A3: 2,253.8"),
-      );
-      // Once one edit would break the block, a figure change in the same list waits too.
-      expect(
-        applyFigureEdits(
-          draft,
-          [...shownAfter, { find: "A6: 51,020", replace: "A6: 51,021" }, ...groundInBody],
-          labels,
-        )!.endsWith(answers),
-      ).toBe(true);
-    });
-
-    it("never ships half of a swap, whichever line carries the note", () => {
-      const swap = [
-        { find: "A2: 13%", replace: "A2: 63%" },
-        { find: "A3: 63%", replace: "A3: 13% (oolong's share)" },
-      ];
-      expect(
-        applyFigureEdits("Shares:\nA2: 13%\nA3: 63%\nDone.", swap, ["A2", "A3"]),
-      ).toBeUndefined();
-      expect(
-        applyFigureEdits(
-          "Shares:\nA2: 13%\nA3: 63%\nDone.",
-          [swap[0], { find: "A3: 63%", replace: "A3: 13%" }],
-          ["A2", "A3"],
-        ),
-      ).toBe("Shares:\nA2: 63%\nA3: 13%\nDone.");
-      // An answer explained on a line of its own above the block.
-      const explained = "Findings:\nA1: 63 keywords already won.\n\nShares:\nA1: 13%\nA2: 63%";
-      expect(
-        applyFigureEdits(
-          explained,
-          [
-            { find: "A1: 13%", replace: "A1: 63% (oolong's share)" },
-            { find: "A2: 63%", replace: "A2: 13%" },
-          ],
-          ["A1", "A2"],
-        ),
-      ).toBeUndefined();
-      expect(
-        applyFigureEdits(
-          explained,
-          [
-            {
-              find: "A1: 63 keywords already won.",
-              replace: "A1: 63 keywords are already won (rank 3 or better).",
-            },
-          ],
-          ["A1", "A2"],
-        ),
-      ).toBe(explained.replace("already won.", "are already won (rank 3 or better)."));
-    });
-
-    it("reads the answer forms the figures check reads, and leaves lines the request did not ask for alone", () => {
+      // In the forms the figures check reads.
       const q = ["Q1", "Q2", "Q3"];
       for (const line of [
         "**Q1:** 2,254",
@@ -486,38 +424,78 @@ describe("figures grounded in tool output", () => {
           line,
         ).toBeUndefined();
       }
-      expect(
-        applyFigureEdits("Intro.\nQ2: 3.2\nEnd.", [{ find: "Q2: 3.2", replace: "Q2: 3.2x" }], q),
-      ).toBe("Intro.\nQ2: 3.2x\nEnd.");
-      expect(
-        applyFigureEdits(
-          "Intro.\nQ3: $4.20\nEnd.",
-          [{ find: "Q3: $4.20", replace: "Q3: -$4.20" }],
-          q,
-        ),
-      ).toBe("Intro.\nQ3: -$4.20\nEnd.");
-      const report = "Spend by week:\n- Week 1: $1,234\n- Week 2: $2,468\nQ4: 2026\nEnd.";
-      expect(
-        applyFigureEdits(
-          report,
-          [
-            { find: "- Week 2: $2,468", replace: "- Week 2: $1,234 × 2 = $2,468" },
-            { find: "- Week 1: $1,234", replace: "- Week 1 (Nov 3–9): $1,234" },
-            { find: "Q4: 2026", replace: "Q4 2026: no spend" },
-          ],
-          q,
-        ),
-      ).toBe(
-        "Spend by week:\n- Week 1 (Nov 3–9): $1,234\n- Week 2: $1,234 × 2 = $2,468\nQ4 2026: no spend\nEnd.",
+    });
+
+    it("applies every other edit exactly as it would without labels", () => {
+      const same = (text: string, edits: FigureEdit[], q: string[]) =>
+        expect(applyFigureEdits(text, edits, q)).toBe(applyFigureEdits(text, edits));
+      for (const edits of [
+        // A corrected figure, arithmetic written in place of the figure, a
+        // changed figure with a note, a line taken out or put on two lines.
+        [{ find: "A3: 2,254", replace: "A3: 2,253.8" }],
+        [{ find: "A3: 2,254", replace: "A3: 225380 ÷ 100 = 2,254" }],
+        [{ find: "A3: 2,254", replace: "A3: 2,253 (rounded down)" }],
+        [{ find: "A5: 484  \n", replace: "" }],
+        [{ find: "A3: 2,254", replace: "A3: 2,254\n(225380 ÷ 100 = 2,253.8)" }],
+        [...groundInBody, { find: "A6: 51,020", replace: "A6: 51,021" }],
+      ]) {
+        same(draft, edits, labels);
+      }
+      // A swap with a note on one side ships both halves, as on main.
+      same(
+        "Shares:\nA2: 13%\nA3: 63%\nDone.",
+        [
+          { find: "A2: 13%", replace: "A2: 63%" },
+          { find: "A3: 63%", replace: "A3: 13% (oolong's share)" },
+        ],
+        ["A2", "A3"],
+      );
+      // The label pass fixing the body and the block together.
+      same(
+        "Oolong holds 13% and matcha 63%.\n\nA1: 13%\nA2: 63%",
+        [
+          { find: "Oolong holds 13% and matcha 63%.", replace: "Oolong holds 63% and matcha 13%." },
+          { find: "A1: 13%", replace: "A1: 63% (oolong)" },
+          { find: "A2: 63%", replace: "A2: 13%" },
+        ],
+        ["A1", "A2"],
+      );
+      // An answer explained on a line of its own above the bare block.
+      same(
+        "Findings:\nA1: 13% of clicks are oolong.\n\nA1: 13%\nA2: 63%",
+        [
+          {
+            find: "A1: 13% of clicks are oolong.",
+            replace: "A1: 13% of clicks are oolong's (rank 3 or better).",
+          },
+        ],
+        ["A1", "A2"],
+      );
+      // Lines the request did not ask for.
+      same(
+        "Spend by week:\n- Week 1: $1,234\n- Week 2: $2,468\nEnd.",
+        [
+          { find: "- Week 2: $2,468", replace: "- Week 2: $1,234 × 2 = $2,468" },
+          { find: "- Week 1: $1,234", replace: "- Week 1 (Nov 3–9): $1,234" },
+        ],
+        ["Q1", "Q2"],
       );
     });
 
-    it("scans a line of thousands of spaces in linear time", () => {
+    it("scans long lines and a full set of labels in linear time", () => {
       const spaces = " ".repeat(20_000);
-      const text = `Intro.\nA1:${spaces}5${spaces}x\nA2: 6\nEnd.`;
+      const many = Array.from({ length: 26 }, (_, i) => `A${i + 1}`);
+      const text = `Intro.\nA1:${spaces}5${spaces}x\n${many
+        .map((l) => `${l}: 1,234`)
+        .join("\n")
+        .repeat(40)}\nEnd.`;
+      const edits = Array.from({ length: 40 }, (_, i) => ({
+        find: `${"Intro."}`,
+        replace: `Intro ${i}.`,
+      }));
       const started = performance.now();
-      applyFigureEdits(text, [{ find: "Intro.", replace: "Intro, revised." }], ["A1", "A2"]);
-      expect(performance.now() - started).toBeLessThan(250);
+      applyFigureEdits(text, edits, many);
+      expect(performance.now() - started).toBeLessThan(500);
     });
   });
 });

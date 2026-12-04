@@ -831,20 +831,21 @@ const SEPARATOR = String.raw`(?:[ \t]*(?:\*\*|__))?[ \t]*[:=][ \t]*(?:(?:\*\*|__
 const ANSWER_FIGURE = String.raw`[-−]?[$€£]?[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:%|x)?(?![\w.,]?\d)(?![A-Za-z])`;
 /** A request line that starts its quoted material, as deriveRequestContract splits it. */
 const MATERIAL_LINE = /^\s*(?:---+|<[^>]*>|(?:#{1,6}\s+)?(?:source|reference|attachment)\b)/i;
-/** A template line of an answer block: a label whose value is not itself a figure. */
-const TEMPLATE_LINE = new RegExp(
-  `${LINE_START}${ANSWER_LABEL}(?!\\d)${SEPARATOR}(?![-−]?[$€£]?[-−]?\\d)(\\S)`,
-);
+/** A template line of an answer block: a label and a placeholder ("A1: <…>"). */
+const TEMPLATE_LINE = new RegExp(`${LINE_START}${ANSWER_LABEL}(?!\\d)${SEPARATOR}[<[{]`);
+/** Nothing after a figure but a closing marker and whitespace. */
+const BARE_REST = /^(?:[ \t]*(?:\*\*|__))?[ \t\r]*$/;
 const MAX_ANSWER_SCAN_CHARS = 64_000;
+/** More labels than this is a sheet, not an answer block. */
+const MAX_ANSWER_LABELS = 26;
 
 /**
  * The labels of the answer block a request asks for, as "A1", "A2": two or
  * more template lines of its instructions, before any quoted material, whose
- * labels share a prefix. A template line's value is not a figure (pasted
- * data such as "Week 1: $1,234" is not a template), and its label is short
- * ("A1", "Q2") or its value a placeholder ("Answer 1: <…>"), so numbered
- * steps ("Step 1: load the export") are not one either. Read line by line
- * over the first MAX_ANSWER_SCAN_CHARS, so a long paste costs nothing.
+ * labels share a prefix and whose values are placeholders ("A1: <how many
+ * keywords…>"). Pasted data, numbered steps and question lists are not
+ * templates. Read line by line over the first MAX_ANSWER_SCAN_CHARS, so a
+ * long paste costs nothing.
  */
 export function requestAnswerLabels(request: string): string[] {
   const byPrefix = new Map<string, Set<string>>();
@@ -853,11 +854,10 @@ export function requestAnswerLabels(request: string): string[] {
       break;
     }
     const match = TEMPLATE_LINE.exec(line);
-    if (!match || (match[1].length > 2 && !"<[{".includes(match[3]))) {
-      continue;
+    if (match) {
+      const prefix = match[1].toUpperCase();
+      byPrefix.set(prefix, (byPrefix.get(prefix) ?? new Set()).add(`${prefix}${Number(match[2])}`));
     }
-    const prefix = match[1].toUpperCase();
-    byPrefix.set(prefix, (byPrefix.get(prefix) ?? new Set()).add(`${prefix}${Number(match[2])}`));
   }
   const labels: string[] = [];
   for (const block of byPrefix.values()) {
@@ -865,76 +865,78 @@ export function requestAnswerLabels(request: string): string[] {
       labels.push(...block);
     }
   }
-  return labels;
+  return labels.length <= MAX_ANSWER_LABELS ? labels : [];
 }
 
-/** A label as a reply may write it: "A3", "a 3", "A03". */
-function labelPattern(label: string): string {
-  return label.replace(/^([A-Z]+)(\d+)$/, "$1[ \\t]?0?$2");
-}
-
-type AnswerBlock = {
-  /** How many bare answer lines each label has. */
-  counts: Map<string, number>;
-  /** The bare answer lines in order, as "A3: 2,254". */
-  signature: string;
-  /** Lines of text between the first and last bare answer line that are not one. */
-  interlopers: number;
-};
-
-type AnswerLinePattern = readonly [label: string, line: RegExp];
-
-/** Per label, a whole line that is the label and a figure alone. */
-function answerLinePatterns(labels: readonly string[]): AnswerLinePattern[] {
-  return labels.map((label) => [
-    label,
-    new RegExp(
-      `${LINE_START}${labelPattern(label)}(?!\\d)${SEPARATOR}(${ANSWER_FIGURE})(?:[ \\t]*(?:\\*\\*|__))?[ \\t\\r]*$`,
-      "i",
-    ),
-  ]);
-}
-
-/** The lines of ``text`` that are an answer label and a figure alone. */
-function answerBlock(text: string, patterns: readonly AnswerLinePattern[]): AnswerBlock {
-  const lines = text.split("\n");
-  const bare = lines.map((line) => {
-    for (const [label, pattern] of patterns) {
-      const match = pattern.exec(line);
-      if (match) {
-        return `${label}: ${match[1]}`;
-      }
+/** A line that starts with one of ``labels`` and a whole figure: "A3: 2,254" and what follows. */
+function answerLineReader(
+  labels: readonly string[],
+): (line: string) => { answer: string; rest: string } | null {
+  const names = labels.map((label) => label.replace(/^([A-Z]+)(\d+)$/, "$1[ \\t]?0?$2")).join("|");
+  const re = new RegExp(
+    `${LINE_START}(${names})(?!\\d)${SEPARATOR}(${ANSWER_FIGURE})([^\\n]*)$`,
+    "i",
+  );
+  return (line) => {
+    const match = re.exec(line);
+    if (!match) {
+      return null;
     }
-    return null;
-  });
-  const counts = new Map<string, number>();
-  for (const entry of bare) {
-    if (entry !== null) {
-      const label = entry.slice(0, entry.indexOf(":"));
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-  }
-  const first = bare.findIndex((entry) => entry !== null);
-  const last = bare.findLastIndex((entry) => entry !== null);
-  let interlopers = 0;
-  for (let index = first + 1; index < last; index += 1) {
-    if (bare[index] === null && lines[index].trim()) {
-      interlopers += 1;
-    }
-  }
-  return { counts, signature: bare.filter((entry) => entry !== null).join("\n"), interlopers };
+    const label = /^([A-Za-z]+)[ \t]?(\d+)$/.exec(match[1]);
+    return label
+      ? { answer: `${label[1].toUpperCase()}${Number(label[2])}: ${match[2]}`, rest: match[3] }
+      : null;
+  };
 }
 
 /**
- * Whether ``after`` lost one of ``before``'s bare answer lines (taken out,
- * renamed, or given anything after its figure on the line) or put text
- * between them.
+ * ``after`` with what an edit appended to a bare answer line removed, when
+ * the line still starts with the same label and the same figure: the line
+ * goes back to the label and the figure alone, as the request asked. Only a
+ * bare line the edit took away is restored, so an answer explained on a
+ * line of its own, a changed figure, or arithmetic written in place of the
+ * figure is left exactly as the edit wrote it.
  */
-function breaksAnswerBlock(before: AnswerBlock, after: AnswerBlock): boolean {
-  return (
-    [...before.counts].some(([label, count]) => (after.counts.get(label) ?? 0) < count) ||
-    after.interlopers > before.interlopers
-  );
+function restoreAnswerLines(
+  before: string,
+  after: string,
+  read: ReturnType<typeof answerLineReader>,
+): string {
+  const bareAnswers = (lines: readonly string[]) => {
+    const counts = new Map<string, number>();
+    for (const line of lines) {
+      const parsed = read(line);
+      if (parsed && BARE_REST.test(parsed.rest)) {
+        counts.set(parsed.answer, (counts.get(parsed.answer) ?? 0) + 1);
+      }
+    }
+    return counts;
+  };
+  const beforeLines = before.split("\n");
+  const afterLines = after.split("\n");
+  const now = bareAnswers(afterLines);
+  const lost = new Map<string, number>();
+  for (const [answer, count] of bareAnswers(beforeLines)) {
+    if (count > (now.get(answer) ?? 0)) {
+      lost.set(answer, count - (now.get(answer) ?? 0));
+    }
+  }
+  if (lost.size === 0) {
+    return after;
+  }
+  const unchanged = new Set(beforeLines);
+  return afterLines
+    .map((line) => {
+      const parsed = unchanged.has(line) ? null : read(line);
+      const left = parsed ? (lost.get(parsed.answer) ?? 0) : 0;
+      if (!parsed || left === 0 || BARE_REST.test(parsed.rest)) {
+        return line;
+      }
+      lost.set(parsed.answer, left - 1);
+      const kept = line.slice(0, line.length - parsed.rest.length);
+      return kept + parsed.rest.slice(parsed.rest.trimEnd().length);
+    })
+    .join("\n");
 }
 
 /**
@@ -942,52 +944,38 @@ function breaksAnswerBlock(before: AnswerBlock, after: AnswerBlock): boolean {
  * occurrences; the same sentence twice is the same correction twice), or
  * undefined when no edit applied or the result lost too much of the text.
  *
- * With the request's ``answerLabels``, the answer block keeps the form the
- * request fixed: each of its lines the label and a figure alone, nothing
- * between them. An edit may change a figure there. When any edit of the list
- * would break that (2026-11-23 benchmark: the figures correction wrote
- * "(225380 ÷ 100 = 2,253.8 …)" after three answers the brief required bare,
- * and the task failed with every number right), the block stays exactly as
- * drafted and only the edits that leave it alone apply, so a list that swaps
- * two answers and breaks one never ships half the swap.
+ * With the request's ``answerLabels``, text an edit appends after an
+ * answer's unchanged figure, on a line the request fixed as the label and
+ * the figure alone, is removed (2026-11-23 benchmark: the figures correction
+ * wrote "(225380 ÷ 100 = 2,253.8 …)" after three answers the brief required
+ * bare, and the task failed with every number right). Every other edit
+ * applies exactly as it would without labels, so the guard never changes a
+ * figure or holds back a correction.
  */
 export function applyFigureEdits(
   draft: string,
   edits: readonly FigureEdit[],
   answerLabels: readonly string[] = [],
 ): string | undefined {
-  const patterns = answerLabels.length > 0 ? answerLinePatterns(answerLabels) : undefined;
-  const run = (holdBlock: boolean) => {
-    let patched = draft;
-    let applied = 0;
-    let broke = false;
-    for (const edit of edits) {
-      if (!patched.includes(edit.find)) {
-        continue;
-      }
-      const next = patched.split(edit.find).join(edit.replace);
-      if (patterns) {
-        const was = answerBlock(patched, patterns);
-        const now = answerBlock(next, patterns);
-        if (breaksAnswerBlock(was, now)) {
-          broke = true;
-          continue;
-        }
-        if (holdBlock && was.signature !== now.signature) {
-          continue;
-        }
-      }
-      patched = next;
-      applied += 1;
+  const read = answerLabels.length > 0 ? answerLineReader(answerLabels) : undefined;
+  let patched = draft;
+  let applied = 0;
+  for (const edit of edits) {
+    if (!patched.includes(edit.find)) {
+      continue;
     }
-    return { patched, applied, broke };
-  };
-  let result = run(false);
-  if (result.broke) {
-    result = run(true);
+    const replaced = patched.split(edit.find).join(edit.replace);
+    const next = read ? restoreAnswerLines(patched, replaced, read) : replaced;
+    // An edit that only appended to answer lines is not one; the model's own
+    // no-op edit counts as it always did.
+    if (next === patched && replaced !== patched) {
+      continue;
+    }
+    patched = next;
+    applied += 1;
   }
-  if (result.applied === 0 || result.patched.length < MIN_PATCHED_LENGTH_RATIO * draft.length) {
+  if (applied === 0 || patched.length < MIN_PATCHED_LENGTH_RATIO * draft.length) {
     return undefined;
   }
-  return result.patched;
+  return patched;
 }
