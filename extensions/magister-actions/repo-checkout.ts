@@ -1117,9 +1117,12 @@ async function runGit(
       child.on("close", (value) => resolve(value ?? -1));
     });
     if (abortReason && cwd) {
-      // A git command killed mid-write leaves its index lock, which would
-      // refuse every later command in this checkout.
-      await fs.promises.rm(path.join(cwd, ".git", "index.lock"), { force: true });
+      // A git command killed mid-write leaves its locks (the index, a
+      // shallow fetch's, HEAD's, the config's), which would refuse every
+      // later command in this checkout.
+      for (const lock of ["index.lock", "shallow.lock", "HEAD.lock", "config.lock"]) {
+        await fs.promises.rm(path.join(cwd, ".git", lock), { force: true });
+      }
     }
     if (abortReason === "timeout") {
       throw new CheckoutError(
@@ -2415,6 +2418,7 @@ async function fetchRef(
   budget: () => Promise<boolean>,
   mode: MaterializeMode,
   deadline = Date.now() + CLONE_TIMEOUT_MS,
+  fresh = false,
 ): Promise<OmittedFiles | undefined> {
   const target = ref ? ref.ref : "HEAD";
   const fetched = await runGit(["fetch", "--depth", "1", "--no-tags", "origin", "--", target], {
@@ -2435,6 +2439,7 @@ async function fetchRef(
     mode,
     deadline,
     budget,
+    fresh,
   });
 }
 
@@ -2572,7 +2577,10 @@ function largeObjectsFile(dir: string): string {
 
 /** The files over LARGE_FILE_BYTES in `tree`: in a clone filtered by size,
  *  the ones it did not download; in a clone with no contents, the ones its
- *  first clone recorded. */
+ *  first clone recorded at the default branch's tip. That record can miss
+ *  some (a clone stopped before its tip was known, a SHA ref, a large file
+ *  added since): those are downloaded, and the size limit refuses the
+ *  checkout if they do not fit, as it refused every such checkout before. */
 async function largeObjects(dir: string, tree: TreeInventory): Promise<Set<string>> {
   const filter = await runGit(["config", "--get", "remote.origin.partialclonefilter"], {
     cwd: dir,
@@ -2673,8 +2681,8 @@ async function changedLeftOutFiles(repoDir: string): Promise<string[]> {
   return (await changedPaths(repoDir)).filter((file) => leftOut.has(file));
 }
 
-/** Left-out files whose folder the caller deleted or moved: every visible
- *  tracked file of their nearest folder that has any is deleted. `add -A`
+/** Left-out files whose folder the caller deleted or moved: the nearest
+ *  folder with visible tracked files is gone, and all of them with it. `add -A`
  *  cannot stage their deletion, so the commit would keep them in place. */
 async function leftOutInRemovedFolders(repoDir: string): Promise<string[]> {
   const patterns = await fs.promises.readFile(sparseFile(repoDir), "utf8").catch(() => "");
@@ -2717,7 +2725,7 @@ async function leftOutInRemovedFolders(repoDir: string): Promise<string[]> {
       const folder = file.slice(0, slash);
       const files = visible.get(folder) ?? 0;
       if (files > 0) {
-        return deleted.get(folder) === files;
+        return deleted.get(folder) === files && !fs.existsSync(path.join(repoDir, folder));
       }
     }
     return false;
@@ -2842,7 +2850,8 @@ async function ensureFreeInodes(
   }
   const needed = entries.length - omitted + folders.size + limits.inodeFloor;
   const stats = await fs.promises.statfs(dir).catch(() => null);
-  if (stats && stats.ffree < needed) {
+  // A filesystem that does not count inodes reports none at all.
+  if (stats && stats.files > 0 && stats.ffree < needed) {
     throw new CheckoutError(
       `${repo} needs about ${needed - limits.inodeFloor} files and folders, and the brand's volume has ${stats.ffree} left.`,
       507,
@@ -2858,7 +2867,12 @@ async function materialize(
   commit: string,
   request: CheckoutRequest,
   ref: { ref: string; isSha: boolean } | null,
-  options: { mode: MaterializeMode; deadline: number; budget: () => Promise<boolean> },
+  options: {
+    mode: MaterializeMode;
+    deadline: number;
+    budget: () => Promise<boolean>;
+    fresh?: boolean;
+  },
 ): Promise<OmittedFiles | undefined> {
   const { mode, deadline, budget } = options;
   const tree = await treeInventory(dir, commit);
@@ -2889,7 +2903,6 @@ async function materialize(
         `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
   }
-  await ensureFreeInodes(dir, tree.entries, omit.length, request.repo);
   if (kept > limits.maxFiles) {
     throw new CheckoutError(
       `${request.repo} has ${kept} files to check out, over the limit of ${limits.maxFiles}.`,
@@ -2897,7 +2910,12 @@ async function materialize(
       `This repository is too large for a brokered checkout (most files: ${largestFolders(tree.entries)}). ` +
         `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
+  } // Only a fresh clone takes new inodes for every file; a refresh reuses
+  // the checkout's own.
+  if (options.fresh) {
+    await ensureFreeInodes(dir, tree.entries, omit.length, request.repo);
   }
+
   if (omit.length === 0) {
     await setOmissions(dir, []);
     await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
@@ -3263,11 +3281,12 @@ async function cloneFresh(
       mode = "media";
     }
     const omitted = ref?.isSha
-      ? await fetchRef(staging, request, ref, budget, mode, deadline)
+      ? await fetchRef(staging, request, ref, budget, mode, deadline, true)
       : await materialize(staging, await resolveCommit(staging, "HEAD"), request, ref, {
           mode,
           deadline,
           budget,
+          fresh: true,
         });
     // 0755: the sandbox must traverse owner directories to reach the checkout,
     // and cannot rely on the shared group (see makeReadableByTools).

@@ -3472,6 +3472,31 @@ describe("a repository larger than the checkout limits", () => {
     await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
   });
 
+  it("checks free inodes only when cloning, so a refresh never refuses its own files", async () => {
+    filteredOrigin({ "README.md": "hi\n" });
+    await checkoutRepository(request());
+    setCheckoutLimitsForTests({ inodeFloor: Number.MAX_SAFE_INTEGER / 2 });
+
+    const refreshed = await checkoutRepository(request());
+
+    expect(refreshed.status).toBe("already_current");
+  });
+
+  it("lets a commit delete a visible file beside left-out ones while their folder stays", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "public/index.html": "<h1>hi</h1>\n",
+      ...videos(3, 200 * KiB),
+    });
+    const receipt = await checkoutRepository(request());
+    fs.rmSync(path.join(receipt.path, "public/index.html"));
+
+    const prepared = await prepareRepoCommit(prepare());
+
+    expect(prepared.changed_files).toEqual([{ path: "public/index.html", change: "deleted" }]);
+  });
+
   it("keeps Yarn's checked-in release and Plug'n'Play files, whatever their size", async () => {
     setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
     filteredOrigin({
