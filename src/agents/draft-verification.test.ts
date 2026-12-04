@@ -300,4 +300,88 @@ describe("figures grounded in tool output", () => {
     expect(applyFigureEdits(draft, [{ find: "missing", replace: "" }])).toBeUndefined();
     expect(applyFigureEdits(draft, [{ find: draft.slice(0, 50), replace: "" }])).toBeUndefined();
   });
+
+  describe("answer lines a brief asks for bare", () => {
+    // The 2026-11-23 seo-content-brief attempt: the script printed the
+    // winnable clicks in hundredths, the brief asked for each answer as "the
+    // label, a colon, and the number alone", and the figures correction wrote
+    // its working after three of them. Every number was right; the task failed.
+    const evidence = [
+      "topic,winnable_x100\noolong,225380\nmatcha,156790\nprimary,48400\nwon,63,51020",
+    ];
+    const body =
+      "## Why this topic wins\n\nOolong has the most winnable clicks of the three topics, ahead of matcha, " +
+      "and its primary keyword carries the most of any eligible keyword in it.\n\n";
+    const answers = "A1: 63  \nA2: 13  \nA3: 2,254  \nA4: 1,568  \nA5: 484  \nA6: 51,020";
+    const draft = body + answers;
+    const shownAfter = [
+      {
+        find: "A3: 2,254",
+        replace: "A3: 2,254 (225380 ÷ 100 = 2,253.8 winnable clicks per month, rounded)",
+      },
+      {
+        find: "A4: 1,568",
+        replace: "A4: 1,568 (156790 ÷ 100 = 1,567.9 winnable clicks per month, rounded)",
+      },
+      { find: "A5: 484", replace: "A5: 484 (48400 ÷ 100 = 484 winnable clicks per month)" },
+    ];
+
+    it("flags the unprinted answers and asks for the arithmetic in the body, not on the line", () => {
+      expect(ungroundedFigures(draft, evidence)).toEqual(["2,254", "1,568", "484"]);
+      expect(figuresRepairInstruction(["2,254"])).toContain(
+        "A line that is a label and a figure alone, as an answer block asks",
+      );
+    });
+
+    it("refuses an edit that writes working onto an answer line", () => {
+      expect(applyFigureEdits(draft, shownAfter)).toBeUndefined();
+      // Taking the line out, or putting words after the figure, is refused the same way.
+      expect(applyFigureEdits(draft, [{ find: "A5: 484  \n", replace: "" }])).toBeUndefined();
+      expect(
+        applyFigureEdits(draft, [{ find: "A5: 484", replace: "A5: 484 winnable clicks" }]),
+      ).toBeUndefined();
+    });
+
+    it("applies the arithmetic in the body and a corrected figure on the line, which ground the answers", () => {
+      const groundedInBody = [
+        ...shownAfter,
+        {
+          find: "ahead of matcha, ",
+          replace: "ahead of matcha (225380 ÷ 100 = 2,253.8 against 156790 ÷ 100 = 1,567.9), ",
+        },
+        {
+          find: "the most of any eligible keyword in it.",
+          replace: "the most of any eligible keyword in it (48400 ÷ 100 = 484).",
+        },
+      ];
+      const patched = applyFigureEdits(draft, groundedInBody);
+      expect(patched).toBeDefined();
+      expect(patched!.endsWith(answers)).toBe(true);
+      expect(ungroundedFigures(patched!, evidence)).toEqual([]);
+      // A figure replaced by the printed one keeps the line a label and a figure.
+      expect(applyFigureEdits(draft, [{ find: "A3: 2,254", replace: "A3: 2,253.8" }])).toBe(
+        body + answers.replace("A3: 2,254", "A3: 2,253.8"),
+      );
+    });
+
+    it("reads bold, bulleted and spelled-out labels as answer lines, and leaves other lines alone", () => {
+      for (const line of ["**A3:** 2,254", "- Q1: $25.37", "Answer 2 = 13%", "__A4__: 1,568"]) {
+        const text = `Intro sentence.\n${line}\n`;
+        expect(
+          applyFigureEdits(text, [{ find: line, replace: `${line} (from the script)` }]),
+          line,
+        ).toBeUndefined();
+      }
+      // A label without a number, or a line that already says more, is prose.
+      const prose = "Intro sentence.\nTotal: $1,330\nA3: 2,254 clicks a month\n";
+      expect(
+        applyFigureEdits(prose, [
+          { find: "Total: $1,330", replace: "Total: $400 + $300 + $630 = $1,330" },
+          { find: "A3: 2,254 clicks a month", replace: "A3: 2,254 clicks a month (225380 ÷ 100)" },
+        ]),
+      ).toBe(
+        "Intro sentence.\nTotal: $400 + $300 + $630 = $1,330\nA3: 2,254 clicks a month (225380 ÷ 100)\n",
+      );
+    });
+  });
 });

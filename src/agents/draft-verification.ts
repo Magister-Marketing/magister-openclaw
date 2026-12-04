@@ -729,6 +729,7 @@ export function figuresRepairInstruction(ungrounded: readonly string[]): string 
     "Return only a JSON array of edits to your draft, no prose and no code fence, one edit per sentence or table cell that states one of them:",
     '[{"find": "<the exact sentence or table row from the draft, copied character for character>", "replace": "<that text corrected>"}]',
     'In each replacement either put the figure your script printed in place of the unprinted one, exactly and with its window and unit, or keep the figure and show the arithmetic that produces it from printed figures right there, as numbers and the symbols + − × ÷ with an equals sign (for example "$1,758.80 ÷ 28 = $62.81" or "$400 + $300 + $630 = $1,330"); every operand is a printed figure or a round constant such as a day count. Keep every figure the request asks for; a figure you can neither quote nor show is removed from its sentence. Change nothing else. Tools are unavailable.',
+    'A line that is a label and a figure alone, as an answer block asks ("A3: 2,254"), keeps that form: replace its figure with the printed one, or leave the line as it is and show the arithmetic in a sentence of the report body.',
   ].join("\n");
 }
 
@@ -799,9 +800,42 @@ export function parseFigureEdits(
 }
 
 /**
+ * A line that is a numbered label and one figure alone ("A3: 2,254",
+ * "**Q1:** $25.37"): the form an answer block asks for, usually as "the
+ * number alone: no words, no working". The label is captured.
+ */
+const ANSWER_LINE_RE =
+  /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?([A-Za-z]{1,10}[ \t]?\d{1,2})(?:\*\*|__)?[ \t]*[:=][ \t]*(?:\*\*|__)?[ \t]*[$€£]?-?\d[\d,]*(?:\.\d+)?%?[ \t]*(?:\*\*|__)?[ \t]*$/gm;
+
+function answerLineCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const match of text.matchAll(ANSWER_LINE_RE)) {
+    const label = match[1].replace(/[ \t]/g, "").toUpperCase();
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Whether every answer line of ``before`` is still an answer line in
+ * ``after``. An edit may change the figure on one, never add words or working
+ * to it or take it out (2026-11-23 benchmark: the figures correction wrote
+ * "(225380 ÷ 100 = 2,253.8 …)" after three answers the brief required bare,
+ * and the task failed with every number right).
+ */
+function keepsAnswerLines(before: string, after: string): boolean {
+  const remaining = answerLineCounts(after);
+  return [...answerLineCounts(before)].every(
+    ([label, count]) => (remaining.get(label) ?? 0) >= count,
+  );
+}
+
+/**
  * The draft with every edit whose ``find`` occurs in it applied (all
  * occurrences; the same sentence twice is the same correction twice), or
  * undefined when no edit applied or the result lost too much of the text.
+ * An edit that would turn an answer line into anything but a label and a
+ * figure alone is not applied.
  */
 export function applyFigureEdits(draft: string, edits: readonly FigureEdit[]): string | undefined {
   let patched = draft;
@@ -810,7 +844,11 @@ export function applyFigureEdits(draft: string, edits: readonly FigureEdit[]): s
     if (!patched.includes(edit.find)) {
       continue;
     }
-    patched = patched.split(edit.find).join(edit.replace);
+    const next = patched.split(edit.find).join(edit.replace);
+    if (!keepsAnswerLines(patched, next)) {
+      continue;
+    }
+    patched = next;
     applied += 1;
   }
   if (applied === 0 || patched.length < MIN_PATCHED_LENGTH_RATIO * draft.length) {
