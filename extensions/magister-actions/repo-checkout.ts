@@ -64,6 +64,7 @@ export const OMITTED_PATHS_LISTED = 20;
  *  every pattern: measured on git 2.39, 20,000 patterns over 40,000 files made
  *  `add -A` take 5 s and 30,000 over 60,000 took 11 s, against a 30 s limit. */
 export const MAX_OMITTED_FILES = 10_000;
+const INODE_FLOOR_DEFAULT = 2_000;
 /** Never left out, whatever their size: installing dependencies needs them. */
 const NEVER_OMITTED = new Set([
   "package.json",
@@ -175,6 +176,7 @@ const limits = {
   largeFileBytes: LARGE_FILE_BYTES,
   maxTotalBytes: MAX_TOTAL_BYTES,
   maxOmitted: MAX_OMITTED_FILES,
+  inodeFloor: INODE_FLOOR_DEFAULT,
 };
 
 /** Tests only: replace some of the size limits; `null` restores them all. */
@@ -185,6 +187,7 @@ export function setCheckoutLimitsForTests(overrides: Partial<typeof limits> | nu
     largeFileBytes: LARGE_FILE_BYTES,
     maxTotalBytes: MAX_TOTAL_BYTES,
     maxOmitted: MAX_OMITTED_FILES,
+    inodeFloor: INODE_FLOOR_DEFAULT,
     ...overrides,
   });
 }
@@ -1113,6 +1116,11 @@ async function runGit(
       child.on("error", reject);
       child.on("close", (value) => resolve(value ?? -1));
     });
+    if (abortReason && cwd) {
+      // A git command killed mid-write leaves its index lock, which would
+      // refuse every later command in this checkout.
+      await fs.promises.rm(path.join(cwd, ".git", "index.lock"), { force: true });
+    }
     if (abortReason === "timeout") {
       throw new CheckoutError(
         `The clone exceeded the ${Math.round(timeoutMs / 1000)}s limit.`,
@@ -2537,11 +2545,6 @@ function extensionOf(file: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
 }
 
-/** The files to leave out: those not downloaded (the large ones, in a clone
- *  filtered by size), plus images, video, audio, fonts and archives when
- *  `media`. A clone with no file contents at all passes `withMissing: false`,
- *  since everything is missing there. A lockfile, and a path a sparse pattern
- *  cannot spell (a newline in it), are always kept. */
 /** Kept whatever their size, because installing dependencies reads them:
  *  lockfiles and manifests, Yarn's checked-in release and its Plug'n'Play files. */
 function neverOmitted(file: string): boolean {
@@ -2549,14 +2552,37 @@ function neverOmitted(file: string): boolean {
   return NEVER_OMITTED.has(base) || base.startsWith(".pnp.") || file.startsWith(".yarn/releases/");
 }
 
-function omissionsFor(tree: TreeInventory, media: boolean, withMissing: boolean): TreeEntry[] {
+/** The files to leave out: the large ones, plus images, video, audio, fonts
+ *  and archives when `media`. A lockfile, and a path a sparse pattern cannot
+ *  spell (a newline in it), are always kept. */
+function omissionsFor(tree: TreeInventory, media: boolean, large: Set<string>): TreeEntry[] {
   return tree.entries.filter(
     (entry) =>
       !entry.path.includes("\n") &&
       !neverOmitted(entry.path) &&
-      ((withMissing && tree.missing.has(entry.oid)) ||
-        (media && MEDIA_EXTENSIONS.has(extensionOf(entry.path)))),
+      (large.has(entry.oid) || (media && MEDIA_EXTENSIONS.has(extensionOf(entry.path)))),
   );
+}
+
+/** Where a clone with no contents keeps the large files its size-filtered
+ *  first clone found, since it cannot tell them apart itself. */
+function largeObjectsFile(dir: string): string {
+  return path.join(dir, ".git", "magister-large-objects");
+}
+
+/** The files over LARGE_FILE_BYTES in `tree`: in a clone filtered by size,
+ *  the ones it did not download; in a clone with no contents, the ones its
+ *  first clone recorded. */
+async function largeObjects(dir: string, tree: TreeInventory): Promise<Set<string>> {
+  const filter = await runGit(["config", "--get", "remote.origin.partialclonefilter"], {
+    cwd: dir,
+    timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+  });
+  if (filter.stdout.trim() !== "blob:none") {
+    return tree.missing;
+  }
+  const recorded = await fs.promises.readFile(largeObjectsFile(dir), "utf8").catch(() => "");
+  return new Set(recorded.split("\n").filter(Boolean));
 }
 
 /** One left-out file as a sparse-checkout pattern: anchored, and with every
@@ -2645,6 +2671,57 @@ async function changedLeftOutFiles(repoDir: string): Promise<string[]> {
     return [];
   }
   return (await changedPaths(repoDir)).filter((file) => leftOut.has(file));
+}
+
+/** Left-out files whose folder the caller deleted or moved: every visible
+ *  tracked file of their nearest folder that has any is deleted. `add -A`
+ *  cannot stage their deletion, so the commit would keep them in place. */
+async function leftOutInRemovedFolders(repoDir: string): Promise<string[]> {
+  const patterns = await fs.promises.readFile(sparseFile(repoDir), "utf8").catch(() => "");
+  const leftOut = patterns
+    .split("\n")
+    .filter((line) => line.startsWith("!/"))
+    .map((line) => line.slice(2).replace(/\\(.)/g, "$1"));
+  if (leftOut.length === 0) {
+    return [];
+  }
+  const hidden = new Set(leftOut);
+  const listing = async (args: string[]) => {
+    const listed = await runGit(["ls-files", "-z", ...args], {
+      cwd: repoDir,
+      timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+    });
+    if (listed.code !== 0) {
+      throw new CheckoutError(
+        "Could not read the state of this checkout.",
+        409,
+        truncate(listed.stderr),
+      );
+    }
+    return listed.stdout.split("\0").filter((file) => file && !hidden.has(file));
+  };
+  const count = (files: string[]) => {
+    const counts = new Map<string, number>();
+    for (const file of files) {
+      for (let slash = file.indexOf("/"); slash > 0; slash = file.indexOf("/", slash + 1)) {
+        const folder = file.slice(0, slash);
+        counts.set(folder, (counts.get(folder) ?? 0) + 1);
+      }
+    }
+    return counts;
+  };
+  const visible = count(await listing([]));
+  const deleted = count(await listing(["--deleted"]));
+  return leftOut.filter((file) => {
+    for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
+      const folder = file.slice(0, slash);
+      const files = visible.get(folder) ?? 0;
+      if (files > 0) {
+        return deleted.get(folder) === files;
+      }
+    }
+    return false;
+  });
 }
 
 async function checkoutCommit(
@@ -2740,6 +2817,40 @@ function describeOmissions(
   };
 }
 
+/** Inodes a checkout must leave free on the volume: the sandbox refuses
+ *  commands below the same floor (`VOLUME_INODE_FLOOR`), and a 1 GB volume
+ *  has about 64,000 inodes in all, which bytes alone never grow. */
+export const INODE_FLOOR = INODE_FLOOR_DEFAULT;
+
+/** Refuse a checkout whose files and folders would take the volume's last
+ *  inodes, instead of failing partway with "No space left on device". */
+async function ensureFreeInodes(
+  dir: string,
+  entries: TreeEntry[],
+  omitted: number,
+  repo: string,
+): Promise<void> {
+  const folders = new Set<string>();
+  for (const entry of entries) {
+    for (
+      let slash = entry.path.indexOf("/");
+      slash > 0;
+      slash = entry.path.indexOf("/", slash + 1)
+    ) {
+      folders.add(entry.path.slice(0, slash));
+    }
+  }
+  const needed = entries.length - omitted + folders.size + limits.inodeFloor;
+  const stats = await fs.promises.statfs(dir).catch(() => null);
+  if (stats && stats.ffree < needed) {
+    throw new CheckoutError(
+      `${repo} needs about ${needed - limits.inodeFloor} files and folders, and the brand's volume has ${stats.ffree} left.`,
+      507,
+      "Finish or abandon other repository work on this brand, or use the integration to read individual files.",
+    );
+  }
+}
+
 /** Make the working tree `commit`, leaving out what does not fit (see
  *  `MaterializeMode`). */
 async function materialize(
@@ -2764,7 +2875,7 @@ async function materialize(
   // files under LARGE_FILE_BYTES alone do not fit, together with the large ones.
   const reason: OmittedFiles["reason"] =
     mode === "media" || !smallFilesFit ? "media" : "large_files";
-  const omit = omissionsFor(tree, reason === "media", mode !== "media");
+  const omit = omissionsFor(tree, reason === "media", await largeObjects(dir, tree));
   const kept = tree.entries.length - omit.length;
   // One exact pattern per file, never a wildcard: a pattern like `*.ai` would
   // also hide folders such as `acme.ai/`, and only exact paths let prepare
@@ -2778,6 +2889,7 @@ async function materialize(
         `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
   }
+  await ensureFreeInodes(dir, tree.entries, omit.length, request.repo);
   if (kept > limits.maxFiles) {
     throw new CheckoutError(
       `${request.repo} has ${kept} files to check out, over the limit of ${limits.maxFiles}.`,
@@ -3132,8 +3244,22 @@ async function cloneFresh(
       fits = false;
     }
     if (!fits) {
+      // What the size-filtered clone left out is what is large; a clone with
+      // no contents cannot tell, so carry it over.
+      const large = await runGit(
+        ["rev-list", "--objects", "--no-object-names", "--missing=print", "HEAD"],
+        {
+          cwd: staging,
+          timeoutMs: GIT_COMMAND_TIMEOUT_MS,
+        },
+      ).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+      const largeOids = large.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("?"))
+        .map((line) => line.slice(1).trim());
       await fs.promises.rm(staging, { recursive: true, force: true });
       await cloneWithFilter(staging, request, ref, "blob:none", deadline, budget);
+      await fs.promises.writeFile(largeObjectsFile(staging), `${largeOids.join("\n")}\n`);
       mode = "media";
     }
     const omitted = ref?.isSha
@@ -3417,7 +3543,10 @@ async function freezeCheckout(
 
   // `add -A` skips a left-out path, so a change to one would silently miss
   // the commit and leave the tree dirty.
-  const leftOut = await changedLeftOutFiles(repoDir);
+  const leftOut = [
+    ...(await changedLeftOutFiles(repoDir)),
+    ...(await leftOutInRemovedFolders(repoDir)),
+  ];
   if (leftOut.length > 0) {
     throw new CheckoutError(
       `${leftOut.length} changed file${leftOut.length === 1 ? " was" : "s were"} left out of this checkout and cannot be committed from it: ${leftOut.slice(0, 10).join(", ")}.`,

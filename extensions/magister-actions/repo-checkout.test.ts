@@ -3427,6 +3427,51 @@ describe("a repository larger than the checkout limits", () => {
     expect(fs.existsSync(path.join(root, "acme", "site", "nested", ".git"))).toBe(true);
   });
 
+  it("in media mode still leaves out the large files the first clone found", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 200 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`public/img-${index}.png`, randomBytes(10 * KiB)]),
+    );
+    filteredOrigin({
+      "src/app.ts": "export const app = 1;\n",
+      "data/big.json": randomBytes(150 * KiB),
+      ...images,
+    });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.omitted).toMatchObject({ reason: "media", count: 31 });
+    expect(present(receipt.path, "data/big.json")).toBe(false);
+    expect(present(receipt.path, "src/app.ts")).toBe(true);
+
+    const refreshed = await checkoutRepository(request());
+    expect(refreshed.status).toBe("already_current");
+    expect(refreshed.omitted?.count).toBe(31);
+  });
+
+  it("refuses a commit that deletes a folder holding left-out files, naming them", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      "README.md": "hi\n",
+      "public/index.html": "<h1>hi</h1>\n",
+      ...videos(3, 200 * KiB),
+    });
+    const receipt = await checkoutRepository(request());
+    fs.rmSync(path.join(receipt.path, "public"), { recursive: true, force: true });
+
+    await expect(prepareRepoCommit(prepare())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("public/video-0.mp4"),
+    });
+  });
+
+  it("refuses a checkout that would take the volume's last inodes", async () => {
+    setCheckoutLimitsForTests({ inodeFloor: Number.MAX_SAFE_INTEGER / 2 });
+    filteredOrigin({ "README.md": "hi\n" });
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({ statusCode: 507 });
+  });
+
   it("keeps Yarn's checked-in release and Plug'n'Play files, whatever their size", async () => {
     setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
     filteredOrigin({
