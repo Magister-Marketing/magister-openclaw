@@ -3322,6 +3322,103 @@ describe("a repository larger than the checkout limits", () => {
     expect(git(receipt.path, "status", "--porcelain")).toBe("");
   });
 
+  it("never follows a folder the old commit made a link when removing a left-out file", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    const outside = scratch("magister-outside-");
+    fs.writeFileSync(path.join(outside, "victim.txt"), "keep me\n");
+    const { origin, seed } = filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+    fs.symlinkSync(outside, path.join(seed, "x"));
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "link");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    const first = await checkoutRepository(request());
+    expect(first.omitted?.reason).toBe("large_files");
+
+    git(seed, "rm", "--quiet", "x");
+    writeFiles(seed, { "x/victim.txt": randomBytes(8 * KiB) });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "folder");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+
+    const refreshed = await checkoutRepository(request());
+
+    expect(refreshed.status).toBe("refreshed");
+    expect(fs.readFileSync(path.join(outside, "victim.txt"), "utf8")).toBe("keep me\n");
+  });
+
+  it("refuses to prepare a commit that changes a left-out file, naming it", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+    const receipt = await checkoutRepository(request());
+    fs.writeFileSync(path.join(receipt.path, "README.md"), "edited\n");
+    fs.mkdirSync(path.join(receipt.path, "public"), { recursive: true });
+    fs.writeFileSync(path.join(receipt.path, "public/video-0.mp4"), "compressed\n");
+
+    await expect(prepareRepoCommit(prepare())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("public/video-0.mp4"),
+    });
+  });
+
+  it("refuses rather than leave out more files than git can match quickly", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB, maxOmitted: 2 });
+    filteredOrigin({ "README.md": "hi\n", ...videos(3, 200 * KiB) });
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({
+      statusCode: 413,
+      message: expect.stringContaining("would have to be left out"),
+    });
+  });
+
+  it("leaves the media out when the smaller files download within the limit but not once checked out too", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 64 * KiB, maxBytes: 250 * KiB });
+    const images = Object.fromEntries(
+      Array.from({ length: 40 }, (_, index) => [`public/img-${index}.webp`, randomBytes(4 * KiB)]),
+    );
+    filteredOrigin({ "src/app.ts": "export const app = 1;\n", ...images });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.omitted).toMatchObject({ reason: "media", count: 40 });
+    expect(receipt.byte_size).toBeLessThanOrEqual(250 * KiB);
+    // One pattern per extension, not per file.
+    expect(
+      fs.readFileSync(path.join(receipt.path, ".git", "info", "sparse-checkout"), "utf8"),
+    ).toBe("/*\n!*.webp\n");
+  });
+
+  it("keeps Yarn's checked-in release and Plug'n'Play files, whatever their size", async () => {
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
+    filteredOrigin({
+      ".yarn/releases/yarn-4.cjs": randomBytes(8 * KiB),
+      ".pnp.cjs": randomBytes(8 * KiB),
+      ...videos(3, 200 * KiB),
+    });
+
+    const receipt = await checkoutRepository(request());
+
+    expect(receipt.omitted?.count).toBe(3);
+    expect(present(receipt.path, ".yarn/releases/yarn-4.cjs")).toBe(true);
+    expect(present(receipt.path, ".pnp.cjs")).toBe(true);
+  });
+
+  it("refuses over files written where a removed checkout was, until the caller discards them", async () => {
+    filteredOrigin({ "README.md": "hi\n" });
+    const stray = path.join(process.env.MAGISTER_REPO_ROOT as string, "acme", "site");
+    fs.mkdirSync(path.join(stray, "src"), { recursive: true });
+    fs.writeFileSync(path.join(stray, "src", "a.ts"), "edit\n");
+
+    await expect(checkoutRepository(request())).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("no longer checked out"),
+    });
+    expect(fs.existsSync(path.join(stray, "src", "a.ts"))).toBe(true);
+
+    const receipt = await checkoutRepository(request({ discard_local_changes: true }));
+    expect(receipt.status).toBe("checked_out");
+    expect(present(receipt.path, "README.md")).toBe(true);
+  });
+
   it("refuses a repository with too many files, naming where they are", async () => {
     setCheckoutLimitsForTests({ maxFiles: 10 });
     filteredOrigin(

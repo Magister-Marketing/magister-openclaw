@@ -60,6 +60,10 @@ export const LARGE_FILE_BYTES = 1024 * 1024;
 export const LARGE_FILES_ATTEMPT_MS = 30_000;
 /** How many left-out paths a receipt names; the count is always complete. */
 export const OMITTED_PATHS_LISTED = 20;
+/** Each left-out file is one sparse pattern, and git matches every file against
+ *  every pattern: measured on git 2.39, 20,000 patterns over 40,000 files made
+ *  `add -A` take 5 s and 30,000 over 60,000 took 11 s, against a 30 s limit. */
+export const MAX_OMITTED_FILES = 10_000;
 /** Never left out, whatever their size: installing dependencies needs them. */
 const NEVER_OMITTED = new Set([
   "package.json",
@@ -170,6 +174,7 @@ const limits = {
   maxBytes: MAX_CHECKOUT_BYTES,
   largeFileBytes: LARGE_FILE_BYTES,
   maxTotalBytes: MAX_TOTAL_BYTES,
+  maxOmitted: MAX_OMITTED_FILES,
 };
 
 /** Tests only: replace some of the size limits; `null` restores them all. */
@@ -179,6 +184,7 @@ export function setCheckoutLimitsForTests(overrides: Partial<typeof limits> | nu
     maxBytes: MAX_CHECKOUT_BYTES,
     largeFileBytes: LARGE_FILE_BYTES,
     maxTotalBytes: MAX_TOTAL_BYTES,
+    maxOmitted: MAX_OMITTED_FILES,
     ...overrides,
   });
 }
@@ -1050,6 +1056,10 @@ async function runGit(
       cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
+      // Its own process group, so a kill reaches the helpers git starts: in a
+      // partial clone `checkout` downloads through a child `git fetch`, which
+      // a kill of git alone left running, writing its pack after the cleanup.
+      detached: true,
     },
   );
   let stdout = "";
@@ -1069,7 +1079,11 @@ async function runGit(
       return;
     }
     abortReason = reason;
-    child.kill("SIGKILL");
+    try {
+      process.kill(-(child.pid as number), "SIGKILL");
+    } catch {
+      child.kill("SIGKILL");
+    }
   };
   const timer = setTimeout(() => kill("timeout"), timeoutMs);
   const poll = onTick
@@ -2496,11 +2510,18 @@ function extensionOf(file: string): string {
  *  `media`. A clone with no file contents at all passes `withMissing: false`,
  *  since everything is missing there. A lockfile, and a path a sparse pattern
  *  cannot spell (a newline in it), are always kept. */
+/** Kept whatever their size, because installing dependencies reads them:
+ *  lockfiles and manifests, Yarn's checked-in release and its Plug'n'Play files. */
+function neverOmitted(file: string): boolean {
+  const base = path.posix.basename(file);
+  return NEVER_OMITTED.has(base) || base.startsWith(".pnp.") || file.startsWith(".yarn/releases/");
+}
+
 function omissionsFor(tree: TreeInventory, media: boolean, withMissing: boolean): TreeEntry[] {
   return tree.entries.filter(
     (entry) =>
       !entry.path.includes("\n") &&
-      !NEVER_OMITTED.has(path.posix.basename(entry.path)) &&
+      !neverOmitted(entry.path) &&
       ((withMissing && tree.missing.has(entry.oid)) ||
         (media && MEDIA_EXTENSIONS.has(extensionOf(entry.path)))),
   );
@@ -2524,7 +2545,11 @@ function sparseFile(dir: string): string {
  *  that never left anything out is not touched; one that did goes back to
  *  `/*` alone, which includes every file again (turning sparse checkout off
  *  instead would leave the skip-worktree bits behind on the old paths). */
-async function setOmissions(dir: string, omit: TreeEntry[]): Promise<void> {
+async function setOmissions(
+  dir: string,
+  omit: TreeEntry[],
+  patterns: string[] = omit.map((entry) => exclusionPattern(entry.path)),
+): Promise<void> {
   const file = sparseFile(dir);
   const wasSparse = await fs.promises
     .stat(file)
@@ -2534,10 +2559,7 @@ async function setOmissions(dir: string, omit: TreeEntry[]): Promise<void> {
     return;
   }
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.writeFile(
-    file,
-    `${["/*", ...omit.map((entry) => exclusionPattern(entry.path))].join("\n")}\n`,
-  );
+  await fs.promises.writeFile(file, `${["/*", ...patterns].join("\n")}\n`);
   const enabled = await runGit(["config", "core.sparseCheckout", "true"], {
     cwd: dir,
     timeoutMs: GIT_COMMAND_TIMEOUT_MS,
@@ -2554,11 +2576,46 @@ async function setOmissions(dir: string, omit: TreeEntry[]): Promise<void> {
   // download had cut it short. Every one of them is a tracked file of a clean
   // or discarded tree, or a file this checkout just wrote.
   for (const entry of omit) {
-    const target = path.resolve(dir, entry.path);
-    if (target.startsWith(`${dir}${path.sep}`)) {
-      await fs.promises.rm(target, { force: true }).catch(() => undefined);
+    await removeInside(dir, entry.path);
+  }
+}
+
+/** Remove `relative` under `dir` only when no folder on the way is a symbolic
+ *  link: the tree on disk is still the old commit's, and a repository can make
+ *  one of its folders a link to anywhere on the machine. */
+async function removeInside(dir: string, relative: string): Promise<void> {
+  const parts = relative.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    return;
+  }
+  let current = dir;
+  for (const part of parts.slice(0, -1)) {
+    current = path.join(current, part);
+    const stats = await fs.promises.lstat(current).catch(() => null);
+    if (!stats || stats.isSymbolicLink() || !stats.isDirectory()) {
+      return;
     }
   }
+  await fs.promises
+    .rm(path.join(current, parts.at(-1) as string), { force: true })
+    .catch(() => undefined);
+}
+
+/** Changed paths this checkout left out, read from its own patterns: git's
+ *  skip-worktree bit cannot tell, since a version that finds the file on disk
+ *  clears it (2.50) and one that does not keeps it and skips the file (2.39). */
+async function changedLeftOutFiles(repoDir: string): Promise<string[]> {
+  const patterns = await fs.promises.readFile(sparseFile(repoDir), "utf8").catch(() => "");
+  const leftOut = new Set(
+    patterns
+      .split("\n")
+      .filter((line) => line.startsWith("!/"))
+      .map((line) => line.slice(2).replace(/\\(.)/g, "$1")),
+  );
+  if (leftOut.size === 0) {
+    return [];
+  }
+  return (await changedPaths(repoDir)).filter((file) => leftOut.has(file));
 }
 
 async function checkoutCommit(
@@ -2641,7 +2698,7 @@ function describeOmissions(
     note:
       `${what} were left out of the working tree so the checkout fits its ` +
       `${limits.maxBytes / (1024 * 1024)} MiB limit. They are still in the repository, and ` +
-      `every commit made here keeps them unchanged. Read one through the ` +
+      `every commit made here keeps them unchanged; they cannot be changed from this checkout. Read one through the ` +
       `${REPO_PROVIDERS[provider].label} integration if you need it; a build that needs them can fail.`,
   };
 }
@@ -2672,6 +2729,23 @@ async function materialize(
     mode === "media" || !smallFilesFit ? "media" : "large_files";
   const omit = omissionsFor(tree, reason === "media", mode !== "media");
   const kept = tree.entries.length - omit.length;
+  // git matches every file against every pattern. With no contents downloaded,
+  // what is left out is exactly the media, so one pattern per extension does;
+  // otherwise each file is its own pattern, and their number is capped.
+  const patterns =
+    mode === "media"
+      ? [...new Set(omit.map((entry) => entry.path.slice(entry.path.lastIndexOf(".") + 1)))].map(
+          (extension) => `!*.${exclusionPattern(extension).slice(2)}`,
+        )
+      : undefined;
+  if (!patterns && omit.length > limits.maxOmitted) {
+    throw new CheckoutError(
+      `${request.repo} has ${omit.length} files that would have to be left out, over the limit of ${limits.maxOmitted}.`,
+      413,
+      `This repository is too large for a brokered checkout (most files: ${largestFolders(tree.entries)}). ` +
+        `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
+    );
+  }
   if (kept > limits.maxFiles) {
     throw new CheckoutError(
       `${request.repo} has ${kept} files to check out, over the limit of ${limits.maxFiles}.`,
@@ -2716,7 +2790,7 @@ async function materialize(
     }
     await abandonDownload(dir, before);
   }
-  await setOmissions(dir, omit);
+  await setOmissions(dir, omit, patterns);
   await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
   return describeOmissions(reason, omit, request.provider);
 }
@@ -2750,6 +2824,21 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
     .stat(path.join(repoDir, ".git"))
     .then(() => true)
     .catch(() => false);
+  if (!existing) {
+    // Files written where a checkout was removed (after it sat idle) are not
+    // a checkout, and a fresh clone cannot be moved over them.
+    const stray = await fs.promises.readdir(repoDir).catch(() => [] as string[]);
+    if (stray.length > 0) {
+      if (!request.discard_local_changes) {
+        throw new CheckoutError(
+          `${full} is no longer checked out (it was removed after sitting unused), but files were written where it was: ${stray.slice(0, 5).join(", ")}.`,
+          409,
+          "Ask the user whether to discard them; retry with discard_local_changes=true only if they agree, then redo the edits in the new checkout.",
+        );
+      }
+      await fs.promises.rm(repoDir, { recursive: true, force: true });
+    }
+  }
 
   const { session } = request;
   let status: CheckoutReceipt["status"];
@@ -2896,7 +2985,7 @@ async function ensureRoomForNewCheckout(): Promise<void> {
 
 /** A checkout nobody has used for this long, with nothing in it that is not
  *  on the remote, may be removed to make room for another repository. */
-export const EVICT_IDLE_MS = 2 * 60 * 60 * 1000;
+export const EVICT_IDLE_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Make room for a new checkout by removing idle ones, least recently used
@@ -2906,7 +2995,7 @@ export const EVICT_IDLE_MS = 2 * 60 * 60 * 1000;
  * their dependencies refused every other repository until the 24-hour TTL,
  * whatever its size (2026-12-03: a 5 MB repository, twelve hours after the
  * other two were last used). Only what the remote can give back goes: a
- * checkout with uncommitted changes in its tree or its work layer, commits it
+ * checkout with uncommitted changes in its tree or tracked files edited in its work layer, commits it
  * has not pushed, or an install still running is kept, as is one used within
  * `EVICT_IDLE_MS` or with an operation in flight.
  */
@@ -2990,7 +3079,7 @@ async function cloneFresh(
       );
       // The size is polled every few seconds, so a fast download can finish
       // past the limit before a poll sees it.
-      fits = await budget();
+      fits = (await budget()) && (await downloadedFilesFit(staging));
     } catch (error) {
       if (!(error instanceof CheckoutError) || error.statusCode !== 413) {
         throw error;
@@ -3018,6 +3107,20 @@ async function cloneFresh(
   } finally {
     await fs.promises.rm(staging, { recursive: true, force: true });
   }
+}
+
+/** Whether the files a size-filtered clone downloaded fit once checked out:
+ *  they are then on disk twice, in the tree and in `.git`. When they do not,
+ *  leaving media out of the tree alone frees nothing, since `.git` keeps them. */
+async function downloadedFilesFit(dir: string): Promise<boolean> {
+  const tree = await treeInventory(dir, await resolveCommit(dir, "HEAD"));
+  const gitBytes = (
+    await measureTree(path.join(dir, ".git"), {
+      maxFiles: Number.POSITIVE_INFINITY,
+      maxBytes: Number.POSITIVE_INFINITY,
+    })
+  ).bytes;
+  return tree.presentBytes + gitBytes <= limits.maxBytes;
 }
 
 /** A shallow clone of one branch with no working tree yet, downloading only
@@ -3267,6 +3370,16 @@ async function freezeCheckout(
     );
   }
 
+  // `add -A` skips a left-out path, so a change to one would silently miss
+  // the commit and leave the tree dirty.
+  const leftOut = await changedLeftOutFiles(repoDir);
+  if (leftOut.length > 0) {
+    throw new CheckoutError(
+      `${leftOut.length} changed file${leftOut.length === 1 ? " was" : "s were"} left out of this checkout and cannot be committed from it: ${leftOut.slice(0, 10).join(", ")}.`,
+      409,
+      "Undo those changes (check out again with discard_local_changes=true if the user agrees), and change those files through the integration instead.",
+    );
+  }
   const staged = await runGit(["add", "-A"], { cwd: repoDir, timeoutMs: GIT_COMMAND_TIMEOUT_MS });
   if (staged.code !== 0) {
     throw new CheckoutError(`Could not stage changes in ${full}.`, 422, truncate(staged.stderr));
