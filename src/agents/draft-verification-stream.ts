@@ -667,7 +667,7 @@ export class DraftVerificationStream {
             candidate = await toolFreeCall(
               original,
               figuresRepair
-                ? figuresRepairInstruction(ungrounded)
+                ? figuresRepairInstruction(ungrounded, this.contract.answerLabels)
                 : draftRepairInstruction(this.contract),
               figuresRepair ? MAX_FIGURES_REPAIR_TOKENS : MAX_REPAIR_TOKENS,
               repairMs,
@@ -686,7 +686,9 @@ export class DraftVerificationStream {
               // is the candidate answer, and it ships when every figure is
               // grounded or when strictly fewer are not.
               const edits = parseFigureEdits(boundedText(candidate) ?? "");
-              const patchedText = edits ? applyFigureEdits(originalText, edits) : undefined;
+              const patchedText = edits
+                ? applyFigureEdits(originalText, edits, this.contract.answerLabels)
+                : undefined;
               const checks = patchedText ? checkDraft(this.contract, patchedText, evidence) : [];
               const remaining = patchedText ? ungroundedFigures(patchedText, evidence) : ungrounded;
               const otherChecksPass = checks.every(
@@ -735,7 +737,7 @@ export class DraftVerificationStream {
                 try {
                   second = await toolFreeCall(
                     original,
-                    figuresRepairInstruction(remaining),
+                    figuresRepairInstruction(remaining, this.contract.answerLabels),
                     MAX_FIGURES_REPAIR_TOKENS,
                     secondMs,
                   );
@@ -749,7 +751,9 @@ export class DraftVerificationStream {
                     second.stopReason === "stop" && !parentAborted()
                       ? parseFigureEdits(boundedText(second) ?? "")
                       : undefined;
-                  const patched2 = edits2 ? applyFigureEdits(roundOneText, edits2) : undefined;
+                  const patched2 = edits2
+                    ? applyFigureEdits(roundOneText, edits2, this.contract.answerLabels)
+                    : undefined;
                   if (patched2) {
                     const checks2 = checkDraft(this.contract, patched2, evidence);
                     const remaining2 = ungroundedFigures(patched2, evidence);
@@ -837,7 +841,7 @@ export class DraftVerificationStream {
                 // count and used to pass) and breaks no request-side check
                 // (a quote inside a JSON-only answer). The patched answer's
                 // own checks become the receipt's.
-                const patched = applyFigureEdits(baseText, edits);
+                const patched = applyFigureEdits(baseText, edits, this.contract.answerLabels);
                 const checks = patched ? checkDraft(this.contract, patched, evidence) : [];
                 const introduced = patched
                   ? ungroundedFigures(patched, evidence).filter(
