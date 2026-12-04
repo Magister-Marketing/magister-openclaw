@@ -890,51 +890,36 @@ function answerLineReader(
 }
 
 /**
- * ``after`` with what an edit appended to a bare answer line removed, when
- * the line still starts with the same label and the same figure: the line
- * goes back to the label and the figure alone, as the request asked. Only a
- * bare line the edit took away is restored, so an answer explained on a
- * line of its own, a changed figure, or arithmetic written in place of the
- * figure is left exactly as the edit wrote it.
+ * ``after`` with each bare answer line of ``before`` back as drafted when the
+ * edit left it starting with the same label and the same figure and only
+ * appended text: the line the request fixed as the label and the figure
+ * alone. Lines are paired by position, so only an edit that added or removed
+ * no line is read; any other applies as it stands, and so does every line
+ * that was not a bare answer before, a changed figure, or arithmetic written
+ * in place of the figure.
  */
 function restoreAnswerLines(
   before: string,
   after: string,
   read: ReturnType<typeof answerLineReader>,
 ): string {
-  const bareAnswers = (lines: readonly string[]) => {
-    const counts = new Map<string, number>();
-    for (const line of lines) {
-      const parsed = read(line);
-      if (parsed && BARE_REST.test(parsed.rest)) {
-        counts.set(parsed.answer, (counts.get(parsed.answer) ?? 0) + 1);
-      }
-    }
-    return counts;
-  };
   const beforeLines = before.split("\n");
   const afterLines = after.split("\n");
-  const now = bareAnswers(afterLines);
-  const lost = new Map<string, number>();
-  for (const [answer, count] of bareAnswers(beforeLines)) {
-    if (count > (now.get(answer) ?? 0)) {
-      lost.set(answer, count - (now.get(answer) ?? 0));
-    }
-  }
-  if (lost.size === 0) {
+  if (beforeLines.length !== afterLines.length) {
     return after;
   }
-  const unchanged = new Set(beforeLines);
   return afterLines
-    .map((line) => {
-      const parsed = unchanged.has(line) ? null : read(line);
-      const left = parsed ? (lost.get(parsed.answer) ?? 0) : 0;
-      if (!parsed || left === 0 || BARE_REST.test(parsed.rest)) {
+    .map((line, index) => {
+      const was = beforeLines[index];
+      if (line === was) {
         return line;
       }
-      lost.set(parsed.answer, left - 1);
-      const kept = line.slice(0, line.length - parsed.rest.length);
-      return kept + parsed.rest.slice(parsed.rest.trimEnd().length);
+      const old = read(was);
+      if (!old || !BARE_REST.test(old.rest)) {
+        return line;
+      }
+      const now = read(line);
+      return now && now.answer === old.answer && !BARE_REST.test(now.rest) ? was : line;
     })
     .join("\n");
 }

@@ -426,6 +426,46 @@ describe("figures grounded in tool output", () => {
       }
     });
 
+    it("restores the answer line itself, as drafted, and nothing that only starts like it", () => {
+      const summary =
+        "Key findings:\n- A3: 2,254 keywords have 100+ monthly searches (8.2% of the list).\n\nA1: 27,480\nA2: 8.2%\nA3: 2,254";
+      const edits = [
+        {
+          find: "100+ monthly searches (8.2% of the list).",
+          replace: "100 or more monthly searches (8.2% of the list).",
+        },
+        { find: "A3: 2,254", replace: "A3: 2,254 (225,380 ÷ 100 = 2,253.8, rounded)" },
+      ];
+      const fromMain = applyFigureEdits(summary, edits)!;
+      // The summary line keeps both edits as main applies them; only the answer line goes back.
+      expect(applyFigureEdits(summary, edits, ["A1", "A2", "A3"])).toBe(
+        fromMain.replace("\nA3: 2,254 (225,380 ÷ 100 = 2,253.8, rounded)", "\nA3: 2,254"),
+      );
+      expect(fromMain.split("\n")[1]).toContain("(225,380 ÷ 100");
+      // Bold comes back as drafted.
+      for (const line of ["**A1: 12**", "A1: **12**", "__A1__: 12"]) {
+        const text = `Intro.\n${line}\nA2: 13\nEnd.`;
+        expect(
+          applyFigureEdits(
+            text,
+            [
+              { find: line, replace: `${line} (x)` },
+              { find: "Intro.", replace: "Intro, revised." },
+            ],
+            ["A1", "A2"],
+          ),
+          line,
+        ).toBe(`Intro, revised.\n${line}\nA2: 13\nEnd.`);
+      }
+      expect(
+        applyFigureEdits(
+          "Intro.\nA1: **12 (y)**\nA2: 13",
+          [{ find: "Intro.", replace: "Intro, revised." }],
+          ["A1", "A2"],
+        ),
+      ).toBe("Intro, revised.\nA1: **12 (y)**\nA2: 13");
+    });
+
     it("applies every other edit exactly as it would without labels", () => {
       const same = (text: string, edits: FigureEdit[], q: string[]) =>
         expect(applyFigureEdits(text, edits, q)).toBe(applyFigureEdits(text, edits));
@@ -470,6 +510,12 @@ describe("figures grounded in tool output", () => {
           },
         ],
         ["A1", "A2"],
+      );
+      // A summary line that starts like an answer line is not one.
+      same(
+        "Key findings:\n- A3: 2,254 keywords have 100+ monthly searches (8.2% of the list).\n\nA1: 27,480\nA2: 8.2%\nA3: 2,254",
+        [{ find: "A3: 2,254", replace: "A3: 2,254 (225,380 ÷ 100 = 2,253.8, rounded)" }],
+        ["Q1", "Q2"],
       );
       // Lines the request did not ask for.
       same(
