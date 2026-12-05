@@ -3986,6 +3986,28 @@
       "transport_modes": ["json_v1"]
     },
     {
+      "capability_id": "plausible",
+      "connection_slug": "plausible",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:plausible"],
+      "minimum_native_action_registry_revision": "e76ddd7d5550bc63f49cd09d2f828e999aba851c50328257d3d22b2b78baab1c",
+      "proxy_services": ["plausible"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-plausible",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "postscript",
       "connection_slug": "postscript",
       "delegation_safe_tools": [],
@@ -5311,6 +5333,6 @@
     }
   ],
   "native_action_registry_revision": "e76ddd7d5550bc63f49cd09d2f828e999aba851c50328257d3d22b2b78baab1c",
-  "registry_revision": "7559d78c1975ece89d48d493d9ae43b6e7cd32db0634e2054ddfa1a72d8d4ba2",
+  "registry_revision": "3cdde7df9c4eceb44d47730d02b299077d6e6be765fc522c066644f78781533a",
   "schema_version": 1
 }
