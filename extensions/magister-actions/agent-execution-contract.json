@@ -3777,6 +3777,28 @@
       "transport_modes": ["native_json"]
     },
     {
+      "capability_id": "jobber",
+      "connection_slug": "jobber",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:jobber"],
+      "minimum_native_action_registry_revision": "e76ddd7d5550bc63f49cd09d2f828e999aba851c50328257d3d22b2b78baab1c",
+      "proxy_services": ["jobber"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-jobber",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "klaviyo",
       "connection_slug": "klaviyo",
       "delegation_safe_tools": [],
@@ -5333,6 +5355,6 @@
     }
   ],
   "native_action_registry_revision": "e76ddd7d5550bc63f49cd09d2f828e999aba851c50328257d3d22b2b78baab1c",
-  "registry_revision": "3cdde7df9c4eceb44d47730d02b299077d6e6be765fc522c066644f78781533a",
+  "registry_revision": "f67bc296542af7547c54a4a9a2d3b8993954f11206adb9c55ddd91d6d130f5f6",
   "schema_version": 1
 }
