@@ -861,6 +861,45 @@ describe("figures grounded on pasted-data turns", () => {
     expect(String(labelInstruction?.content)).toContain("wrong label, base, window, or set");
   });
 
+  it("keeps the answer block the request asks for bare while the correction grounds its figure in the body", async () => {
+    const blockPrompt = pastePrompt.replace(
+      "Review the ledger.",
+      "Review the ledger. End with these lines, the number alone on each:\nA1: <two weeks of pb-video spend>\nA2: <one week of pb-video spend>",
+    );
+    const original = message(
+      "pb-video spent $1,758.80 in 28 days. Pause it.\n\nA1: $879.40\nA2: $439.70",
+      10,
+    );
+    const correction = message(
+      JSON.stringify([
+        { find: "A1: $879.40", replace: "A1: $879.40 ($1,758.80 ÷ 2)" },
+        { find: "Pause it.", replace: "Pause it: two weeks cost $1,758.80 ÷ 2 = $879.40." },
+      ]),
+      6,
+    );
+    const inner = vi
+      .fn<StreamFn>()
+      .mockImplementationOnce(() => completed(exec).stream)
+      .mockImplementationOnce(() => completed(original).stream)
+      .mockImplementationOnce(() => completed(correction).stream)
+      .mockImplementationOnce(() => completed(message("[]", 2)).stream);
+    const verification = state({ prompt: blockPrompt, deadline: Date.now() + 600_000 });
+    const wrapped = verification.wrap(inner);
+    await collect(
+      await wrapped(model, { ...toolTurnContext, messages: toolTurnContext.messages.slice(0, 1) }),
+    );
+    const result = await collect(await wrapped(model, toolTurnContext, { maxTokens: 16_000 }));
+    expect(result.result.content).toEqual([
+      {
+        type: "text",
+        text: "pb-video spent $1,758.80 in 28 days. Pause it: two weeks cost $1,758.80 ÷ 2 = $879.40.\n\nA1: $879.40\nA2: $439.70",
+      },
+    ]);
+    expect(verification.receipt).toMatchObject({ outcome: "repaired", repair_attempts: 1 });
+    const instruction = inner.mock.calls[2][1].messages.at(-1);
+    expect(String(instruction?.content)).toContain("The answer lines A1, A2 keep the form");
+  });
+
   it("passes a draft that quotes the script's figures: no correction, one label pass", async () => {
     const original = message(
       "pb-video spent $1,758.80 in 28 days, about $440 a week ($439.70). Pause it.",

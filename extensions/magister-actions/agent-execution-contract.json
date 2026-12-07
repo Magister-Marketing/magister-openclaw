@@ -6,7 +6,7 @@
       "delegation_safe_tools": [],
       "hosted_agent_tools": [],
       "mcp_tool_actions": ["llm"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": "Core model traffic is host-owned and is not a model-visible tool.",
       "rollout_service": null,
@@ -28,7 +28,7 @@
         }
       ],
       "mcp_tool_actions": ["web_search"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -50,7 +50,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:resend"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["resend"],
       "remediation": null,
       "rollout_service": null,
@@ -72,7 +72,7 @@
         }
       ],
       "mcp_tool_actions": ["dataforseo"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["dataforseo"],
       "remediation": null,
       "rollout_service": null,
@@ -151,6 +151,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -162,9 +190,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -243,6 +275,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -254,9 +314,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -342,6 +406,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_instagram_activity"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -354,9 +446,13 @@
         "unschedule_social_post",
         "delete_social_post",
         "get_social_analytics",
-        "get_instagram_activity"
+        "get_instagram_activity",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -435,6 +531,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -446,9 +570,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -527,6 +655,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -538,9 +694,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -619,6 +779,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -630,9 +818,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -711,6 +903,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -722,9 +942,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -816,7 +1040,7 @@
         "delete_social_post",
         "get_social_analytics"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -895,6 +1119,34 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
+        },
+        {
+          "action": "moderate_social_comment",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_moderate_social_comment"
         }
       ],
       "mcp_tool_actions": [
@@ -906,9 +1158,13 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox",
+        "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1000,7 +1256,7 @@
         "delete_social_post",
         "get_social_analytics"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1079,6 +1335,27 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_get_social_analytics"
+        },
+        {
+          "action": "list_social_inbox",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_social_inbox"
+        },
+        {
+          "action": "get_social_thread",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_social_thread"
+        },
+        {
+          "action": "reply_in_social_inbox",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "external_write",
+          "tool_name": "magister_reply_in_social_inbox"
         }
       ],
       "mcp_tool_actions": [
@@ -1090,9 +1367,12 @@
         "update_social_post",
         "unschedule_social_post",
         "delete_social_post",
-        "get_social_analytics"
+        "get_social_analytics",
+        "list_social_inbox",
+        "get_social_thread",
+        "reply_in_social_inbox"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1184,7 +1464,7 @@
         "delete_social_post",
         "get_social_analytics"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1240,7 +1520,7 @@
         "update_blog_post",
         "publish_content"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1276,7 +1556,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:wix"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["wix"],
       "remediation": null,
       "rollout_service": null,
@@ -1338,7 +1618,7 @@
         "update_blog_post",
         "publish_content"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["wordpress"],
       "remediation": null,
       "rollout_service": null,
@@ -1374,7 +1654,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:shopify"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["shopify"],
       "remediation": null,
       "rollout_service": null,
@@ -1410,7 +1690,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:posthog"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["posthog"],
       "remediation": null,
       "rollout_service": null,
@@ -1446,7 +1726,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:google_analytics"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["ga4", "ga4_admin"],
       "remediation": null,
       "rollout_service": null,
@@ -1468,7 +1748,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:google_search_console"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["search_console"],
       "remediation": null,
       "rollout_service": null,
@@ -1490,7 +1770,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:fathom"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["fathom"],
       "remediation": null,
       "rollout_service": null,
@@ -1526,7 +1806,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:mixpanel"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["mixpanel"],
       "remediation": null,
       "rollout_service": null,
@@ -1548,7 +1828,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:hotjar"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["hotjar"],
       "remediation": null,
       "rollout_service": null,
@@ -1570,7 +1850,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:ahrefs"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["ahrefs"],
       "remediation": null,
       "rollout_service": null,
@@ -1656,7 +1936,7 @@
         "open_pull_request",
         "merge_pull_request"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["github"],
       "remediation": null,
       "rollout_service": null,
@@ -1692,7 +1972,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:vercel"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["vercel"],
       "remediation": null,
       "rollout_service": null,
@@ -1706,7 +1986,7 @@
       "delegation_safe_tools": [],
       "hosted_agent_tools": [],
       "mcp_tool_actions": ["proxy:slack"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": "A purpose-built Hosted Agent action is not available yet.",
       "rollout_service": null,
@@ -1777,7 +2057,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["google_ads"],
       "remediation": null,
       "rollout_service": null,
@@ -1845,7 +2125,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1913,7 +2193,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1981,7 +2261,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2049,7 +2329,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2117,7 +2397,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2185,7 +2465,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2253,7 +2533,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2289,7 +2569,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:hubspot"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["hubspot"],
       "remediation": null,
       "rollout_service": null,
@@ -2325,7 +2605,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:apollo"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["apollo"],
       "remediation": null,
       "rollout_service": null,
@@ -2361,7 +2641,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:intercom"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["intercom"],
       "remediation": null,
       "rollout_service": null,
@@ -2397,7 +2677,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:instantly"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["instantly"],
       "remediation": null,
       "rollout_service": null,
@@ -2433,7 +2713,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:google_workspace"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [
         "google_drive",
         "google_sheets",
@@ -2468,7 +2748,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:gmail", "send_email", "create_gmail_draft"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2504,7 +2784,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:notion"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["notion"],
       "remediation": null,
       "rollout_service": null,
@@ -2526,7 +2806,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:stripe"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["stripe"],
       "remediation": null,
       "rollout_service": null,
@@ -2562,7 +2842,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:zapier"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["zapier"],
       "remediation": null,
       "rollout_service": null,
@@ -2598,7 +2878,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:buffer"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["buffer"],
       "remediation": null,
       "rollout_service": null,
@@ -2634,7 +2914,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:typefully"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["typefully"],
       "remediation": null,
       "rollout_service": null,
@@ -2670,7 +2950,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:postbridge"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["postbridge"],
       "remediation": null,
       "rollout_service": null,
@@ -2706,7 +2986,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:kit"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["kit"],
       "remediation": null,
       "rollout_service": null,
@@ -2742,7 +3022,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:activecampaign"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["activecampaign"],
       "remediation": null,
       "rollout_service": null,
@@ -2764,7 +3044,7 @@
         }
       ],
       "mcp_tool_actions": ["route:email", "send_agent_email"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2786,7 +3066,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:apify"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["apify"],
       "remediation": null,
       "rollout_service": null,
@@ -2822,7 +3102,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:attentive"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["attentive"],
       "remediation": null,
       "rollout_service": null,
@@ -2858,7 +3138,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:attio"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["attio"],
       "remediation": null,
       "rollout_service": null,
@@ -2894,7 +3174,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:beehiiv"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["beehiiv"],
       "remediation": null,
       "rollout_service": null,
@@ -2930,7 +3210,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:blotato"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["blotato"],
       "remediation": null,
       "rollout_service": null,
@@ -2989,7 +3269,7 @@
         "suggest_ai_visibility_prompts",
         "create_ai_visibility_set"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3025,7 +3305,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:builderio"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["builderio"],
       "remediation": null,
       "rollout_service": null,
@@ -3054,7 +3334,7 @@
         }
       ],
       "mcp_tool_actions": ["list_mcp_tools", "call_mcp_tool"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3076,7 +3356,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:contact_finder", "call_integration_api"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["contact_finder"],
       "remediation": null,
       "rollout_service": null,
@@ -3112,7 +3392,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:creatify"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["creatify"],
       "remediation": null,
       "rollout_service": null,
@@ -3148,7 +3428,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:customerio"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["customerio", "customerio_app"],
       "remediation": null,
       "rollout_service": null,
@@ -3170,7 +3450,7 @@
         }
       ],
       "mcp_tool_actions": ["route:voice_proxy", "generate_elevenlabs_voice"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "elevenlabs",
@@ -3192,7 +3472,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:exa"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["exa"],
       "remediation": null,
       "rollout_service": null,
@@ -3221,7 +3501,7 @@
         }
       ],
       "mcp_tool_actions": ["route:fal_proxy", "submit_fal_generation", "get_fal_generation"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "fal",
@@ -3243,7 +3523,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:firecrawl", "call_integration_api"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["firecrawl"],
       "remediation": null,
       "rollout_service": null,
@@ -3265,7 +3545,7 @@
         }
       ],
       "mcp_tool_actions": ["route:firehose", "list_firehose_matches"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3301,7 +3581,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:folk"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["folk"],
       "remediation": null,
       "rollout_service": null,
@@ -3323,7 +3603,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:formspree"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["formspree"],
       "remediation": null,
       "rollout_service": null,
@@ -3352,7 +3632,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:framer"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["framer"],
       "remediation": null,
       "rollout_service": null,
@@ -3374,7 +3654,7 @@
         }
       ],
       "mcp_tool_actions": ["route:gemini_proxy", "generate_gemini_image"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "gemini",
@@ -3444,7 +3724,7 @@
         "push_repo_branch",
         "install_repo_dependencies"
       ],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["gitlab"],
       "remediation": null,
       "rollout_service": null,
@@ -3466,7 +3746,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:hunter"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["hunter"],
       "remediation": null,
       "rollout_service": null,
@@ -3488,7 +3768,7 @@
         }
       ],
       "mcp_tool_actions": ["route:image_proxy", "generate_ideogram_image"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "ideogram",
@@ -3524,7 +3804,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:klaviyo"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["klaviyo"],
       "remediation": null,
       "rollout_service": null,
@@ -3560,7 +3840,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:loops"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["loops"],
       "remediation": null,
       "rollout_service": null,
@@ -3589,7 +3869,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:magento"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["magento"],
       "remediation": null,
       "rollout_service": null,
@@ -3625,7 +3905,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:mailchimp"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["mailchimp"],
       "remediation": null,
       "rollout_service": null,
@@ -3661,7 +3941,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:monid"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["monid"],
       "remediation": null,
       "rollout_service": null,
@@ -3697,11 +3977,33 @@
         }
       ],
       "mcp_tool_actions": ["proxy:pipedrive"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["pipedrive"],
       "remediation": null,
       "rollout_service": null,
       "skill_name": "magister-pipedrive",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
+      "capability_id": "plausible",
+      "connection_slug": "plausible",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:plausible"],
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
+      "proxy_services": ["plausible"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-plausible",
       "status": "typed",
       "transport_modes": ["json_v1"]
     },
@@ -3733,7 +4035,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:postscript"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["postscript"],
       "remediation": null,
       "rollout_service": null,
@@ -3755,7 +4057,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:public_research"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["public_research"],
       "remediation": null,
       "rollout_service": null,
@@ -3777,7 +4079,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:scrapecreators"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["scrapecreators"],
       "remediation": null,
       "rollout_service": null,
@@ -3799,7 +4101,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:screenshot"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["screenshot"],
       "remediation": null,
       "rollout_service": null,
@@ -3835,7 +4137,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:strapi"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["strapi"],
       "remediation": null,
       "rollout_service": null,
@@ -3857,7 +4159,7 @@
         }
       ],
       "mcp_tool_actions": ["route:tabstack_proxy", "signed_out_browser_task"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "tabstack",
@@ -3879,7 +4181,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:treg", "call_integration_api"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["treg"],
       "remediation": null,
       "rollout_service": null,
@@ -3901,7 +4203,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:truelist"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["truelist"],
       "remediation": null,
       "rollout_service": null,
@@ -3923,7 +4225,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:pagespeed", "proxy:crux"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["pagespeed", "crux"],
       "remediation": null,
       "rollout_service": null,
@@ -3945,7 +4247,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:youtube"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["youtube"],
       "remediation": null,
       "rollout_service": null,
@@ -3981,7 +4283,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:zoho_crm"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["zoho_crm"],
       "remediation": null,
       "rollout_service": null,
@@ -4017,7 +4319,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:zoho_marketing_automation"],
-      "minimum_native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
+      "minimum_native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
       "proxy_services": ["zoho_marketing_automation"],
       "remediation": null,
       "rollout_service": null,
@@ -4393,6 +4695,13 @@
       "tool_name": "magister_get_social_analytics"
     },
     {
+      "action": "get_social_thread",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_get_social_thread"
+    },
+    {
       "action": "get_tracker",
       "approval_policy": "none",
       "idempotency_policy": "safe_retry",
@@ -4596,6 +4905,13 @@
       "tool_name": "magister_list_social_accounts"
     },
     {
+      "action": "list_social_inbox",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_list_social_inbox"
+    },
+    {
       "action": "list_social_posts",
       "approval_policy": "none",
       "idempotency_policy": "safe_retry",
@@ -4650,6 +4966,13 @@
       "idempotency_policy": "idempotency_key",
       "side_effect": "external_write",
       "tool_name": "magister_merge_pull_request"
+    },
+    {
+      "action": "moderate_social_comment",
+      "approval_policy": "exact_payload",
+      "idempotency_policy": "idempotency_key",
+      "side_effect": "external_write",
+      "tool_name": "magister_moderate_social_comment"
     },
     {
       "action": "open_pull_request",
@@ -4776,6 +5099,13 @@
       "idempotency_policy": "safe_retry",
       "side_effect": "internal_write",
       "tool_name": "magister_remove_analytics_tile"
+    },
+    {
+      "action": "reply_in_social_inbox",
+      "approval_policy": "exact_payload",
+      "idempotency_policy": "idempotency_key",
+      "side_effect": "external_write",
+      "tool_name": "magister_reply_in_social_inbox"
     },
     {
       "action": "request_network_access",
@@ -5009,7 +5339,7 @@
       "tool_name": "web_search"
     }
   ],
-  "native_action_registry_revision": "60c2fab334297f20a17ea80dbed43be482393f7aa9239f0880fe167f989464c8",
-  "registry_revision": "8833d905fcc41357ba497755dee303134a19b509152f1761f0c259df1d8df29c",
+  "native_action_registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
+  "registry_revision": "e83a2fa55799e840c434bff7a75c7e98e904eaeb4491feda5684eb9b5f5f3065",
   "schema_version": 1
 }
