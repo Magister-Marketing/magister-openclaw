@@ -68,7 +68,7 @@ export async function summarizeCheckpoint(params: {
       // Let the configured provider choose its supported temperature. The
       // Magister gateway may route this lightweight summary through a GPT-5
       // compatible backend, which rejects an explicit temperature of 0.
-      streamParams: { maxTokens: SUMMARY_MAX_OUTPUT_TOKENS },
+      streamParams: { maxTokens: summaryMaxOutputTokens(params.config.maxCheckpointChars) },
       silentExpected: true,
       authProfileFailurePolicy: "local",
       cleanupBundleMcpOnRunEnd: true,
@@ -94,9 +94,20 @@ export async function summarizeCheckpoint(params: {
  * all of it was answer): the prompt named no length ("<= configured limit"),
  * the model wrote long, the JSON was cut off and the checkpoint fell back to a
  * stub that keeps nothing of the conversation. The prompt now states the
- * character limit; this leaves headroom over it (~800 chars is ~200 tokens).
+ * character limit; this leaves headroom over it (~800 English chars is ~200
+ * tokens; other scripts can take a token a character).
  */
 export const SUMMARY_MAX_OUTPUT_TOKENS = 1_024;
+
+/**
+ * The cap for a configured summary length (200-5,000 characters): at least
+ * 1,024, and above that about 1.25 tokens a character plus room for the topics
+ * and JSON, so a non-English summary at the stated length still fits. The
+ * Gateway's interactive ceiling (16,384) is far above the largest value.
+ */
+export function summaryMaxOutputTokens(maxCheckpointChars: number): number {
+  return Math.max(SUMMARY_MAX_OUTPUT_TOKENS, Math.ceil(maxCheckpointChars * 1.25) + 256);
+}
 
 export function buildFallbackSummary(
   entries: TranscriptEntry[],

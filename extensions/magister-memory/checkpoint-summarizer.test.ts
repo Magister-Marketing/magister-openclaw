@@ -6,6 +6,7 @@ import {
   buildFallbackSummary,
   buildSummaryPrompt,
   SUMMARY_MAX_OUTPUT_TOKENS,
+  summaryMaxOutputTokens,
   parseSummaryResponse,
 } from "./checkpoint-summarizer.js";
 import { resolveConversationCheckpointConfig } from "./conversation-config.js";
@@ -112,7 +113,17 @@ describe("checkpoint summarizer output", () => {
 
     expect(prompt).toContain(`at most ${config.maxCheckpointChars} characters`);
     expect(prompt).not.toContain("configured limit");
-    // ~4 characters a token, plus topics and JSON: double the summary's share.
-    expect(SUMMARY_MAX_OUTPUT_TOKENS).toBeGreaterThanOrEqual(config.maxCheckpointChars / 2 + 256);
+    expect(summaryMaxOutputTokens(config.maxCheckpointChars)).toBeGreaterThanOrEqual(
+      SUMMARY_MAX_OUTPUT_TOKENS,
+    );
+  });
+
+  it("scales the output cap with a configured summary length", () => {
+    // Review of #178: a fixed 1,024 cut off a 4,000-character summary the
+    // prompt itself allowed. A token a character (CJK) plus topics must fit.
+    for (const chars of [200, 800, 1_500, 4_000, 5_000]) {
+      expect(summaryMaxOutputTokens(chars)).toBeGreaterThanOrEqual(chars + 256);
+      expect(summaryMaxOutputTokens(chars)).toBeLessThanOrEqual(16_384);
+    }
   });
 });
