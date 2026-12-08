@@ -1,7 +1,5 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
-import { pruneMapToMaxSize } from "../infra/map-size.js";
 import { renderMagisterContextBlock } from "./magister-provenance.js";
 import { MagisterWorkflowsContextEngine } from "./magister-workflows.js";
 import { registerContextEngine } from "./registry.js";
@@ -17,7 +15,6 @@ import type {
 const DEFAULT_PLAN_MD_PATH = "/data/.openclaw/workspace/PLAN.md";
 const DEFAULT_GATEWAY_BASE_URL = "http://magister-gateway.internal:8081";
 const DEFAULT_TIMEOUT_MS = 750;
-const MAX_TRACKED_SESSIONS = 200;
 const MAX_PLAN_CHARS = 2500;
 
 type FetchLike = (
@@ -73,7 +70,6 @@ export class MagisterPlanContextEngine implements ContextEngine {
   private readonly gatewayToken: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: FetchLike;
-  private readonly lastSeenHash = new Map<string, string>();
 
   constructor(options: Options = {}) {
     this.inner = options.inner ?? new MagisterWorkflowsContextEngine();
@@ -118,19 +114,10 @@ export class MagisterPlanContextEngine implements ContextEngine {
     }
 
     const { summary: planSummary, live } = planContext;
-    const hash = createHash("sha256").update(`${live}:${planSummary}`).digest("hex");
-    const previousHash = this.lastSeenHash.get(params.sessionId);
-    const changed = previousHash !== undefined && previousHash !== hash;
-    this.rememberHash(params.sessionId, hash);
-
-    const note =
-      changed && live
-        ? "Note: the live marketing plan changed since your last reply. Use the current plan below as the operating source of truth.\n\n"
-        : "";
     const block = renderMagisterContextBlock({
       provenance: "trusted_project_state",
       source: live ? "live_marketing_plan" : "cached_marketing_plan",
-      content: `${note}${planSummary.trimEnd()}`,
+      content: planSummary.trimEnd(),
     });
 
     const previous = innerResult.systemPromptAddition?.trim();
@@ -172,7 +159,6 @@ export class MagisterPlanContextEngine implements ContextEngine {
     if (this.inner.dispose) {
       await this.inner.dispose();
     }
-    this.lastSeenHash.clear();
   }
 
   private async readPlanSummary(): Promise<PlanContext | null> {
@@ -247,12 +233,6 @@ export class MagisterPlanContextEngine implements ContextEngine {
     }
     warnedThisProcess = true;
     console.warn(`[magister-plan] using PLAN.md fallback: ${reason}`);
-  }
-
-  private rememberHash(sessionId: string, hash: string): void {
-    this.lastSeenHash.delete(sessionId);
-    this.lastSeenHash.set(sessionId, hash);
-    pruneMapToMaxSize(this.lastSeenHash, MAX_TRACKED_SESSIONS);
   }
 
   private withPlanHeading(summary: string): string {

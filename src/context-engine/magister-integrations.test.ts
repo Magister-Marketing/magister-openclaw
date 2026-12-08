@@ -80,7 +80,7 @@ describe("MagisterIntegrationsContextEngine", () => {
     expect(result.estimatedTokens).toBe(7);
   });
 
-  it("appends INTEGRATIONS.md content and emits no diff note on first turn", async () => {
+  it("appends INTEGRATIONS.md content", async () => {
     writeFileSync(filePath, "# Slack\n✅ Connected\n", "utf8");
     const { inner } = makeInnerSpy();
     const engine = new MagisterIntegrationsContextEngine({ filePath, inner });
@@ -95,79 +95,22 @@ describe("MagisterIntegrationsContextEngine", () => {
     expect(result.systemPromptAddition).toContain(
       "provenance=trusted_project_state source=integration_readiness",
     );
-    expect(result.systemPromptAddition).not.toContain("Note: integrations changed");
   });
 
-  it("does not emit a diff note when the file is unchanged across turns", async () => {
-    writeFileSync(filePath, "stable\n", "utf8");
-    const { inner } = makeInnerSpy();
-    const engine = new MagisterIntegrationsContextEngine({ filePath, inner });
-
-    await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-    const second = await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-
-    expect(second.systemPromptAddition).not.toContain("Note: integrations changed");
-  });
-
-  it("emits a diff note when content changes between turns in the same session", async () => {
+  it("renders the current file on every assemble, with no change note of its own", async () => {
+    // Changes between turns are reported by the outermost engine
+    // (magister-memory freezes the block per session); this one only renders.
     writeFileSync(filePath, "v1\n", "utf8");
     const { inner } = makeInnerSpy();
     const engine = new MagisterIntegrationsContextEngine({ filePath, inner });
 
     await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-
     writeFileSync(filePath, "v2\n", "utf8");
     const second = await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
 
-    expect(second.systemPromptAddition).toContain("Note: integrations changed");
     expect(second.systemPromptAddition).toContain("v2");
-  });
-
-  it("emits the diff note only once — a third turn with stable content does not re-emit", async () => {
-    writeFileSync(filePath, "v1\n", "utf8");
-    const { inner } = makeInnerSpy();
-    const engine = new MagisterIntegrationsContextEngine({ filePath, inner });
-
-    await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-    writeFileSync(filePath, "v2\n", "utf8");
-    const second = await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-    const third = await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-
-    expect(second.systemPromptAddition).toContain("Note: integrations changed");
-    expect(third.systemPromptAddition).not.toContain("Note: integrations changed");
-  });
-
-  it("dispose() clears per-session state so the next assemble treats the session as fresh", async () => {
-    writeFileSync(filePath, "v1\n", "utf8");
-    const { inner } = makeInnerSpy();
-    const engine = new MagisterIntegrationsContextEngine({ filePath, inner });
-
-    await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-    await engine.dispose();
-
-    writeFileSync(filePath, "v2\n", "utf8");
-    const afterDispose = await engine.assemble({
-      sessionId: "s1",
-      messages: [makeMessage()],
-    });
-
-    expect(afterDispose.systemPromptAddition).not.toContain("Note: integrations changed");
-  });
-
-  it("treats different sessions independently — change in one doesn't note in another", async () => {
-    writeFileSync(filePath, "v1\n", "utf8");
-    const { inner } = makeInnerSpy();
-    const engine = new MagisterIntegrationsContextEngine({ filePath, inner });
-
-    await engine.assemble({ sessionId: "s1", messages: [makeMessage()] });
-    writeFileSync(filePath, "v2\n", "utf8");
-
-    const sessionTwoFirst = await engine.assemble({
-      sessionId: "s2",
-      messages: [makeMessage()],
-    });
-
-    expect(sessionTwoFirst.systemPromptAddition).not.toContain("Note: integrations changed");
+    expect(second.systemPromptAddition).not.toContain("v1");
+    expect(second.systemPromptAddition).not.toContain("Note:");
   });
 
   it("merges with an inner systemPromptAddition rather than replacing it", async () => {

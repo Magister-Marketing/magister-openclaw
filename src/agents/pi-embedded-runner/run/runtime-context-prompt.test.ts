@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildCurrentTurnPromptContextSuffix,
   buildRuntimeContextSystemContext,
+  queueContextEngineTurnContext,
+  queuePromptContextForNextTurn,
   queueRuntimeContextForNextTurn,
   resolveRuntimeContextPromptParts,
 } from "./runtime-context-prompt.js";
@@ -108,6 +110,46 @@ describe("runtime context prompt submission", () => {
       "OpenClaw runtime context for the immediately preceding user message.",
     );
     expect(sentMessages[0]?.content).not.toContain("not user-authored");
+  });
+
+  it("queues a context engine's turn context as a hidden message kept in the transcript", async () => {
+    const sendCustomMessage = vi.fn(async () => {});
+
+    await queueContextEngineTurnContext({
+      session: { sendCustomMessage },
+      turnContext: { content: " Plan changed ", details: { baseline: 1 } },
+    });
+    await queueContextEngineTurnContext({ session: { sendCustomMessage }, turnContext: undefined });
+    await queueContextEngineTurnContext({
+      session: { sendCustomMessage },
+      turnContext: { content: "   " },
+    });
+
+    expect(sendCustomMessage).toHaveBeenCalledOnce();
+    expect(sendCustomMessage).toHaveBeenCalledWith(
+      {
+        customType: "openclaw.context-update",
+        content: "Plan changed",
+        display: false,
+        details: { baseline: 1 },
+      },
+      { deliverAs: "nextTurn" },
+    );
+  });
+
+  it("queues the turn context ahead of the runtime context, which later turns strip", async () => {
+    const sent: string[] = [];
+    const sendCustomMessage = vi.fn(async (message: { customType: string }) => {
+      sent.push(message.customType);
+    });
+
+    await queuePromptContextForNextTurn({
+      session: { sendCustomMessage },
+      turnContext: { content: "Plan changed" },
+      runtimeContext: "runtime",
+    });
+
+    expect(sent).toEqual(["openclaw.context-update", "openclaw.runtime-context"]);
   });
 
   it("labels next-turn runtime context only when used as prompt-local system context", () => {

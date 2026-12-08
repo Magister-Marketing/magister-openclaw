@@ -371,3 +371,18 @@ describe("pruneHistoryForContextShare", () => {
     expect(pruned.droppedMessages).toBe(pruned.droppedMessagesList.length);
   });
 });
+
+describe("estimateMessagesTokens and context messages", () => {
+  it("counts context-engine updates, which reach the model, and not runtime context", () => {
+    const custom = (customType: string) =>
+      ({
+        role: "custom",
+        customType,
+        content: "x".repeat(4_000),
+        display: false,
+        timestamp: 1,
+      }) as unknown as AgentMessage;
+    expect(estimateMessagesTokens([custom("openclaw.context-update")])).toBeGreaterThan(500);
+    expect(estimateMessagesTokens([custom("openclaw.runtime-context")])).toBe(0);
+  });
+});

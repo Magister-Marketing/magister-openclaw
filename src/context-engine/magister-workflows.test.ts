@@ -36,7 +36,7 @@ describe("MagisterWorkflowsContextEngine", () => {
     expect(result.systemPromptAddition ?? "").not.toContain("Available Workflows");
   });
 
-  it("appends WORKFLOWS.md content and emits no diff note on first turn", async () => {
+  it("appends WORKFLOWS.md content", async () => {
     await writeFile(filePath, "# Workflows\n\n- SEO Site Audit", "utf8");
     const engine = new MagisterWorkflowsContextEngine({ filePath });
 
@@ -47,10 +47,11 @@ describe("MagisterWorkflowsContextEngine", () => {
     expect(result.systemPromptAddition).toContain(
       "provenance=trusted_project_state source=workflow_summary",
     );
-    expect(result.systemPromptAddition).not.toContain("workflows changed since your last reply");
   });
 
-  it("emits diff note on subsequent turns after content changes", async () => {
+  it("renders the current file on every assemble, with no change note of its own", async () => {
+    // Changes between turns are reported by the outermost engine
+    // (magister-memory freezes the block per session); this one only renders.
     await writeFile(filePath, "v1", "utf8");
     const engine = new MagisterWorkflowsContextEngine({ filePath });
     await engine.assemble({ sessionId: "s1", messages: [message] });
@@ -58,32 +59,9 @@ describe("MagisterWorkflowsContextEngine", () => {
     await writeFile(filePath, "v2", "utf8");
     const second = await engine.assemble({ sessionId: "s1", messages: [message] });
 
-    expect(second.systemPromptAddition).toContain("workflows changed since your last reply");
     expect(second.systemPromptAddition).toContain("v2");
-  });
-
-  it("does not emit diff note when content is unchanged", async () => {
-    await writeFile(filePath, "stable", "utf8");
-    const engine = new MagisterWorkflowsContextEngine({ filePath });
-    await engine.assemble({ sessionId: "s1", messages: [message] });
-
-    const second = await engine.assemble({ sessionId: "s1", messages: [message] });
-
-    expect(second.systemPromptAddition).not.toContain("workflows changed since your last reply");
-  });
-
-  it("tracks per-session hashes independently", async () => {
-    await writeFile(filePath, "v1", "utf8");
-    const engine = new MagisterWorkflowsContextEngine({ filePath });
-    await engine.assemble({ sessionId: "s1", messages: [message] });
-
-    await writeFile(filePath, "v2", "utf8");
-    const otherSession = await engine.assemble({ sessionId: "s2", messages: [message] });
-
-    // s2 has never seen v1, so no diff note for it.
-    expect(otherSession.systemPromptAddition).not.toContain(
-      "workflows changed since your last reply",
-    );
+    expect(second.systemPromptAddition).not.toContain("v1");
+    expect(second.systemPromptAddition).not.toContain("Note:");
   });
 
   it("composes with magister-integrations so both files fold in", async () => {

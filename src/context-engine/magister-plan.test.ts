@@ -102,7 +102,7 @@ describe("MagisterPlanContextEngine", () => {
     expect(res.systemPromptAddition).not.toContain("source=live_marketing_plan");
   });
 
-  it("does not present a stale fallback as a live change after a successful read", async () => {
+  it("labels a fallback read as cached and the next good read as live", async () => {
     await writeFile(fallbackPath, "- [waiting_approval] Draft page");
     const fetchImpl = vi
       .fn()
@@ -130,7 +130,6 @@ describe("MagisterPlanContextEngine", () => {
     await engine.assemble({ sessionId: "s1", messages: [] });
     const fallback = await engine.assemble({ sessionId: "s1", messages: [] });
     expect(fallback.systemPromptAddition).toContain("source=cached_marketing_plan");
-    expect(fallback.systemPromptAddition).not.toContain("operating source of truth");
     const recovered = await engine.assemble({ sessionId: "s1", messages: [] });
     expect(recovered.systemPromptAddition).toContain("source=live_marketing_plan");
     expect(recovered.systemPromptAddition).toContain("[impact_pending]");

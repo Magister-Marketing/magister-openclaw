@@ -4,6 +4,7 @@ import {
   hasInternalRuntimeContext,
   INTERNAL_RUNTIME_CONTEXT_BEGIN,
   INTERNAL_RUNTIME_CONTEXT_END,
+  stripRuntimeContextCustomMessages,
   stripInternalRuntimeContext,
 } from "./internal-runtime-context.js";
 
@@ -84,5 +85,25 @@ describe("internal runtime context codec", () => {
       expect(stripped).not.toContain(INTERNAL_RUNTIME_CONTEXT_BEGIN);
       expect(stripped).not.toContain(INTERNAL_RUNTIME_CONTEXT_END);
     }
+  });
+});
+
+describe("stripRuntimeContextCustomMessages", () => {
+  it("strips runtime context but keeps context-engine updates for compaction", () => {
+    // A summary must carry the latest update: a compaction inside a turn keeps
+    // the turn's frozen system block until the next turn.
+    const user = { role: "user", content: "ask", timestamp: 1 };
+    const update = {
+      role: "custom",
+      customType: "openclaw.context-update",
+      content: "plan",
+      timestamp: 3,
+    };
+    const output = stripRuntimeContextCustomMessages([
+      user,
+      { role: "custom", customType: "openclaw.runtime-context", content: "rt", timestamp: 2 },
+      update,
+    ]);
+    expect(output).toEqual([user, update]);
   });
 });

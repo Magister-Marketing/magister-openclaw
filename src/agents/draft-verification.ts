@@ -16,6 +16,9 @@ export type DraftContract = {
   allocation?: { count: number; cents: number; currency: string };
   /** Every reported figure in the draft must appear in a tool output or in the request. */
   figuresGrounded?: true;
+  /** The labels of the answer block the request asks for ("A1".."A6"): in the
+   * reply each of those lines is the label and the figure alone. */
+  answerLabels?: string[];
 };
 /** Prefix of the note the paste materializer puts on a turn that carries a data file. */
 export const PASTE_NOTE_MARKER = "[pasted data saved:";
@@ -93,7 +96,12 @@ function explicitCount(text: string, noun: string): number | undefined {
  */
 export function deriveDraftContract(request: string): DraftContract {
   const contract = deriveRequestContract(request);
-  return request.includes(PASTE_NOTE_MARKER) ? { ...contract, figuresGrounded: true } : contract;
+  const answerLabels = requestAnswerLabels(request);
+  return {
+    ...contract,
+    ...(request.includes(PASTE_NOTE_MARKER) ? { figuresGrounded: true as const } : {}),
+    ...(answerLabels.length > 0 ? { answerLabels } : {}),
+  };
 }
 
 /** Do not reinterpret examples, quotes, fenced code, or delimited source material as policy. */
@@ -723,12 +731,20 @@ const MIN_PATCHED_LENGTH_RATIO = 0.7;
  * correction's token budget (2026-10-06: the two corrections that failed
  * were the two longest drafts) and a rewrite drops content a patch keeps.
  */
-export function figuresRepairInstruction(ungrounded: readonly string[]): string {
+export function figuresRepairInstruction(
+  ungrounded: readonly string[],
+  answerLabels: readonly string[] = [],
+): string {
   return [
     `These figures in your draft appear in neither a tool output nor the request: ${ungrounded.join(", ")}.`,
     "Return only a JSON array of edits to your draft, no prose and no code fence, one edit per sentence or table cell that states one of them:",
     '[{"find": "<the exact sentence or table row from the draft, copied character for character>", "replace": "<that text corrected>"}]',
     'In each replacement either put the figure your script printed in place of the unprinted one, exactly and with its window and unit, or keep the figure and show the arithmetic that produces it from printed figures right there, as numbers and the symbols + − × ÷ with an equals sign (for example "$1,758.80 ÷ 28 = $62.81" or "$400 + $300 + $630 = $1,330"); every operand is a printed figure or a round constant such as a day count. Keep every figure the request asks for; a figure you can neither quote nor show is removed from its sentence. Change nothing else. Tools are unavailable.',
+    ...(answerLabels.length > 0
+      ? [
+          `The answer lines ${answerLabels.join(", ")} keep the form the request asks for, the label and the figure alone: replace a figure there with the printed one, or leave the line as it is and show the arithmetic in a sentence of the report body.`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -741,13 +757,18 @@ export function figuresRepairInstruction(ungrounded: readonly string[]): string 
  * miss left after rounds 5–9 (2026-10-06), and the judge finds them from
  * the same tool output, so a tool-free self-check call can too.
  */
-export function figuresLabelInstruction(): string {
+export function figuresLabelInstruction(answerLabels: readonly string[] = []): string {
   return [
     'Check every figure in your draft against the tool output it comes from: the label it is stated under, its sign and direction (a negative value or a decline is never a gain), the base of every share or rate, the window or period it covers, and the set a range or "every other" statement covers.',
     "Also check every sentence that names a cause: where the tool output shows only a movement (frequency up, reach down, a rate falling) and the sentence states the cause as fact (the audience is exhausted, the creative is fatigued, the same people are seeing the ad more often), the sentence must state the observation and label the cause a hypothesis.",
     "Return only a JSON array of edits, no prose and no code fence, for the sentences or table rows where a figure is stated against the wrong label, base, window, or set, or a cause is stated as fact:",
     '[{"find": "<the exact sentence or table row from the draft, copied character for character>", "replace": "<that text corrected: the printed figure for the stated referent, the referent the figure belongs to, or the observation with the cause labelled a hypothesis>"}]',
     "Return [] when every figure is stated against its own referent and every cause is labelled. Do not add figures the tool output does not print. Change nothing else. Tools are unavailable.",
+    ...(answerLabels.length > 0
+      ? [
+          `The answer lines ${answerLabels.join(", ")} keep the form the request asks for, the label and the figure alone: an edit may replace a figure there, never add to the line.`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -798,19 +819,144 @@ export function parseFigureEdits(
   return edits;
 }
 
+// ------------------------------------------------------- answer lines
+
+/** A label as an answer block numbers its lines: "A3", "Q 1", "Answer 2" (letters, digits). */
+const ANSWER_LABEL = String.raw`([A-Za-z]{1,10})[ \t]?(\d{1,2})`;
+/** A line's start: indent, a list marker, an opening bold or italic marker. */
+const LINE_START = String.raw`^[ \t]*(?:(?:[-*+]|\d{1,2}[.)])[ \t]+)?(?:(?:\*\*|__)[ \t]*)?`;
+/** Between label and value: a closing marker, ":" or "=", an opening marker. */
+const SEPARATOR = String.raw`(?:[ \t]*(?:\*\*|__))?[ \t]*[:=][ \t]*(?:(?:\*\*|__)[ \t]*)?`;
+/** One whole figure in the forms the figures check reads (FIGURE_RE), signed. */
+const ANSWER_FIGURE = String.raw`[-−]?[$€£]?[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:%|x)?(?![\w.,]?\d)(?![A-Za-z])`;
+/** A request line that starts its quoted material, as deriveRequestContract splits it. */
+const MATERIAL_LINE = /^\s*(?:---+|<[^>]*>|(?:#{1,6}\s+)?(?:source|reference|attachment)\b)/i;
+/** A template line of an answer block: a label and a placeholder ("A1: <…>"). */
+const TEMPLATE_LINE = new RegExp(`${LINE_START}${ANSWER_LABEL}(?!\\d)${SEPARATOR}[<[{]`);
+/** Nothing after a figure but a closing marker and whitespace. */
+const BARE_REST = /^(?:[ \t]*(?:\*\*|__))?[ \t\r]*$/;
+const MAX_ANSWER_SCAN_CHARS = 64_000;
+/** More labels than this is a sheet, not an answer block. */
+const MAX_ANSWER_LABELS = 26;
+
+/**
+ * The labels of the answer block a request asks for, as "A1", "A2": two or
+ * more template lines of its instructions, before any quoted material, whose
+ * labels share a prefix and whose values are placeholders ("A1: <how many
+ * keywords…>"). Pasted data, numbered steps and question lists are not
+ * templates. Read line by line over the first MAX_ANSWER_SCAN_CHARS, so a
+ * long paste costs nothing.
+ */
+export function requestAnswerLabels(request: string): string[] {
+  const byPrefix = new Map<string, Set<string>>();
+  for (const [index, line] of request.slice(0, MAX_ANSWER_SCAN_CHARS).split("\n").entries()) {
+    if (index > 0 && MATERIAL_LINE.test(line)) {
+      break;
+    }
+    const match = TEMPLATE_LINE.exec(line);
+    if (match) {
+      const prefix = match[1].toUpperCase();
+      byPrefix.set(prefix, (byPrefix.get(prefix) ?? new Set()).add(`${prefix}${Number(match[2])}`));
+    }
+  }
+  const labels: string[] = [];
+  for (const block of byPrefix.values()) {
+    if (block.size >= 2) {
+      labels.push(...block);
+    }
+  }
+  return labels.length <= MAX_ANSWER_LABELS ? labels : [];
+}
+
+/** A line that starts with one of ``labels`` and a whole figure: "A3: 2,254" and what follows. */
+function answerLineReader(
+  labels: readonly string[],
+): (line: string) => { answer: string; rest: string } | null {
+  const names = labels.map((label) => label.replace(/^([A-Z]+)(\d+)$/, "$1[ \\t]?0?$2")).join("|");
+  const re = new RegExp(
+    `${LINE_START}(${names})(?!\\d)${SEPARATOR}(${ANSWER_FIGURE})([^\\n]*)$`,
+    "i",
+  );
+  return (line) => {
+    const match = re.exec(line);
+    if (!match) {
+      return null;
+    }
+    const label = /^([A-Za-z]+)[ \t]?(\d+)$/.exec(match[1]);
+    return label
+      ? { answer: `${label[1].toUpperCase()}${Number(label[2])}: ${match[2]}`, rest: match[3] }
+      : null;
+  };
+}
+
+/**
+ * ``after`` with each bare answer line of ``before`` back as drafted when the
+ * edit left it starting with the same label and the same figure and only
+ * appended text: the line the request fixed as the label and the figure
+ * alone. Lines are paired by position, so only an edit that added or removed
+ * no line is read; any other applies as it stands, and so does every line
+ * that was not a bare answer before, a changed figure, or arithmetic written
+ * in place of the figure.
+ */
+function restoreAnswerLines(
+  before: string,
+  after: string,
+  read: ReturnType<typeof answerLineReader>,
+): string {
+  const beforeLines = before.split("\n");
+  const afterLines = after.split("\n");
+  if (beforeLines.length !== afterLines.length) {
+    return after;
+  }
+  return afterLines
+    .map((line, index) => {
+      const was = beforeLines[index];
+      if (line === was) {
+        return line;
+      }
+      const old = read(was);
+      if (!old || !BARE_REST.test(old.rest)) {
+        return line;
+      }
+      const now = read(line);
+      return now && now.answer === old.answer && !BARE_REST.test(now.rest) ? was : line;
+    })
+    .join("\n");
+}
+
 /**
  * The draft with every edit whose ``find`` occurs in it applied (all
  * occurrences; the same sentence twice is the same correction twice), or
  * undefined when no edit applied or the result lost too much of the text.
+ *
+ * With the request's ``answerLabels``, text an edit appends after an
+ * answer's unchanged figure, on a line the request fixed as the label and
+ * the figure alone, is removed (2026-11-23 benchmark: the figures correction
+ * wrote "(225380 ÷ 100 = 2,253.8 …)" after three answers the brief required
+ * bare, and the task failed with every number right). Every other edit
+ * applies exactly as it would without labels, so the guard never changes a
+ * figure or holds back a correction.
  */
-export function applyFigureEdits(draft: string, edits: readonly FigureEdit[]): string | undefined {
+export function applyFigureEdits(
+  draft: string,
+  edits: readonly FigureEdit[],
+  answerLabels: readonly string[] = [],
+): string | undefined {
+  const read = answerLabels.length > 0 ? answerLineReader(answerLabels) : undefined;
   let patched = draft;
   let applied = 0;
   for (const edit of edits) {
     if (!patched.includes(edit.find)) {
       continue;
     }
-    patched = patched.split(edit.find).join(edit.replace);
+    const replaced = patched.split(edit.find).join(edit.replace);
+    const next = read ? restoreAnswerLines(patched, replaced, read) : replaced;
+    // An edit that only appended to answer lines is not one; the model's own
+    // no-op edit counts as it always did.
+    if (next === patched && replaced !== patched) {
+      continue;
+    }
+    patched = next;
     applied += 1;
   }
   if (applied === 0 || patched.length < MIN_PATCHED_LENGTH_RATIO * draft.length) {
