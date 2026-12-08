@@ -5,6 +5,7 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readConversationSessionState } from "./checkpoint-state.js";
 import { parseCheckpointRecords } from "./checkpoint-store.js";
+import { summaryMaxOutputTokens } from "./checkpoint-summarizer.js";
 import { resolveConversationCheckpointConfig } from "./conversation-config.js";
 import { ConversationCheckpointManager } from "./conversation-manager.js";
 import { hashIdentifier } from "./conversation-text.js";
@@ -90,7 +91,8 @@ describe("conversation checkpoint integration", () => {
         promptMode: "none",
         bootstrapContextMode: "lightweight",
         reasoningLevel: "off",
-        streamParams: { maxTokens: 512 },
+        // The default 800-character summary: summarizeCheckpoint sends the scaled cap.
+        streamParams: { maxTokens: summaryMaxOutputTokens(800) },
         cleanupBundleMcpOnRunEnd: true,
         timeoutMs: 30_000,
         // Magister fork: an explicit session key is what puts X-Session-Id on
