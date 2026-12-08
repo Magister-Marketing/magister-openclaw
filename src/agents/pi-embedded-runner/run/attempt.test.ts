@@ -1,4 +1,5 @@
 import { streamSimple } from "@mariozechner/pi-ai";
+import { SessionManager } from "@mariozechner/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../../../config/config.js";
 import { SYSTEM_PROMPT_CACHE_BOUNDARY } from "../../system-prompt-cache-boundary.js";
@@ -173,6 +174,35 @@ describe("normalizeMessagesForLlmBoundary turn context", () => {
 
     expect(output).toHaveLength(3);
     expect(output[1]).toBe(update);
+  });
+});
+
+describe("context-engine updates in a saved transcript", () => {
+  it("reload with their details and reach the model boundary unchanged", () => {
+    const sessionManager = SessionManager.inMemory();
+    sessionManager.appendMessage({ role: "user", content: "first ask", timestamp: 1 });
+    sessionManager.appendCustomMessageEntry(
+      "openclaw.context-update",
+      "Project state update",
+      false,
+      {
+        baseline: "abc",
+        sections: { marketing_plan: "d1" },
+      },
+    );
+    sessionManager.appendMessage({ role: "user", content: "second ask", timestamp: 3 });
+
+    const messages = sessionManager.buildSessionContext().messages;
+    const update = messages.find(
+      (message) => (message as { customType?: unknown }).customType === "openclaw.context-update",
+    );
+    expect(update).toMatchObject({
+      role: "custom",
+      content: "Project state update",
+      display: false,
+      details: { baseline: "abc", sections: { marketing_plan: "d1" } },
+    });
+    expect(normalizeMessagesForLlmBoundary(messages)).toContain(update);
   });
 });
 

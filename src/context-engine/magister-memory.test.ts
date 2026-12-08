@@ -8,7 +8,12 @@ import {
   createMagisterMemoryContextEngine,
   MagisterMemoryContextEngine,
 } from "./magister-memory.js";
-import { type AssembleResult, CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE } from "./types.js";
+import { MagisterWorkflowsContextEngine } from "./magister-workflows.js";
+import {
+  type AssembleResult,
+  CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE,
+  type ContextEngine,
+} from "./types.js";
 
 /** The transcript entry the runner saves for a turn's update. */
 function delivered(result: AssembleResult): AgentMessage {
@@ -153,21 +158,22 @@ describe("MagisterMemoryContextEngine", () => {
 
   // resolveContextEngine builds a new engine for every run, so each turn gets
   // its own instance, as on a machine. The session's block lives on disk.
-  const newEngine = () =>
-    new MagisterMemoryContextEngine({
-      memoryPath,
-      userPath,
-      projectPath,
-      brandPath,
-      inner: new LegacyContextEngine(),
-    });
+  const newEngine = (inner: ContextEngine = new LegacyContextEngine()) =>
+    new MagisterMemoryContextEngine({ memoryPath, userPath, projectPath, brandPath, inner });
+  const withWorkflows = () =>
+    newEngine(
+      new MagisterWorkflowsContextEngine({
+        filePath: join(dir, "WORKFLOWS.md"),
+        inner: new LegacyContextEngine(),
+      }),
+    );
 
   it("replays the session's first block byte for byte on every later turn", async () => {
     await writeFile(userPath, "Original");
     const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
     expect(first.systemPromptAddition).toContain("Original");
     expect(first.systemPromptAddition).toMatch(
-      /^Project context as of .* UTC, when this chat started\./,
+      /^Project context for this chat \(context id \w+\)\./,
     );
     expect(first.turnContext).toBeUndefined();
 
@@ -176,46 +182,55 @@ describe("MagisterMemoryContextEngine", () => {
     expect(same.turnContext).toBeUndefined();
   });
 
-  it("reports an edit as an update for the next turn and keeps the block unchanged", async () => {
-    await writeFile(userPath, "Original");
+  it("reports a workflow change as an update and keeps the block unchanged", async () => {
+    await writeFile(join(dir, "WORKFLOWS.md"), "- SEO audit");
     await writeFile(projectPath, "Acme assignment");
-    const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    const first = await withWorkflows().assemble({ sessionId: "s1", messages: [] });
 
-    await writeFile(userPath, "Updated");
-    const next = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    await writeFile(join(dir, "WORKFLOWS.md"), "- SEO audit\n- Weekly brief");
+    const next = await withWorkflows().assemble({ sessionId: "s1", messages: [] });
     expect(next.systemPromptAddition).toBe(first.systemPromptAddition);
-    expect(next.turnContext?.content).toMatch(/^Project state update as of .* UTC/);
-    expect(next.turnContext?.content).toContain("Updated");
-    expect(next.turnContext?.content).toContain("source=confirmed_user_profile");
+    expect(next.turnContext?.content).toMatch(
+      /^Project state update for context id \w+, as of .* UTC/,
+    );
+    expect(next.turnContext?.content).toContain("Weekly brief");
     // Only what changed travels.
     expect(next.turnContext?.content).not.toContain("Acme assignment");
 
     // Once the update is in the transcript it is not sent again.
-    const after = await newEngine().assemble({
-      sessionId: "s1",
-      messages: [delivered(next)],
-    });
+    const after = await withWorkflows().assemble({ sessionId: "s1", messages: [delivered(next)] });
     expect(after.systemPromptAddition).toBe(first.systemPromptAddition);
     expect(after.turnContext).toBeUndefined();
   });
 
-  it("delivers content that appears after the session started (the provision race)", async () => {
+  it("takes a new snapshot for a memory edit, so the old text leaves the prompt", async () => {
+    await writeFile(userPath, "Original");
+    const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
+
+    await writeFile(userPath, "Updated");
+    const next = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    expect(next.systemPromptAddition).not.toBe(first.systemPromptAddition);
+    expect(next.systemPromptAddition).toContain("Updated");
+    expect(next.systemPromptAddition).not.toContain("Original");
+    expect(next.turnContext).toBeUndefined();
+  });
+
+  it("picks up memory that appears after the session started (the provision race)", async () => {
     const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
     expect(first.systemPromptAddition).toBeUndefined();
 
     await writeFile(userPath, "Seeded memory entry");
     const next = await newEngine().assemble({ sessionId: "s1", messages: [] });
-    expect(next.systemPromptAddition).toBeUndefined();
-    expect(next.turnContext?.content).toContain("Seeded memory entry");
+    expect(next.systemPromptAddition).toContain("Seeded memory entry");
   });
 
   it("takes a fresh snapshot after a compaction", async () => {
-    await writeFile(userPath, "Original");
-    const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
-    await writeFile(userPath, "Updated");
-    const update = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    await writeFile(join(dir, "WORKFLOWS.md"), "- SEO audit");
+    const first = await withWorkflows().assemble({ sessionId: "s1", messages: [] });
+    await writeFile(join(dir, "WORKFLOWS.md"), "- Weekly brief");
+    const update = await withWorkflows().assemble({ sessionId: "s1", messages: [] });
 
-    const compacted = await newEngine().assemble({
+    const compacted = await withWorkflows().assemble({
       sessionId: "s1",
       messages: [
         {
@@ -228,9 +243,20 @@ describe("MagisterMemoryContextEngine", () => {
       ] as AgentMessage[],
     });
     expect(compacted.systemPromptAddition).not.toBe(first.systemPromptAddition);
-    expect(compacted.systemPromptAddition).toContain("Updated");
+    expect(compacted.systemPromptAddition).toContain("Weekly brief");
     // The kept update names the old snapshot, so it neither counts nor repeats.
     expect(compacted.turnContext).toBeUndefined();
+  });
+
+  it("renders the same block every turn when its state cannot be stored", async () => {
+    await mkdir(join(dir, ".magister", "state"), { recursive: true });
+    // A file where the state directory belongs: every write fails.
+    await writeFile(join(dir, ".magister", "state", "prompt-context"), "");
+    await writeFile(userPath, "Original");
+    const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    const second = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    expect(first.systemPromptAddition).toContain("Original");
+    expect(second.systemPromptAddition).toBe(first.systemPromptAddition);
   });
 
   it("re-reads for a new session", async () => {
@@ -372,22 +398,22 @@ describe("MagisterMemoryContextEngine", () => {
         "<!-- MAGISTER:GENERATED BRAND END -->",
       ].join("\n"),
     );
-    const turn = (sessionId: string, prompt: string, messages: AgentMessage[] = []) =>
-      newEngine().assemble({ sessionId, messages, prompt });
+    const turn = (sessionId: string, prompt: string) =>
+      newEngine().assemble({ sessionId, messages: [], prompt });
     const notBrand = "What is the current server uptime?";
     const first = await turn("s1", notBrand);
     expect(first.systemPromptAddition).not.toContain("Positioning detail.");
 
     // A workflow's brand-shaped step steps the session up to the full tier,
-    // delivered as an update so the session's block stays as it was…
+    // with a new snapshot (once per session at most)...
     const brand = await turn("s1", "Draft homepage copy in our brand voice");
-    expect(brand.systemPromptAddition).toBe(first.systemPromptAddition);
-    expect(brand.turnContext?.content).toContain("Positioning detail.");
+    expect(brand.systemPromptAddition).toContain("Positioning detail.");
+    expect(brand.turnContext).toBeUndefined();
 
-    // …and later steps (each a new engine, as after a restart) keep the full
-    // tier: nothing new to announce.
-    const next = await turn("s1", notBrand, [delivered(brand)]);
-    expect(next.systemPromptAddition).toBe(first.systemPromptAddition);
+    // ...and later steps (each a new engine, as after a restart) keep it
+    // byte-identical, so the prompt cache holds.
+    const next = await turn("s1", notBrand);
+    expect(next.systemPromptAddition).toBe(brand.systemPromptAddition);
     expect(next.turnContext).toBeUndefined();
 
     // Another session still starts at the core tier.

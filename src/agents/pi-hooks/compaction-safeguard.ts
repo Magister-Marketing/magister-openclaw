@@ -30,7 +30,7 @@ import {
 import { collectTextContentBlocks } from "../content-blocks.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "../copilot-dynamic-headers.js";
 import { isTimeoutError } from "../failover-error.js";
-import { stripRuntimeContextCustomMessages } from "../internal-runtime-context.js";
+import { stripContextMessagesForSummary } from "../internal-runtime-context.js";
 import { repairToolUseResultPairing } from "../session-transcript-repair.js";
 import { extractToolCallsFromAssistant, extractToolResultId } from "../tool-call-id.js";
 import {
@@ -822,10 +822,8 @@ export default function compactionSafeguardExtension(api: ExtensionAPI): void {
     const { preparation, customInstructions: eventInstructions, signal } = event;
     const previousSummary = stripMissingIdentifiersSection(preparation.previousSummary);
     const rawTurnPrefixMessages = preparation.turnPrefixMessages ?? [];
-    const baseMessagesToSummarize = stripRuntimeContextCustomMessages(
-      preparation.messagesToSummarize,
-    );
-    const baseTurnPrefixMessages = stripRuntimeContextCustomMessages(rawTurnPrefixMessages);
+    const baseMessagesToSummarize = stripContextMessagesForSummary(preparation.messagesToSummarize);
+    const baseTurnPrefixMessages = stripContextMessagesForSummary(rawTurnPrefixMessages);
     const hasRealSummarizable = baseMessagesToSummarize.some((message, index, messages) =>
       isRealConversationMessage(message, messages, index),
     );

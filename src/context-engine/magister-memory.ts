@@ -12,6 +12,7 @@ import {
   readSessionContextState,
   type SessionContextPlan,
   sessionContextStateDir,
+  touchSessionContextState,
   writeSessionContextState,
 } from "./magister-session-context.js";
 import { MagisterWorkflowsContextEngine } from "./magister-workflows.js";
@@ -90,9 +91,11 @@ type Options = {
  *
  * The whole project-context block (the inner engines' integrations, workflows
  * and plan too) is frozen per session: the block a session's first turn had
- * is replayed byte for byte, and later edits (the agent's memory tool, another
- * session, the Gateway rewriting a file, a plan task moving) reach the next
- * turn as a hidden "project state update" beside its user message. Until
+ * is replayed byte for byte. A plan, workflow or integration change reaches
+ * the next turn as a hidden "project state update" beside its user message; a
+ * memory or brand edit (the agent's memory tool, another session, the Gateway
+ * rewriting a file, a revoked binding) takes a new snapshot, so removed
+ * memory leaves the prompt. Until
  * 2026-12 the block was re-read every turn (decided 2026-10-22, to keep long
  * chats off stale memory); it sits ahead of the history, so every edit
  * re-wrote the whole conversation into the cache. The update keeps the
@@ -150,17 +153,21 @@ export class MagisterMemoryContextEngine implements ContextEngine {
     );
     // Written after the read snapshot: the state is the machine's own
     // (`.magister/` is outside the Library), not a workspace read.
-    if (plan.stateChanged) {
-      try {
+    const now = Date.now();
+    try {
+      if (plan.stateChanged) {
         await writeSessionContextState(stateDir, params.sessionId, plan.state);
         if (created) {
-          await pruneSessionContextStates(stateDir, plan.state.baselineAt);
+          await pruneSessionContextStates(stateDir, now);
         }
-      } catch (err) {
-        // Unsaved, the next turn takes a new snapshot: one cache re-write,
-        // which is what every turn cost before.
-        console.warn(`[magister-memory] session context state not saved: ${String(err)}`);
+      } else {
+        await touchSessionContextState(stateDir, params.sessionId, now);
       }
+    } catch (err) {
+      // Unsaved, the next turn takes the snapshot again. Its id comes from
+      // the session and the block, so it renders the same bytes while
+      // nothing changed: the cache holds either way.
+      console.warn(`[magister-memory] session context state not saved: ${String(err)}`);
     }
     return result;
   }
@@ -172,8 +179,8 @@ export class MagisterMemoryContextEngine implements ContextEngine {
     const stored = await readSessionContextState(stateDir, params.sessionId);
     // The brand block sits in the session's frozen context, so its tier is
     // decided per session: a session that has needed the full profile keeps
-    // it (stepping down would only re-announce a smaller block), and the
-    // choice is stored with the session so a machine restart keeps it too.
+    // it (stepping down would take a new snapshot for a smaller block), and
+    // the choice is stored with the session so a machine restart keeps it too.
     const brandFullTier =
       stored?.brandFullTier === true || BRAND_TASK_PATTERN.test(params.prompt ?? "");
     const [innerResult, snapshot, brandContext] = await Promise.all([
@@ -186,6 +193,7 @@ export class MagisterMemoryContextEngine implements ContextEngine {
       .join("\n\n");
 
     const plan = planSessionContext({
+      sessionId: params.sessionId,
       fresh,
       state: stored,
       messages: params.messages,

@@ -11,6 +11,7 @@ import {
   type SessionContextPlan,
   type SessionContextState,
   splitContextSections,
+  touchSessionContextState,
   writeSessionContextState,
 } from "./magister-session-context.js";
 import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE } from "./types.js";
@@ -37,8 +38,26 @@ function delivered(plan: SessionContextPlan): AgentMessage {
   } as AgentMessage;
 }
 
-function baseline(fresh: string, now = 1_000): SessionContextState {
-  return planSessionContext({ fresh, state: null, messages: [], brandFullTier: false, now }).state;
+function baseline(fresh: string, sessionId = "s1"): SessionContextState {
+  return planSessionContext({
+    sessionId,
+    fresh,
+    state: null,
+    messages: [],
+    brandFullTier: false,
+    now: 1_000,
+  }).state;
+}
+
+function turn(state: SessionContextState, fresh: string, messages: AgentMessage[] = []) {
+  return planSessionContext({
+    sessionId: "s1",
+    fresh,
+    state,
+    messages,
+    brandFullTier: false,
+    now: 2_000,
+  });
 }
 
 describe("splitContextSections", () => {
@@ -61,172 +80,150 @@ describe("splitContextSections", () => {
 });
 
 describe("planSessionContext", () => {
-  it("sends only the sections that changed, and only once", () => {
+  it("names the snapshot by session and content, not by the clock", () => {
+    const fresh = render({ live_marketing_plan: "- [todo] A" });
+    const first = baseline(fresh);
+    // A snapshot that could not be stored is taken again: same bytes.
+    expect(baseline(fresh).addition).toBe(first.addition);
+    expect(first.addition).toContain(`context id ${first.id}`);
+    expect(baseline(fresh, "s2").id).not.toBe(first.id);
+    expect(baseline(render({ live_marketing_plan: "- [done] A" })).id).not.toBe(first.id);
+  });
+
+  it("sends only the live sections that changed, and only once", () => {
     const state = baseline(render({ live_marketing_plan: "- [todo] A", workflow_summary: "W1" }));
 
-    const turn2 = planSessionContext({
-      fresh: render({ live_marketing_plan: "- [done] A", workflow_summary: "W1" }),
+    const turn2 = turn(
       state,
-      messages: [],
-      brandFullTier: false,
-      now: 2_000,
-    });
+      render({ live_marketing_plan: "- [done] A", workflow_summary: "W1" }),
+    );
     expect(turn2.systemPromptAddition).toBe(state.addition);
+    expect(turn2.turnContext?.content).toContain(`context id ${state.id}`);
     expect(turn2.turnContext?.content).toContain("- [done] A");
     expect(turn2.turnContext?.content).not.toContain("W1");
     expect(turn2.stateChanged).toBe(false);
 
-    const turn3 = planSessionContext({
-      fresh: render({ live_marketing_plan: "- [done] A", workflow_summary: "W2" }),
+    const turn3 = turn(
       state,
-      messages: [delivered(turn2)],
-      brandFullTier: false,
-      now: 3_000,
-    });
+      render({ live_marketing_plan: "- [done] A", workflow_summary: "W2" }),
+      [delivered(turn2)],
+    );
     expect(turn3.turnContext?.content).toContain("W2");
     expect(turn3.turnContext?.content).not.toContain("- [done] A");
 
-    const turn4 = planSessionContext({
-      fresh: render({ live_marketing_plan: "- [done] A", workflow_summary: "W2" }),
+    const turn4 = turn(
       state,
-      messages: [delivered(turn2), delivered(turn3)],
-      brandFullTier: false,
-      now: 4_000,
-    });
+      render({ live_marketing_plan: "- [done] A", workflow_summary: "W2" }),
+      [delivered(turn2), delivered(turn3)],
+    );
     expect(turn4.turnContext).toBeUndefined();
+  });
+
+  it("does not re-send the workflows for a new run time alone", () => {
+    const listing = (ts: string) => `- SEO audit\n  - Last run: ${ts} ok succeeded`;
+    const state = baseline(render({ workflow_summary: listing("2026-12-07 10:00") }));
+    expect(
+      turn(state, render({ workflow_summary: listing("2026-12-07 11:00") })).turnContext,
+    ).toBeUndefined();
+    expect(
+      turn(state, render({ workflow_summary: `${listing("2026-12-07 11:00")}\n- New workflow` }))
+        .turnContext?.content,
+    ).toContain("New workflow");
   });
 
   it("re-sends an update that never reached the transcript", () => {
     const state = baseline(render({ live_marketing_plan: "- [todo] A" }));
     const changed = render({ live_marketing_plan: "- [done] A" });
-    const attempt1 = planSessionContext({
-      fresh: changed,
-      state,
-      messages: [],
-      brandFullTier: false,
-      now: 2_000,
-    });
+    const attempt1 = turn(state, changed);
     // The attempt failed before its prompt was saved: the retry sends it again.
-    const attempt2 = planSessionContext({
-      fresh: changed,
-      state,
-      messages: [],
-      brandFullTier: false,
-      now: 2_100,
-    });
+    const attempt2 = turn(state, changed);
     expect(attempt2.turnContext?.content).toContain("- [done] A");
     expect(attempt2.turnContext?.details).toEqual(attempt1.turnContext?.details);
   });
 
-  it("ignores updates that belong to an earlier snapshot", () => {
-    const old = baseline(render({ live_marketing_plan: "- [todo] A" }), 1_000);
-    const update = planSessionContext({
-      fresh: render({ live_marketing_plan: "- [done] A" }),
-      state: old,
-      messages: [],
-      brandFullTier: false,
-      now: 2_000,
-    });
-    const fresh = baseline(render({ live_marketing_plan: "- [todo] A" }), 5_000);
-    const plan = planSessionContext({
-      fresh: render({ live_marketing_plan: "- [done] A" }),
-      state: fresh,
-      messages: [delivered(update)],
-      brandFullTier: false,
-      now: 6_000,
-    });
+  it("ignores updates that belong to another snapshot", () => {
+    const old = baseline(
+      render({ live_marketing_plan: "- [todo] A", confirmed_user_profile: "v1" }),
+    );
+    const update = turn(
+      old,
+      render({ live_marketing_plan: "- [done] A", confirmed_user_profile: "v1" }),
+    );
+    const current = baseline(
+      render({ live_marketing_plan: "- [todo] A", confirmed_user_profile: "v2" }),
+    );
+    const plan = turn(
+      current,
+      render({ live_marketing_plan: "- [done] A", confirmed_user_profile: "v2" }),
+      [delivered(update)],
+    );
+    expect(plan.turnContext?.content).toContain(`context id ${current.id}`);
     expect(plan.turnContext?.content).toContain("- [done] A");
   });
 
-  it("does not report a cached plan fallback once a plan is known", () => {
-    const state = baseline(render({ live_marketing_plan: "- [todo] A" }));
-    const plan = planSessionContext({
-      fresh: render({ cached_marketing_plan: "Cached Marketing Plan — current state unavailable" }),
+  it("takes a new snapshot when memory or the brand changes, so old text leaves the prompt", () => {
+    const state = baseline(
+      render({ live_marketing_plan: "- [todo] A", shared_marketing_context: "rule 1" }),
+    );
+    const revoked = turn(
       state,
-      messages: [],
-      brandFullTier: false,
-      now: 2_000,
-    });
-    expect(plan.turnContext).toBeUndefined();
+      render({ live_marketing_plan: "- [todo] A", shared_marketing_context: "access was denied" }),
+    );
+    expect(revoked.stateChanged).toBe(true);
+    expect(revoked.turnContext).toBeUndefined();
+    expect(revoked.systemPromptAddition).toContain("access was denied");
+    expect(revoked.systemPromptAddition).not.toContain("rule 1");
+
+    const removed = turn(state, render({ live_marketing_plan: "- [todo] A" }));
+    expect(removed.stateChanged).toBe(true);
+    expect(removed.systemPromptAddition).not.toContain("rule 1");
+  });
+
+  it("does not report a cached plan fallback once a plan is known, nor a plan it could not read", () => {
+    const state = baseline(render({ live_marketing_plan: "- [todo] A" }));
+    expect(
+      turn(state, render({ cached_marketing_plan: "current state unavailable" })).turnContext,
+    ).toBeUndefined();
+    const unread = turn(state, "");
+    expect(unread.stateChanged).toBe(false);
+    expect(unread.turnContext).toBeUndefined();
   });
 
   it("reports the first live plan after a session started on the fallback", () => {
     const state = baseline(render({ cached_marketing_plan: "- [todo] A" }));
-    const plan = planSessionContext({
-      fresh: render({ live_marketing_plan: "- [todo] A" }),
-      state,
-      messages: [],
-      brandFullTier: false,
-      now: 2_000,
-    });
-    expect(plan.turnContext?.content).toContain("source=live_marketing_plan");
+    expect(
+      turn(state, render({ live_marketing_plan: "- [todo] A" })).turnContext?.content,
+    ).toContain("source=live_marketing_plan");
   });
 
-  it("treats a plan it could not read as unknown, and any other missing block as gone", () => {
-    const state = baseline(
-      render({ live_marketing_plan: "- [todo] A", confirmed_user_profile: "Likes X" }),
-    );
-    const plan = planSessionContext({
-      fresh: "",
-      state,
-      messages: [],
-      brandFullTier: false,
-      now: 2_000,
-    });
-    expect(plan.turnContext?.content).toContain(
-      "The earlier block with source confirmed_user_profile no longer applies.",
-    );
-    expect(plan.turnContext?.content).not.toContain("marketing_plan");
-    expect(plan.turnContext?.details).toEqual({
-      baseline: state.baselineAt,
-      sections: { confirmed_user_profile: null },
-    });
-
-    const later = planSessionContext({
-      fresh: "",
-      state,
-      messages: [delivered(plan)],
-      brandFullTier: false,
-      now: 3_000,
-    });
-    expect(later.turnContext).toBeUndefined();
-  });
-
-  it("keeps the brand tier with the session once it rises", () => {
+  it("keeps the brand tier with the session, through a compaction", () => {
     const state = baseline(render({ brand_file_overrides: "short" }));
-    const plan = planSessionContext({
+    const rose = planSessionContext({
+      sessionId: "s1",
       fresh: render({ brand_file_overrides: "short and long" }),
       state,
       messages: [],
       brandFullTier: true,
       now: 2_000,
     });
-    expect(plan.stateChanged).toBe(true);
-    expect(plan.state.brandFullTier).toBe(true);
-    expect(plan.state.addition).toBe(state.addition);
+    expect(rose.stateChanged).toBe(true);
+    expect(rose.state.brandFullTier).toBe(true);
+    expect(rose.systemPromptAddition).toContain("short and long");
 
-    const compacted = planSessionContext({
-      fresh: render({ brand_file_overrides: "short and long" }),
-      state: plan.state,
-      messages: [
-        { role: "compactionSummary", summary: "s", tokensBefore: 1, timestamp: 3_000 },
-      ] as AgentMessage[],
-      brandFullTier: false,
-      now: 3_500,
-    });
+    const summary = [
+      { role: "compactionSummary", summary: "s", tokensBefore: 1, timestamp: 3_000 },
+    ] as AgentMessage[];
+    const compacted = turn(rose.state, render({ brand_file_overrides: "short and long" }), summary);
+    expect(compacted.stateChanged).toBe(true);
     expect(compacted.state.brandFullTier).toBe(true);
     expect(compacted.state.compactionAt).toBe(3_000);
 
     // The same compaction does not trigger a second snapshot.
-    const after = planSessionContext({
-      fresh: render({ brand_file_overrides: "short and long" }),
-      state: compacted.state,
-      messages: [
-        { role: "compactionSummary", summary: "s", tokensBefore: 1, timestamp: 3_000 },
-      ] as AgentMessage[],
-      brandFullTier: true,
-      now: 4_000,
-    });
+    const after = turn(
+      compacted.state,
+      render({ brand_file_overrides: "short and long" }),
+      summary,
+    );
     expect(after.stateChanged).toBe(false);
     expect(after.systemPromptAddition).toBe(compacted.systemPromptAddition);
   });
@@ -250,18 +247,22 @@ describe("session context state files", () => {
     expect(await readSessionContextState(dir, "session-2")).toBeNull();
 
     const [name] = await readdir(dir);
-    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 0 }));
+    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 1 }));
     expect(await readSessionContextState(dir, "session-1")).toBeNull();
   });
 
-  it("prunes only snapshots untouched for two weeks", async () => {
+  it("prunes only snapshots unused for two weeks; a use counts", async () => {
     const state = baseline("");
     await writeSessionContextState(dir, "old", state);
     const [oldName] = await readdir(dir);
     await writeSessionContextState(dir, "new", state);
     const now = Date.now();
     const stale = new Date(now - 15 * 24 * 60 * 60 * 1000);
-    await utimes(join(dir, oldName ?? ""), stale, stale);
+    for (const name of await readdir(dir)) {
+      await utimes(join(dir, name), stale, stale);
+    }
+    // Both were written long ago; "new" was used today.
+    await touchSessionContextState(dir, "new", now);
 
     await pruneSessionContextStates(dir, now);
     const left = await readdir(dir);

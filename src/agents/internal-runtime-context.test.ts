@@ -4,6 +4,7 @@ import {
   hasInternalRuntimeContext,
   INTERNAL_RUNTIME_CONTEXT_BEGIN,
   INTERNAL_RUNTIME_CONTEXT_END,
+  stripContextMessagesForSummary,
   stripInternalRuntimeContext,
 } from "./internal-runtime-context.js";
 
@@ -84,5 +85,19 @@ describe("internal runtime context codec", () => {
       expect(stripped).not.toContain(INTERNAL_RUNTIME_CONTEXT_BEGIN);
       expect(stripped).not.toContain(INTERNAL_RUNTIME_CONTEXT_END);
     }
+  });
+});
+
+describe("stripContextMessagesForSummary", () => {
+  it("leaves runtime context and context-engine updates out of a compaction summary", () => {
+    const user = { role: "user", content: "ask", timestamp: 1 };
+    const kept = { role: "custom", customType: "other-extension", content: "x", timestamp: 4 };
+    const output = stripContextMessagesForSummary([
+      user,
+      { role: "custom", customType: "openclaw.runtime-context", content: "rt", timestamp: 2 },
+      { role: "custom", customType: "openclaw.context-update", content: "plan", timestamp: 3 },
+      kept,
+    ]);
+    expect(output).toEqual([user, kept]);
   });
 });

@@ -493,7 +493,11 @@ export async function runCodexAppServerAttempt(
         prompt: params.prompt,
         systemPromptAddition: assembled.systemPromptAddition,
       });
-      promptText = projection.promptText;
+      // The context engine's update for this turn (what changed since its
+      // frozen block) travels with the prompt. It is plain prompt text here,
+      // not a transcript entry the engine can read back, so it repeats on
+      // later turns until the engine takes a new snapshot: never stale.
+      promptText = joinPresentSections(projection.promptText, assembled.turnContext?.content);
       developerInstructions = joinPresentSections(
         baseDeveloperInstructions,
         projection.developerInstructionAddition,
