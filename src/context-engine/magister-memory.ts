@@ -164,9 +164,9 @@ export class MagisterMemoryContextEngine implements ContextEngine {
         await touchSessionContextState(stateDir, params.sessionId, now);
       }
     } catch (err) {
-      // Unsaved, the next turn takes the snapshot again. Its id comes from
-      // the session and the block, so it renders the same bytes while
-      // nothing changed: the cache holds either way.
+      // Unsaved, the next turn takes the snapshot again. Its id is a digest
+      // of the block, so it renders the same bytes while nothing changed:
+      // the cache holds either way.
       console.warn(`[magister-memory] session context state not saved: ${String(err)}`);
     }
     return result;

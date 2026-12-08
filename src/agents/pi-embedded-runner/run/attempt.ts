@@ -3077,7 +3077,11 @@ export async function runEmbeddedAttempt(
               ? { unwindowedMessages: unwindowedContextEngineMessagesForPrecheck }
               : {}),
             systemPrompt: systemPromptText,
-            prompt: effectivePrompt,
+            // The context engine's turn context is queued with the prompt and
+            // sent with it, so it counts here like the prompt does.
+            prompt: contextEngineTurnContext?.content
+              ? `${effectivePrompt}\n\n${contextEngineTurnContext.content}`
+              : effectivePrompt,
             contextTokenBudget,
             reserveTokens,
             toolResultMaxChars: resolveLiveToolResultMaxChars({

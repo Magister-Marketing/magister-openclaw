@@ -206,6 +206,27 @@ describe("planSessionContext", () => {
     ).toContain("source=live_marketing_plan");
   });
 
+  it("corrects an earlier update when a new snapshot gets that snapshot's id back", () => {
+    const x = render({ live_marketing_plan: "- [todo] A", confirmed_user_profile: "v1" });
+    const snapshotX = baseline(x);
+    // Under X the model was told A is done...
+    const done = turn(
+      snapshotX,
+      render({ live_marketing_plan: "- [done] A", confirmed_user_profile: "v1" }),
+    );
+    // ...then memory moved the session to another snapshot, and now everything
+    // is back to X's exact content (A reopened, the memory edit reverted).
+    const snapshotY = baseline(
+      render({ live_marketing_plan: "- [done] A", confirmed_user_profile: "v2" }),
+    );
+    const back = turn(snapshotY, x, [delivered(done)]);
+    expect(back.stateChanged).toBe(true);
+    expect(back.state.id).toBe(snapshotX.id);
+    // The history's update names this id and says done; the block says todo.
+    expect(back.turnContext?.content).toContain(`context id ${snapshotX.id}`);
+    expect(back.turnContext?.content).toContain("- [todo] A");
+  });
+
   it("keeps the brand tier with the session, through a compaction", () => {
     const state = baseline(render({ brand_file_overrides: "short" }));
     const rose = planSessionContext({
