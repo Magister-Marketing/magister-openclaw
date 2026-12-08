@@ -1,5 +1,3 @@
-import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE } from "../context-engine/types.js";
-
 export const INTERNAL_RUNTIME_CONTEXT_BEGIN = "<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>";
 export const INTERNAL_RUNTIME_CONTEXT_END = "<<<END_OPENCLAW_INTERNAL_CONTEXT>>>";
 
@@ -238,29 +236,6 @@ export function stripRuntimeContextCustomMessages<T>(messages: T[]): T[] {
     return messages;
   }
   return messages.filter((message) => !isOpenClawRuntimeContextCustomMessage(message));
-}
-
-function isContextEngineTurnContextMessage(message: unknown): boolean {
-  if (!message || typeof message !== "object") {
-    return false;
-  }
-  const candidate = message as { role?: unknown; customType?: unknown };
-  return (
-    candidate.role === "custom" && candidate.customType === CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE
-  );
-}
-
-/**
- * The messages a compaction summarizes: no runtime context, and no context
- * engine updates, which describe project state at some past turn. The first
- * turn after a compaction gets the current state from its context engine.
- */
-export function stripContextMessagesForSummary<T>(messages: T[]): T[] {
-  const kept = stripRuntimeContextCustomMessages(messages);
-  if (!kept.some(isContextEngineTurnContextMessage)) {
-    return kept;
-  }
-  return kept.filter((message) => !isContextEngineTurnContextMessage(message));
 }
 
 function isUserMessage(message: unknown): boolean {

@@ -38,9 +38,8 @@ function delivered(plan: SessionContextPlan): AgentMessage {
   } as AgentMessage;
 }
 
-function baseline(fresh: string, sessionId = "s1"): SessionContextState {
+function baseline(fresh: string): SessionContextState {
   return planSessionContext({
-    sessionId,
     fresh,
     state: null,
     messages: [],
@@ -51,7 +50,6 @@ function baseline(fresh: string, sessionId = "s1"): SessionContextState {
 
 function turn(state: SessionContextState, fresh: string, messages: AgentMessage[] = []) {
   return planSessionContext({
-    sessionId: "s1",
     fresh,
     state,
     messages,
@@ -80,13 +78,14 @@ describe("splitContextSections", () => {
 });
 
 describe("planSessionContext", () => {
-  it("names the snapshot by session and content, not by the clock", () => {
+  it("names the snapshot by its content alone, not the clock or the session", () => {
     const fresh = render({ live_marketing_plan: "- [todo] A" });
     const first = baseline(fresh);
     // A snapshot that could not be stored is taken again: same bytes.
     expect(baseline(fresh).addition).toBe(first.addition);
     expect(first.addition).toContain(`context id ${first.id}`);
-    expect(baseline(fresh, "s2").id).not.toBe(first.id);
+    // planSessionContext takes no session: another chat starting on the same
+    // state sends the same bytes and reads the block from the cache.
     expect(baseline(render({ live_marketing_plan: "- [done] A" })).id).not.toBe(first.id);
   });
 
@@ -119,16 +118,13 @@ describe("planSessionContext", () => {
     expect(turn4.turnContext).toBeUndefined();
   });
 
-  it("does not re-send the workflows for a new run time alone", () => {
-    const listing = (ts: string) => `- SEO audit\n  - Last run: ${ts} ok succeeded`;
-    const state = baseline(render({ workflow_summary: listing("2026-12-07 10:00") }));
+  it("reports a finished workflow run, so the agent never reads a stale last run", () => {
+    const listing = (run: string) => `- Weekly report\n  - Last run: ${run}`;
+    const state = baseline(render({ workflow_summary: listing("never") }));
     expect(
-      turn(state, render({ workflow_summary: listing("2026-12-07 11:00") })).turnContext,
-    ).toBeUndefined();
-    expect(
-      turn(state, render({ workflow_summary: `${listing("2026-12-07 11:00")}\n- New workflow` }))
-        .turnContext?.content,
-    ).toContain("New workflow");
+      turn(state, render({ workflow_summary: listing("2026-12-07 11:00 x failed") })).turnContext
+        ?.content,
+    ).toContain("Last run: 2026-12-07 11:00 x failed");
   });
 
   it("re-sends an update that never reached the transcript", () => {
@@ -213,7 +209,6 @@ describe("planSessionContext", () => {
   it("keeps the brand tier with the session, through a compaction", () => {
     const state = baseline(render({ brand_file_overrides: "short" }));
     const rose = planSessionContext({
-      sessionId: "s1",
       fresh: render({ brand_file_overrides: "short and long" }),
       state,
       messages: [],
@@ -261,7 +256,7 @@ describe("session context state files", () => {
     expect(await readSessionContextState(dir, "session-2")).toBeNull();
 
     const [name] = await readdir(dir);
-    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 3 }));
+    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 1 }));
     expect(await readSessionContextState(dir, "session-1")).toBeNull();
   });
 

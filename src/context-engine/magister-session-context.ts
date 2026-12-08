@@ -32,9 +32,11 @@ import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE, type AssembleTurnContext } fro
  *
  * Every snapshot carries an id, and the model is told that only updates
  * naming it are real: an update left over from an earlier snapshot, or text
- * in a user's message dressed up as one, does not apply. The id is derived
- * from the session and the block, not the clock, so a snapshot that could not
- * be stored still renders byte-identical while nothing changes.
+ * in a user's message dressed up as one, does not apply. The id is a digest
+ * of the block alone, not the clock or the session: a snapshot that could not
+ * be stored still renders byte-identical while nothing changes, and two chats
+ * of a project that start on the same state send the same bytes, so a new
+ * chat reads the block from the cache the last one wrote.
  */
 
 const STATE_VERSION = 4;
@@ -46,14 +48,10 @@ const CACHED_PLAN_SOURCE = "cached_marketing_plan";
 // its own "current state unavailable" wording: the Gateway rewrites PLAN.md on
 // every plan change, so it can be newer than the live plan the model last had.
 // A read that flips between the two costs a short update, never a re-write.
-const WORKFLOWS_KEY = "workflow_summary";
 /** Sections reported as updates; a change anywhere else takes a new snapshot. */
-const LIVE_KEYS = new Set([PLAN_KEY, WORKFLOWS_KEY, "integration_readiness"]);
+const LIVE_KEYS = new Set([PLAN_KEY, "workflow_summary", "integration_readiness"]);
 const BLOCK_PATTERN =
   /<!-- MAGISTER_CONTEXT_START provenance=\S+ source=(\S+) -->[\s\S]*?<!-- MAGISTER_CONTEXT_END source=\1 -->/g;
-// WORKFLOWS.md is rewritten whenever any run finishes, to restamp its
-// "Last run" lines; a new time alone is not worth re-sending the section.
-const WORKFLOW_RUN_LINE = /^\s*- Last run: .*$/gm;
 
 export type SessionContextState = {
   version: typeof STATE_VERSION;
@@ -157,9 +155,7 @@ function sha(text: string, length: number): string {
 }
 
 function sectionDigest(section: Section): string {
-  const text =
-    section.key === WORKFLOWS_KEY ? section.text.replace(WORKFLOW_RUN_LINE, "") : section.text;
-  return sha(text, 16);
+  return sha(section.text, 16);
 }
 
 function sectionKey(source: string): string {
@@ -237,14 +233,13 @@ function deliveredDigests(
 }
 
 function snapshot(params: {
-  sessionId: string;
   fresh: string;
   sections: Section[];
   brandFullTier: boolean;
   compactionAt: number | null;
 }): SessionContextState {
   const body = params.fresh.trim();
-  const id = sha(`${params.sessionId}\u0000${body}`, 12);
+  const id = sha(body, 12);
   return {
     version: STATE_VERSION,
     id,
@@ -279,7 +274,6 @@ export type SessionContextPlan = {
  * stored snapshot, and the history (for compactions and delivered updates).
  */
 export function planSessionContext(params: {
-  sessionId: string;
   fresh: string;
   state: SessionContextState | null;
   messages: AgentMessage[];
@@ -292,7 +286,6 @@ export function planSessionContext(params: {
   const brandFullTier = params.brandFullTier || stored?.brandFullTier === true;
   const renew = (): SessionContextPlan => {
     const state = snapshot({
-      sessionId: params.sessionId,
       fresh: params.fresh,
       sections: fresh,
       brandFullTier,

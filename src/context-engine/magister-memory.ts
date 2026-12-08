@@ -193,7 +193,6 @@ export class MagisterMemoryContextEngine implements ContextEngine {
       .join("\n\n");
 
     const plan = planSessionContext({
-      sessionId: params.sessionId,
       fresh,
       state: stored,
       messages: params.messages,
