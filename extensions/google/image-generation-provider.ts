@@ -9,7 +9,9 @@ import {
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/text-runtime";
 import { normalizeGoogleModelId, resolveGoogleGenerativeAiHttpRequestConfig } from "./api.js";
 
-const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-3.1-flash-image-preview";
+// Magister patch: Nano Banana 3 (half Nano Banana 2's price on OpenRouter,
+// cleaner in-image text). The Gateway runs every Gemini id on OpenRouter.
+const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-nano-banana-3";
 const DEFAULT_OUTPUT_MIME = "image/png";
 
 // Magister patch: single-step fallback for transient Google capacity issues.
@@ -112,7 +114,11 @@ export function buildGoogleImageGenerationProvider(): ImageGenerationProvider {
     id: "google",
     label: "Google",
     defaultModel: DEFAULT_GOOGLE_IMAGE_MODEL,
-    models: [DEFAULT_GOOGLE_IMAGE_MODEL, "gemini-3-pro-image-preview"],
+    models: [
+      DEFAULT_GOOGLE_IMAGE_MODEL,
+      "gemini-3.1-flash-image-preview",
+      "gemini-3-pro-image-preview",
+    ],
     isConfigured: ({ agentDir }) =>
       isProviderApiKeyConfigured({
         provider: "google",

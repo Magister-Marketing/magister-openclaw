@@ -4356,12 +4356,13 @@
             "type": "string"
           },
           "model": {
-            "default": "gemini-3.1-flash-image",
+            "default": "gemini-nano-banana-3",
             "enum": [
               "gemini-2.5-flash-image",
               "gemini-3.1-flash-lite-image",
               "gemini-3.1-flash-image",
-              "gemini-3-pro-image"
+              "gemini-3-pro-image",
+              "gemini-nano-banana-3"
             ],
             "type": "string"
           },
@@ -7043,6 +7044,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
+  "registry_revision": "9e81f7b09451f129a587e15001c1b6d30bdf0deede854ba5cd94b61a9ecfa7c6",
   "schema_version": 1
 }
