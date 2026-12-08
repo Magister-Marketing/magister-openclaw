@@ -3,10 +3,18 @@ import { dirname, join } from "node:path";
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
 import { readWorkspaceFileSnapshot } from "../agents/workspace-file-authority.js";
 import type { MemoryCitationsMode } from "../config/types.memory.js";
-import { pruneMapToMaxSize } from "../infra/map-size.js";
 import { MagisterIntegrationsContextEngine } from "./magister-integrations.js";
 import { MagisterPlanContextEngine } from "./magister-plan.js";
 import { renderMagisterContextBlock } from "./magister-provenance.js";
+import {
+  planSessionContext,
+  pruneSessionContextStates,
+  readSessionContextState,
+  type SessionContextPlan,
+  sessionContextStateDir,
+  touchSessionContextState,
+  writeSessionContextState,
+} from "./magister-session-context.js";
 import { MagisterWorkflowsContextEngine } from "./magister-workflows.js";
 import { registerContextEngine } from "./registry.js";
 import type {
@@ -22,11 +30,6 @@ const DEFAULT_MEMORY_PATH = "/data/.openclaw/workspace/MEMORY.md";
 const DEFAULT_USER_PATH = "/data/.openclaw/workspace/USER.md";
 const DEFAULT_PROJECT_PATH = "/data/.openclaw/workspace/PROJECT.md";
 const DEFAULT_BRAND_PATH = "/data/.openclaw/workspace/BRAND.md";
-const MAX_TRACKED_SESSIONS = 200;
-// Sessions that have needed the full brand tier, keyed by brand file and
-// session id. Module state on purpose: resolveContextEngine builds a new engine
-// for every run, so anything an instance remembers is gone by the next turn.
-const brandTaskSessions = new Map<string, true>();
 // Two budget tiers. Brand-shaped work gets the whole profile; every other turn
 // still gets a floor, because the agent cannot ask for context it was never
 // told exists, and a one-turn keyword guess is wrong far more often than it is
@@ -40,8 +43,8 @@ const MAX_USER_BRAND_CORE_CHARS = 500;
 const BRAND_GENERATED_START = "<!-- MAGISTER:GENERATED BRAND START -->";
 const BRAND_GENERATED_END = "<!-- MAGISTER:GENERATED BRAND END -->";
 // Deliberately broad: the cost of a false positive is the full block for the
-// rest of the session (the tier never steps down within one, see
-// brandTaskForSession), the cost of a false negative is a deliverable in the
+// rest of the session (the tier never steps down within one: it is kept in the
+// session's context state), the cost of a false negative is a deliverable in the
 // wrong voice and the wrong colors. Verbs and artifact nouns are both listed
 // because users name the artifact ("a blog post") far more often than the
 // discipline ("content"). Kept as one alternation so the gate stays a single
@@ -83,17 +86,20 @@ type Options = {
 
 /**
  * Wraps another context engine (default: MagisterIntegrationsContextEngine) and
- * folds the shared marketing context + USER.md + PROJECT.md into the system
- * prompt as a snapshot read once per run.
+ * folds the shared marketing context + USER.md + PROJECT.md and the brand into
+ * the system prompt, as the outermost Magister engine.
  *
- * resolveContextEngine builds a new engine for every run, so the snapshot is
- * held for the model calls of one turn and read again on the next turn. That
- * is the intended behaviour (decided 2026-10-22): files that did not change
- * render byte-identical, so the prompt cache holds, and an edit (the agent's
- * memory tool, another session, the Gateway rewriting PROJECT.md) reaches the
- * next turn at the cost of one cache miss after the block. Freezing it for the
- * whole session would keep a long chat on stale memory. The snapshot lands in
- * the dynamic system block, below the cache boundary.
+ * The whole project-context block (the inner engines' integrations, workflows
+ * and plan too) is frozen per session: the block a session's first turn had
+ * is replayed byte for byte. A plan, workflow or integration change reaches
+ * the next turn as a hidden "project state update" beside its user message; a
+ * memory or brand edit (the agent's memory tool, another session, the Gateway
+ * rewriting a file, a revoked binding) takes a new snapshot, so removed
+ * memory leaves the prompt. Until
+ * 2026-12 the block was re-read every turn (decided 2026-10-22, to keep long
+ * chats off stale memory); it sits ahead of the history, so every edit
+ * re-wrote the whole conversation into the cache. The update keeps the
+ * freshness without that cost. See magister-session-context.ts.
  */
 export class MagisterMemoryContextEngine implements ContextEngine {
   readonly info: ContextEngineInfo = {
@@ -109,7 +115,6 @@ export class MagisterMemoryContextEngine implements ContextEngine {
   private readonly userPath: string;
   private readonly projectPath: string;
   private readonly brandPath: string;
-  private readonly snapshotBySession = new Map<string, string>();
 
   constructor(options: Options = {}) {
     this.inner = options.inner ?? new MagisterIntegrationsContextEngine();
@@ -141,36 +146,68 @@ export class MagisterMemoryContextEngine implements ContextEngine {
     model?: string;
     prompt?: string;
   }): Promise<AssembleResult> {
-    return readWorkspaceFileSnapshot(dirname(this.memoryPath), () => this.assembleSnapshot(params));
+    const stateDir = sessionContextStateDir(dirname(this.memoryPath));
+    const { result, plan, created } = await readWorkspaceFileSnapshot(
+      dirname(this.memoryPath),
+      () => this.assembleSnapshot(params, stateDir),
+    );
+    // Written after the read snapshot: the state is the machine's own
+    // (`.magister/` is outside the Library), not a workspace read.
+    const now = Date.now();
+    try {
+      if (plan.stateChanged) {
+        await writeSessionContextState(stateDir, params.sessionId, plan.state);
+        if (created) {
+          await pruneSessionContextStates(stateDir, now);
+        }
+      } else {
+        await touchSessionContextState(stateDir, params.sessionId, now);
+      }
+    } catch (err) {
+      // Unsaved, the next turn takes the snapshot again. Its id is a digest
+      // of the block, so it renders the same bytes while nothing changed:
+      // the cache holds either way.
+      console.warn(`[magister-memory] session context state not saved: ${String(err)}`);
+    }
+    return result;
   }
 
   private async assembleSnapshot(
     params: Parameters<MagisterMemoryContextEngine["assemble"]>[0],
-  ): Promise<AssembleResult> {
-    const innerResult = await this.inner.assemble(params);
+    stateDir: string,
+  ): Promise<{ result: AssembleResult; plan: SessionContextPlan; created: boolean }> {
+    const stored = await readSessionContextState(stateDir, params.sessionId);
+    // The brand block sits in the session's frozen context, so its tier is
+    // decided per session: a session that has needed the full profile keeps
+    // it (stepping down would take a new snapshot for a smaller block), and
+    // the choice is stored with the session so a machine restart keeps it too.
+    const brandFullTier =
+      stored?.brandFullTier === true || BRAND_TASK_PATTERN.test(params.prompt ?? "");
+    const [innerResult, snapshot, brandContext] = await Promise.all([
+      this.inner.assemble(params),
+      this.renderSnapshot(),
+      this.renderBrandContext(brandFullTier),
+    ]);
+    const fresh = [innerResult.systemPromptAddition?.trim(), snapshot, brandContext]
+      .filter(Boolean)
+      .join("\n\n");
 
-    let snapshot = this.snapshotBySession.get(params.sessionId);
-    if (!snapshot) {
-      // Re-render while empty, so seed files that appear during a run (the
-      // provision-time race) are picked up by its next model call; once there
-      // is content it is held until the run ends. The addition lands below
-      // the cache boundary, so neither change invalidates the stable prefix.
-      snapshot = await this.renderSnapshot();
-      if (snapshot) {
-        this.rememberSnapshot(params.sessionId, snapshot);
-      }
-    }
-
-    const brandContext = await this.renderBrandContext(
-      this.brandTaskForSession(params.sessionId, params.prompt),
-    );
-    if (!snapshot && !brandContext) {
-      return innerResult;
-    }
-
-    const previous = innerResult.systemPromptAddition?.trim();
-    const merged = [previous, snapshot, brandContext].filter(Boolean).join("\n\n");
-    return { ...innerResult, systemPromptAddition: merged };
+    const plan = planSessionContext({
+      fresh,
+      state: stored,
+      messages: params.messages,
+      brandFullTier,
+      now: Date.now(),
+    });
+    return {
+      result: {
+        ...innerResult,
+        systemPromptAddition: plan.systemPromptAddition || undefined,
+        ...(plan.turnContext ? { turnContext: plan.turnContext } : {}),
+      },
+      plan,
+      created: stored === null,
+    };
   }
 
   async afterTurn(params: {
@@ -207,7 +244,6 @@ export class MagisterMemoryContextEngine implements ContextEngine {
     if (this.inner.dispose) {
       await this.inner.dispose();
     }
-    this.snapshotBySession.clear();
   }
 
   private async renderSnapshot(): Promise<string> {
@@ -268,25 +304,6 @@ export class MagisterMemoryContextEngine implements ContextEngine {
     return blocks.join("\n\n");
   }
 
-  // The brand block sits in the dynamic system block, ahead of the whole
-  // conversation, so a change to it moves everything after it. Picking the tier
-  // from each turn's prompt flipped it between the steps of one workflow run
-  // (one step brand-shaped, the next not), and on OpenAI every such shrink
-  // re-wrote the history after it: production, 14 days to 2026-10-22, 74 of 74
-  // shrinks inside a workflow run were full cache misses. A session that has
-  // needed the full tier keeps it; stepping up from the core tier still works.
-  private brandTaskForSession(sessionId: string, prompt: string | undefined): boolean {
-    const key = `${this.brandPath}\u0000${sessionId}`;
-    const brandTask = brandTaskSessions.has(key) || BRAND_TASK_PATTERN.test(prompt ?? "");
-    if (brandTask) {
-      // Map preserves insertion order; re-inserting on hit gives LRU eviction.
-      brandTaskSessions.delete(key);
-      brandTaskSessions.set(key, true);
-      pruneMapToMaxSize(brandTaskSessions, MAX_TRACKED_SESSIONS);
-    }
-    return brandTask;
-  }
-
   private async renderBrandContext(brandTask: boolean): Promise<string> {
     const raw = await readTextOrEmpty(this.brandPath);
     if (!raw) {
@@ -334,13 +351,6 @@ export class MagisterMemoryContextEngine implements ContextEngine {
     ]
       .filter(Boolean)
       .join("\n\n");
-  }
-
-  private rememberSnapshot(sessionId: string, snapshot: string): void {
-    // Map preserves insertion order; re-inserting on hit gives LRU eviction.
-    this.snapshotBySession.delete(sessionId);
-    this.snapshotBySession.set(sessionId, snapshot);
-    pruneMapToMaxSize(this.snapshotBySession, MAX_TRACKED_SESSIONS);
   }
 }
 
@@ -452,12 +462,13 @@ export function createMagisterMemoryContextEngine(options?: {
 
 export function registerMagisterMemoryContextEngine(): void {
   // Compose ON TOP of magister-plan so the active 'magister-memory' slot folds
-  // shared marketing context + USER.md + PROJECT.md (a snapshot read once per run), the live
-  // marketing plan, WORKFLOWS.md, and INTEGRATIONS.md. The chain is:
-  //   MagisterMemoryContextEngine (once per run)
-  //     -> MagisterPlanContextEngine (per-turn gateway summary + PLAN.md fallback)
-  //       -> MagisterWorkflowsContextEngine (per-turn)
-  //         -> MagisterIntegrationsContextEngine (per-turn)
+  // shared marketing context + USER.md + PROJECT.md + BRAND.md, the live
+  // marketing plan, WORKFLOWS.md, and INTEGRATIONS.md, rendered every turn and
+  // frozen per session by the outermost engine. The chain is:
+  //   MagisterMemoryContextEngine (memory + brand; the per-session freeze)
+  //     -> MagisterPlanContextEngine (gateway summary + PLAN.md fallback)
+  //       -> MagisterWorkflowsContextEngine
+  //         -> MagisterIntegrationsContextEngine
   //           -> LegacyContextEngine
   registerContextEngine("magister-memory", (ctx) =>
     createMagisterMemoryContextEngine({ workspaceDir: ctx?.workspaceDir }),

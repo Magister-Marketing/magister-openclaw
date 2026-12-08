@@ -1,7 +1,5 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
-import { pruneMapToMaxSize } from "../infra/map-size.js";
 import { LegacyContextEngine } from "./legacy.js";
 import { renderMagisterContextBlock } from "./magister-provenance.js";
 import { registerContextEngine } from "./registry.js";
@@ -15,7 +13,6 @@ import type {
 } from "./types.js";
 
 const DEFAULT_INTEGRATIONS_MD_PATH = "/data/.openclaw/workspace/INTEGRATIONS.md";
-const MAX_TRACKED_SESSIONS = 200;
 
 type Options = {
   filePath?: string;
@@ -23,16 +20,16 @@ type Options = {
 };
 
 /**
- * Wraps LegacyContextEngine to fold INTEGRATIONS.md into the per-turn system
- * prompt and emit a one-shot diff note when the file content changes between
- * turns in the same session.
+ * Wraps LegacyContextEngine to fold INTEGRATIONS.md into the system prompt.
  *
  * The Magister gateway rewrites INTEGRATIONS.md on the project machine
  * whenever a project's integrations change (debounced ~10s). The agent reads
  * that file at session start via AGENTS.md, but without this engine,
  * mid-session integration changes stay invisible until the next session.
  * Fold-in here runs on every assemble() call — chat and workflow paths share
- * the call site — so the agent's view of integrations is always-current.
+ * the call site. On the production slot (magister-memory) the outermost engine
+ * freezes the block per session and reports a change as a project state
+ * update on the next turn.
  */
 export class MagisterIntegrationsContextEngine implements ContextEngine {
   readonly info: ContextEngineInfo = {
@@ -43,7 +40,6 @@ export class MagisterIntegrationsContextEngine implements ContextEngine {
 
   private readonly inner: ContextEngine;
   private readonly filePath: string;
-  private readonly lastSeenHash = new Map<string, string>();
 
   constructor(options: Options = {}) {
     this.inner = options.inner ?? new LegacyContextEngine();
@@ -72,19 +68,11 @@ export class MagisterIntegrationsContextEngine implements ContextEngine {
       return innerResult;
     }
 
-    const hash = createHash("sha256").update(content).digest("hex");
-    const previousHash = this.lastSeenHash.get(params.sessionId);
-    const changed = previousHash !== undefined && previousHash !== hash;
-    this.rememberHash(params.sessionId, hash);
-
-    const note = changed
-      ? "Note: integrations changed since your last reply. The Available Integrations section below is the current authoritative state.\n\n"
-      : "";
     const block = renderMagisterContextBlock({
       provenance: "trusted_project_state",
       source: "integration_readiness",
       title: "Available Integrations",
-      content: `${note}${content.trimEnd()}`,
+      content: content.trimEnd(),
     });
 
     const previous = innerResult.systemPromptAddition?.trim();
@@ -125,7 +113,6 @@ export class MagisterIntegrationsContextEngine implements ContextEngine {
     if (this.inner.dispose) {
       await this.inner.dispose();
     }
-    this.lastSeenHash.clear();
   }
 
   private async readIntegrationsMd(): Promise<string | null> {
@@ -134,13 +121,6 @@ export class MagisterIntegrationsContextEngine implements ContextEngine {
     } catch {
       return null;
     }
-  }
-
-  private rememberHash(sessionId: string, hash: string): void {
-    // Map preserves insertion order; re-inserting on hit gives LRU eviction.
-    this.lastSeenHash.delete(sessionId);
-    this.lastSeenHash.set(sessionId, hash);
-    pruneMapToMaxSize(this.lastSeenHash, MAX_TRACKED_SESSIONS);
   }
 }
 

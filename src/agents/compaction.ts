@@ -103,6 +103,9 @@ export function buildCompactionSummarizationInstructions(
 
 export function estimateMessagesTokens(messages: AgentMessage[]): number {
   // SECURITY: toolResult.details and runtime-context transcript entries must never enter LLM-facing compaction.
+  // Context-engine updates stay in, here and in summaries: unlike runtime context, they reach the model
+  // on every call, and a summary must carry the latest one, since a compaction inside a turn keeps the
+  // turn's frozen system block until the next turn.
   const safe = stripToolResultDetails(stripRuntimeContextCustomMessages(messages));
   return safe.reduce((sum, message) => sum + estimateTokens(message), 0);
 }

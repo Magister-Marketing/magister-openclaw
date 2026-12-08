@@ -101,6 +101,8 @@ OpenClaw calls two optional subagent lifecycle hooks:
 
 The `assemble` method can return a `systemPromptAddition` string. OpenClaw prepends this to the system prompt for the run. This lets engines inject dynamic recall guidance, retrieval instructions, or context-aware hints without requiring static workspace files.
 
+The system prompt sits ahead of the whole conversation, so any change to the addition invalidates the provider's prompt cache for everything after it. An engine whose context changes between turns can keep `systemPromptAddition` the same and return what changed as `turnContext` instead: the embedded runner delivers it as a hidden custom message (`openclaw.context-update`) after the turn's prompt and keeps it in the transcript, so later turns replay it unchanged. Read earlier deliveries back from the `messages` you receive (their `details` are kept) to avoid repeating one.
+
 ## The legacy engine
 
 The built-in `legacy` engine preserves OpenClaw's original behavior:
@@ -196,6 +198,12 @@ Required members:
 </ParamField>
 <ParamField path="systemPromptAddition" type="string">
   Prepended to the system prompt.
+</ParamField>
+<ParamField path="turnContext" type="{ content: string; details?: Record<string, unknown> }">
+  Context for the current turn only, delivered after the turn's prompt as a
+  hidden `openclaw.context-update` message that stays in the transcript.
+  `content` is what the model reads; `details` is saved with the message and
+  never sent to the model.
 </ParamField>
 <ParamField path="promptAuthority" type='"assembled" | "preassembly_may_overflow"'>
   Controls which token estimate the runner uses for preemptive overflow

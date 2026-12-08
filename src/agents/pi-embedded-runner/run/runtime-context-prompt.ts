@@ -1,3 +1,7 @@
+import {
+  CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE,
+  type AssembleTurnContext,
+} from "../../../context-engine/types.js";
 import { truncateUtf16Safe } from "../../../utils.js";
 import {
   OPENCLAW_NEXT_TURN_RUNTIME_CONTEXT_HEADER,
@@ -129,6 +133,49 @@ export function buildRuntimeContextSystemContext(runtimeContext: string): string
 
 export function buildRuntimeEventSystemContext(runtimeContext: string): string {
   return buildRuntimeContextMessageContent({ runtimeContext, kind: "runtime-event" });
+}
+
+/**
+ * Deliver a context engine's turn context beside the coming prompt. Unlike the
+ * runtime context it stays in the transcript on later turns (it is not an
+ * `OPENCLAW_RUNTIME_CONTEXT_CUSTOM_TYPE` message), so the history the model saw
+ * replays byte for byte and stays cacheable.
+ */
+export async function queueContextEngineTurnContext(params: {
+  session: RuntimeContextSession;
+  turnContext?: AssembleTurnContext;
+}): Promise<void> {
+  const content = params.turnContext?.content.trim();
+  if (!content) {
+    return;
+  }
+  await params.session.sendCustomMessage(
+    {
+      customType: CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE,
+      content,
+      display: false,
+      ...(params.turnContext?.details ? { details: params.turnContext.details } : {}),
+    },
+    { deliverAs: "nextTurn" },
+  );
+}
+
+/**
+ * Queue what goes beside the coming prompt: the context engine's turn context
+ * first, then the runtime context. The runtime context is stripped from later
+ * turns, so it must come last, or removing it would move the turn context and
+ * re-write the history after it.
+ */
+export async function queuePromptContextForNextTurn(params: {
+  session: RuntimeContextSession;
+  turnContext?: AssembleTurnContext;
+  runtimeContext?: string;
+}): Promise<void> {
+  await queueContextEngineTurnContext({ session: params.session, turnContext: params.turnContext });
+  await queueRuntimeContextForNextTurn({
+    session: params.session,
+    runtimeContext: params.runtimeContext,
+  });
 }
 
 export async function queueRuntimeContextForNextTurn(params: {

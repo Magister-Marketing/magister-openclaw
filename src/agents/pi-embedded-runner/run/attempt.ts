@@ -10,7 +10,7 @@ import {
 import { isAcpRuntimeSpawnAvailable } from "../../../acp/runtime/availability.js";
 import { filterHeartbeatPairs } from "../../../auto-reply/heartbeat-filter.js";
 import { getRuntimeConfig } from "../../../config/config.js";
-import type { AssembleResult } from "../../../context-engine/types.js";
+import type { AssembleResult, AssembleTurnContext } from "../../../context-engine/types.js";
 import { emitTrustedDiagnosticEvent } from "../../../infra/diagnostic-events.js";
 import {
   createChildDiagnosticTraceContext,
@@ -358,7 +358,7 @@ import {
 } from "./preemptive-compaction.js";
 import {
   buildCurrentTurnPromptContextSuffix,
-  queueRuntimeContextForNextTurn,
+  queuePromptContextForNextTurn,
   resolveRuntimeContextPromptParts,
 } from "./runtime-context-prompt.js";
 import { wrapStreamFnWithSessionHeader } from "./session-header-stream.js";
@@ -1762,6 +1762,7 @@ export async function runEmbeddedAttempt(
       let unwindowedContextEngineMessagesForPrecheck: AgentMessage[] | undefined;
       let contextEnginePromptAuthority: NonNullable<AssembleResult["promptAuthority"]> =
         "assembled";
+      let contextEngineTurnContext: AssembleTurnContext | undefined;
       abortSessionForYield = () => {
         yieldAbortSettled = Promise.resolve(activeSession.abort());
       };
@@ -2355,6 +2356,7 @@ export async function runEmbeddedAttempt(
               activeSession.agent.state.messages = assembled.messages;
             }
             contextEnginePromptAuthority = assembled.promptAuthority ?? "assembled";
+            contextEngineTurnContext = assembled.turnContext;
             if (contextEnginePromptAuthority === "preassembly_may_overflow") {
               unwindowedContextEngineMessagesForPrecheck =
                 preassemblyContextEngineMessagesForPrecheck;
@@ -3075,7 +3077,11 @@ export async function runEmbeddedAttempt(
               ? { unwindowedMessages: unwindowedContextEngineMessagesForPrecheck }
               : {}),
             systemPrompt: systemPromptText,
-            prompt: effectivePrompt,
+            // The context engine's turn context is queued with the prompt and
+            // sent with it, so it counts here like the prompt does.
+            prompt: contextEngineTurnContext?.content
+              ? `${effectivePrompt}\n\n${contextEngineTurnContext.content}`
+              : effectivePrompt,
             contextTokenBudget,
             reserveTokens,
             toolResultMaxChars: resolveLiveToolResultMaxChars({
@@ -3192,16 +3198,18 @@ export async function runEmbeddedAttempt(
               }
             }
             try {
+              await queuePromptContextForNextTurn({
+                session: activeSession,
+                turnContext: contextEngineTurnContext,
+                // A runtime-only prompt carries its context in the system prompt.
+                runtimeContext: promptSubmission.runtimeOnly
+                  ? undefined
+                  : promptSubmission.runtimeContext?.trim(),
+              });
               if (promptSubmission.runtimeOnly) {
                 await markPromptRequestStarted(promptPresence);
                 await abortable(activeSession.prompt(promptForModel));
               } else {
-                const runtimeContext = promptSubmission.runtimeContext?.trim();
-                await queueRuntimeContextForNextTurn({
-                  session: activeSession,
-                  runtimeContext,
-                });
-
                 // Only pass images option if there are actually images to pass
                 // This avoids potential issues with models that don't expect the images parameter
                 await markPromptRequestStarted(promptPresence);
