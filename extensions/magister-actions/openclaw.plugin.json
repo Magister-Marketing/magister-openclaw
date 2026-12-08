@@ -34,6 +34,7 @@
       "magister_update_plan_item_status",
       "magister_create_plan_item",
       "magister_update_plan_item",
+      "magister_set_focus_goal",
       "magister_list_firehose_matches",
       "magister_list_firehose_rules",
       "magister_create_firehose_rule",
