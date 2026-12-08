@@ -1264,6 +1264,32 @@
       "tool_name": "magister_update_plan_item"
     },
     {
+      "action": "set_focus_goal",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Record which goal of the active marketing plan the person chose to work on first: it becomes goal 1 and its tasks come next on the board and in Next up. Only after the person chose it in this chat; \"keep\" records the suggested order. Free, inside Magister, and it never rebuilds the plan.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "description": "The goal the person chose: its key (move_N, from the plan's goals), or \"keep\" for the suggested order.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["goal"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_set_focus_goal"
+    },
+    {
       "action": "list_firehose_matches",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
@@ -7017,6 +7043,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "e76ddd7d5550bc63f49cd09d2f828e999aba851c50328257d3d22b2b78baab1c",
+  "registry_revision": "2b5af883f432f9426b44c0b344ad0fdd07c37e8841f73ba5959d4b5d5e659448",
   "schema_version": 1
 }
