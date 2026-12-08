@@ -10,7 +10,7 @@ import {
 import { isAcpRuntimeSpawnAvailable } from "../../../acp/runtime/availability.js";
 import { filterHeartbeatPairs } from "../../../auto-reply/heartbeat-filter.js";
 import { getRuntimeConfig } from "../../../config/config.js";
-import type { AssembleResult } from "../../../context-engine/types.js";
+import type { AssembleResult, AssembleTurnContext } from "../../../context-engine/types.js";
 import { emitTrustedDiagnosticEvent } from "../../../infra/diagnostic-events.js";
 import {
   createChildDiagnosticTraceContext,
@@ -358,6 +358,7 @@ import {
 } from "./preemptive-compaction.js";
 import {
   buildCurrentTurnPromptContextSuffix,
+  queueContextEngineTurnContext,
   queueRuntimeContextForNextTurn,
   resolveRuntimeContextPromptParts,
 } from "./runtime-context-prompt.js";
@@ -1762,6 +1763,7 @@ export async function runEmbeddedAttempt(
       let unwindowedContextEngineMessagesForPrecheck: AgentMessage[] | undefined;
       let contextEnginePromptAuthority: NonNullable<AssembleResult["promptAuthority"]> =
         "assembled";
+      let contextEngineTurnContext: AssembleTurnContext | undefined;
       abortSessionForYield = () => {
         yieldAbortSettled = Promise.resolve(activeSession.abort());
       };
@@ -2355,6 +2357,7 @@ export async function runEmbeddedAttempt(
               activeSession.agent.state.messages = assembled.messages;
             }
             contextEnginePromptAuthority = assembled.promptAuthority ?? "assembled";
+            contextEngineTurnContext = assembled.turnContext;
             if (contextEnginePromptAuthority === "preassembly_may_overflow") {
               unwindowedContextEngineMessagesForPrecheck =
                 preassemblyContextEngineMessagesForPrecheck;
@@ -3192,6 +3195,12 @@ export async function runEmbeddedAttempt(
               }
             }
             try {
+              // First after the prompt, ahead of the runtime context: that
+              // one is stripped from later turns, this one is replayed.
+              await queueContextEngineTurnContext({
+                session: activeSession,
+                turnContext: contextEngineTurnContext,
+              });
               if (promptSubmission.runtimeOnly) {
                 await markPromptRequestStarted(promptPresence);
                 await abortable(activeSession.prompt(promptForModel));

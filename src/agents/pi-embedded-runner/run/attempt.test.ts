@@ -151,6 +151,31 @@ describe("normalizeMessagesForLlmBoundary", () => {
   });
 });
 
+describe("normalizeMessagesForLlmBoundary turn context", () => {
+  it("replays earlier context-engine updates, so the cached history does not move", () => {
+    const update = {
+      role: "custom",
+      customType: "openclaw.context-update",
+      content: "Project state update",
+      display: false,
+      details: { baseline: 1, sections: {} },
+      timestamp: 1,
+    };
+    const input = [
+      { role: "user", content: [{ type: "text", text: "first ask" }], timestamp: 0 },
+      update,
+      { role: "user", content: [{ type: "text", text: "second ask" }], timestamp: 2 },
+    ];
+
+    const output = normalizeMessagesForLlmBoundary(
+      input as Parameters<typeof normalizeMessagesForLlmBoundary>[0],
+    );
+
+    expect(output).toHaveLength(3);
+    expect(output[1]).toBe(update);
+  });
+});
+
 describe("resolveAttemptToolPolicyMessageProvider", () => {
   it("prefers explicit tool-policy provider over transport channel", () => {
     expect(

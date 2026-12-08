@@ -24,6 +24,24 @@ export type AssembleResult = {
   promptAuthority?: "assembled" | "preassembly_may_overflow";
   /** Optional context-engine-provided instructions prepended to the runtime system prompt */
   systemPromptAddition?: string;
+  /**
+   * Optional context for the current turn only. The runner delivers it as a
+   * hidden custom message (`CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE`) beside the
+   * turn's user message and keeps it in the transcript, so later turns replay
+   * it unchanged. Engines use it to report what changed while keeping
+   * `systemPromptAddition` byte-stable, which keeps the history cacheable.
+   */
+  turnContext?: AssembleTurnContext;
+};
+
+/** Custom message type the runner gives `AssembleResult.turnContext`. */
+export const CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE = "openclaw.context-update";
+
+export type AssembleTurnContext = {
+  /** Text the model reads, as a user-role message after the turn's prompt. */
+  content: string;
+  /** Kept with the message in the transcript and never sent to the model. */
+  details?: Record<string, unknown>;
 };
 
 export type CompactResult = {
