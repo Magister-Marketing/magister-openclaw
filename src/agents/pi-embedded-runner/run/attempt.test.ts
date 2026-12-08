@@ -689,7 +689,10 @@ describe("resolveEmbeddedAgentStreamFn", () => {
     expect(streamFn).not.toBe(streamSimple);
   });
 
-  it("keeps explicit custom currentStreamFn values unchanged", () => {
+  it("routes a session's own stream through the boundary-aware transport too", () => {
+    // pi-coding-agent wraps streamSimple on every session, so the session's
+    // stream is never a reason to skip OpenClaw's transport (fork #83): the
+    // native client sent the cache-boundary marker as part of one message.
     const currentStreamFn = vi.fn();
     const streamFn = resolveEmbeddedAgentStreamFn({
       currentStreamFn: currentStreamFn as never,
@@ -702,7 +705,7 @@ describe("resolveEmbeddedAgentStreamFn", () => {
       } as never,
     });
 
-    expect(streamFn).toBe(currentStreamFn);
+    expect(streamFn).not.toBe(currentStreamFn);
   });
 });
 
