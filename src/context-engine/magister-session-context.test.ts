@@ -179,11 +179,16 @@ describe("planSessionContext", () => {
     expect(removed.systemPromptAddition).not.toContain("rule 1");
   });
 
-  it("does not report a cached plan fallback once a plan is known, nor a plan it could not read", () => {
-    const state = baseline(render({ live_marketing_plan: "- [todo] A" }));
-    expect(
-      turn(state, render({ cached_marketing_plan: "current state unavailable" })).turnContext,
-    ).toBeUndefined();
+  it("reports a fallback plan that differs, and nothing for a plan it could not read", () => {
+    // PLAN.md is rewritten on every plan change: when the live read fails it
+    // can hold a newer plan than the live one the model last had.
+    const state = baseline(render({ live_marketing_plan: "- [todo] A\n- [todo] B" }));
+    const fallback = turn(
+      state,
+      render({ cached_marketing_plan: "current state unavailable\n- [done] A" }),
+    );
+    expect(fallback.turnContext?.content).toContain("source=cached_marketing_plan");
+    expect(fallback.turnContext?.content).toContain("- [done] A");
     const unread = turn(state, "");
     expect(unread.stateChanged).toBe(false);
     expect(unread.turnContext).toBeUndefined();
@@ -256,7 +261,7 @@ describe("session context state files", () => {
     expect(await readSessionContextState(dir, "session-2")).toBeNull();
 
     const [name] = await readdir(dir);
-    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 2 }));
+    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 3 }));
     expect(await readSessionContextState(dir, "session-1")).toBeNull();
   });
 

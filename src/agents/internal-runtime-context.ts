@@ -233,7 +233,7 @@ function isOpenClawRuntimeContextCustomMessage(message: unknown): boolean {
   );
 }
 
-function stripRuntimeContextCustomMessages<T>(messages: T[]): T[] {
+export function stripRuntimeContextCustomMessages<T>(messages: T[]): T[] {
   if (!messages.some(isOpenClawRuntimeContextCustomMessage)) {
     return messages;
   }

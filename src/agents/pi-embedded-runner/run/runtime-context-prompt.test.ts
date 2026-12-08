@@ -3,6 +3,7 @@ import {
   buildCurrentTurnPromptContextSuffix,
   buildRuntimeContextSystemContext,
   queueContextEngineTurnContext,
+  queuePromptContextForNextTurn,
   queueRuntimeContextForNextTurn,
   resolveRuntimeContextPromptParts,
 } from "./runtime-context-prompt.js";
@@ -134,6 +135,21 @@ describe("runtime context prompt submission", () => {
       },
       { deliverAs: "nextTurn" },
     );
+  });
+
+  it("queues the turn context ahead of the runtime context, which later turns strip", async () => {
+    const sent: string[] = [];
+    const sendCustomMessage = vi.fn(async (message: { customType: string }) => {
+      sent.push(message.customType);
+    });
+
+    await queuePromptContextForNextTurn({
+      session: { sendCustomMessage },
+      turnContext: { content: "Plan changed" },
+      runtimeContext: "runtime",
+    });
+
+    expect(sent).toEqual(["openclaw.context-update", "openclaw.runtime-context"]);
   });
 
   it("labels next-turn runtime context only when used as prompt-local system context", () => {

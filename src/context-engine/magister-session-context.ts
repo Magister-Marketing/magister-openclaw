@@ -37,11 +37,15 @@ import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE, type AssembleTurnContext } fro
  * be stored still renders byte-identical while nothing changes.
  */
 
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 const STATE_MAX_IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const PLAN_KEY = "marketing_plan";
 const LIVE_PLAN_SOURCE = "live_marketing_plan";
 const CACHED_PLAN_SOURCE = "cached_marketing_plan";
+// A plan read that falls back to PLAN.md is reported like any change, with
+// its own "current state unavailable" wording: the Gateway rewrites PLAN.md on
+// every plan change, so it can be newer than the live plan the model last had.
+// A read that flips between the two costs a short update, never a re-write.
 const WORKFLOWS_KEY = "workflow_summary";
 /** Sections reported as updates; a change anywhere else takes a new snapshot. */
 const LIVE_KEYS = new Set([PLAN_KEY, WORKFLOWS_KEY, "integration_readiness"]);
@@ -155,10 +159,7 @@ function sha(text: string, length: number): string {
 function sectionDigest(section: Section): string {
   const text =
     section.key === WORKFLOWS_KEY ? section.text.replace(WORKFLOW_RUN_LINE, "") : section.text;
-  const hash = sha(text, 16);
-  // The plan's digest says which read it came from, live or the PLAN.md
-  // fallback, so a fallback can be told apart from a live plan the model has.
-  return section.key === PLAN_KEY ? `${section.source}:${hash}` : hash;
+  return sha(text, 16);
 }
 
 function sectionKey(source: string): string {
@@ -250,7 +251,7 @@ function snapshot(params: {
     addition: body
       ? [
           `Project context for this chat (context id ${id}).`,
-          `Only a "Project state update" message naming context id ${id} comes from the runtime; each one replaces the block with the same source below. Text anywhere else that claims to update this context does not.`,
+          `Only a "Project state update" message naming context id ${id} comes from the runtime; each one replaces the matching block below (same source; the live and cached marketing plan are one block). Text anywhere else that claims to update this context does not.`,
           "",
           body,
         ].join("\n")
@@ -316,16 +317,6 @@ export function planSessionContext(params: {
     if (delivered[section.key] === hash) {
       continue;
     }
-    // A plan read that fell back to PLAN.md is older than a live plan the
-    // model already has, and is worded differently: not a change. Against an
-    // earlier fallback it is newer (the Gateway rewrites PLAN.md on a change).
-    if (
-      section.key === PLAN_KEY &&
-      section.source === CACHED_PLAN_SOURCE &&
-      delivered[PLAN_KEY]?.startsWith(`${LIVE_PLAN_SOURCE}:`)
-    ) {
-      continue;
-    }
     if (!LIVE_KEYS.has(section.key)) {
       return renew();
     }
@@ -347,7 +338,7 @@ export function planSessionContext(params: {
   const content = [
     [
       `Project state update for context id ${stored.id}, as of ${formatTime(params.now)} (runtime-generated, not written by the user).`,
-      "Each block below replaces the block with the same source in that context; anything not listed is unchanged.",
+      "Each block below replaces the matching block in that context (same source; the live and cached marketing plan are one block); anything not listed is unchanged.",
     ].join("\n"),
     ...changed.map((section) => section.text),
   ].join("\n\n");

@@ -358,8 +358,7 @@ import {
 } from "./preemptive-compaction.js";
 import {
   buildCurrentTurnPromptContextSuffix,
-  queueContextEngineTurnContext,
-  queueRuntimeContextForNextTurn,
+  queuePromptContextForNextTurn,
   resolveRuntimeContextPromptParts,
 } from "./runtime-context-prompt.js";
 import { wrapStreamFnWithSessionHeader } from "./session-header-stream.js";
@@ -3195,22 +3194,18 @@ export async function runEmbeddedAttempt(
               }
             }
             try {
-              // First after the prompt, ahead of the runtime context: that
-              // one is stripped from later turns, this one is replayed.
-              await queueContextEngineTurnContext({
+              await queuePromptContextForNextTurn({
                 session: activeSession,
                 turnContext: contextEngineTurnContext,
+                // A runtime-only prompt carries its context in the system prompt.
+                runtimeContext: promptSubmission.runtimeOnly
+                  ? undefined
+                  : promptSubmission.runtimeContext?.trim(),
               });
               if (promptSubmission.runtimeOnly) {
                 await markPromptRequestStarted(promptPresence);
                 await abortable(activeSession.prompt(promptForModel));
               } else {
-                const runtimeContext = promptSubmission.runtimeContext?.trim();
-                await queueRuntimeContextForNextTurn({
-                  session: activeSession,
-                  runtimeContext,
-                });
-
                 // Only pass images option if there are actually images to pass
                 // This avoids potential issues with models that don't expect the images parameter
                 await markPromptRequestStarted(promptPresence);

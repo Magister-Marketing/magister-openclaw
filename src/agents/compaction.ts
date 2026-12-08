@@ -11,7 +11,10 @@ import { isAbortError } from "../infra/unhandled-rejections.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./defaults.js";
 import { isTimeoutError } from "./failover-error.js";
-import { stripContextMessagesForSummary } from "./internal-runtime-context.js";
+import {
+  stripContextMessagesForSummary,
+  stripRuntimeContextCustomMessages,
+} from "./internal-runtime-context.js";
 import { repairToolUseResultPairing, stripToolResultDetails } from "./session-transcript-repair.js";
 import { extractToolCallsFromAssistant, extractToolResultId } from "./tool-call-id.js";
 
@@ -103,7 +106,8 @@ export function buildCompactionSummarizationInstructions(
 
 export function estimateMessagesTokens(messages: AgentMessage[]): number {
   // SECURITY: toolResult.details and runtime-context transcript entries must never enter LLM-facing compaction.
-  const safe = stripToolResultDetails(stripContextMessagesForSummary(messages));
+  // Context-engine updates stay in: unlike runtime context, they reach the model on every call.
+  const safe = stripToolResultDetails(stripRuntimeContextCustomMessages(messages));
   return safe.reduce((sum, message) => sum + estimateTokens(message), 0);
 }
 

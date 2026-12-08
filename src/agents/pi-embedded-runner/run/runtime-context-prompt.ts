@@ -160,6 +160,24 @@ export async function queueContextEngineTurnContext(params: {
   );
 }
 
+/**
+ * Queue what goes beside the coming prompt: the context engine's turn context
+ * first, then the runtime context. The runtime context is stripped from later
+ * turns, so it must come last, or removing it would move the turn context and
+ * re-write the history after it.
+ */
+export async function queuePromptContextForNextTurn(params: {
+  session: RuntimeContextSession;
+  turnContext?: AssembleTurnContext;
+  runtimeContext?: string;
+}): Promise<void> {
+  await queueContextEngineTurnContext({ session: params.session, turnContext: params.turnContext });
+  await queueRuntimeContextForNextTurn({
+    session: params.session,
+    runtimeContext: params.runtimeContext,
+  });
+}
+
 export async function queueRuntimeContextForNextTurn(params: {
   session: RuntimeContextSession;
   runtimeContext?: string;
