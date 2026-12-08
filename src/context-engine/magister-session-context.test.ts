@@ -189,6 +189,15 @@ describe("planSessionContext", () => {
     expect(unread.turnContext).toBeUndefined();
   });
 
+  it("reports a newer fallback plan when the model only ever saw the fallback", () => {
+    // The live read timed out on every turn: PLAN.md is all the model has, and
+    // the Gateway rewrites it when the plan changes.
+    const state = baseline(render({ cached_marketing_plan: "- [ready] A" }));
+    expect(
+      turn(state, render({ cached_marketing_plan: "- [done] A" })).turnContext?.content,
+    ).toContain("- [done] A");
+  });
+
   it("reports the first live plan after a session started on the fallback", () => {
     const state = baseline(render({ cached_marketing_plan: "- [todo] A" }));
     expect(
@@ -247,7 +256,7 @@ describe("session context state files", () => {
     expect(await readSessionContextState(dir, "session-2")).toBeNull();
 
     const [name] = await readdir(dir);
-    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 1 }));
+    await writeFile(join(dir, name ?? ""), JSON.stringify({ ...state, version: 2 }));
     expect(await readSessionContextState(dir, "session-1")).toBeNull();
   });
 

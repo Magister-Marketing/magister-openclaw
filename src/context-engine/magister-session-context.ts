@@ -37,9 +37,10 @@ import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE, type AssembleTurnContext } fro
  * be stored still renders byte-identical while nothing changes.
  */
 
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 const STATE_MAX_IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const PLAN_KEY = "marketing_plan";
+const LIVE_PLAN_SOURCE = "live_marketing_plan";
 const CACHED_PLAN_SOURCE = "cached_marketing_plan";
 const WORKFLOWS_KEY = "workflow_summary";
 /** Sections reported as updates; a change anywhere else takes a new snapshot. */
@@ -154,11 +155,14 @@ function sha(text: string, length: number): string {
 function sectionDigest(section: Section): string {
   const text =
     section.key === WORKFLOWS_KEY ? section.text.replace(WORKFLOW_RUN_LINE, "") : section.text;
-  return sha(text, 16);
+  const hash = sha(text, 16);
+  // The plan's digest says which read it came from, live or the PLAN.md
+  // fallback, so a fallback can be told apart from a live plan the model has.
+  return section.key === PLAN_KEY ? `${section.source}:${hash}` : hash;
 }
 
 function sectionKey(source: string): string {
-  return source === "live_marketing_plan" || source === CACHED_PLAN_SOURCE ? PLAN_KEY : source;
+  return source === LIVE_PLAN_SOURCE || source === CACHED_PLAN_SOURCE ? PLAN_KEY : source;
 }
 
 /** Split a merged addition into its sourced blocks, in order. */
@@ -312,12 +316,13 @@ export function planSessionContext(params: {
     if (delivered[section.key] === hash) {
       continue;
     }
-    // A plan read that fell back to PLAN.md is older than the live plan the
-    // model already has, and is worded differently: not a change.
+    // A plan read that fell back to PLAN.md is older than a live plan the
+    // model already has, and is worded differently: not a change. Against an
+    // earlier fallback it is newer (the Gateway rewrites PLAN.md on a change).
     if (
       section.key === PLAN_KEY &&
       section.source === CACHED_PLAN_SOURCE &&
-      delivered[PLAN_KEY] !== undefined
+      delivered[PLAN_KEY]?.startsWith(`${LIVE_PLAN_SOURCE}:`)
     ) {
       continue;
     }
