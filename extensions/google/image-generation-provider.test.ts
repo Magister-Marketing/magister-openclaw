@@ -44,6 +44,19 @@ function installGoogleFetchMock(params?: {
 }
 
 describe("Google image-generation provider", () => {
+  it("generates with Nano Banana 3 when no model is named", async () => {
+    mockGoogleApiKeyAuth();
+    const fetchMock = installGoogleFetchMock();
+
+    const provider = buildGoogleImageGenerationProvider();
+    expect(provider.defaultModel).toBe("gemini-nano-banana-3");
+    await provider.generateImage({ provider: "google", model: "", prompt: "draw a cat", cfg: {} });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent",
+    );
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
