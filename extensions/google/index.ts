@@ -97,8 +97,12 @@ function createLazyGoogleImageGenerationProvider(): ImageGenerationProvider {
   return {
     id: "google",
     label: "Google",
-    defaultModel: "gemini-3.1-flash-image-preview",
-    models: ["gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview"],
+    defaultModel: "gemini-nano-banana-3",
+    models: [
+      "gemini-nano-banana-3",
+      "gemini-3.1-flash-image-preview",
+      "gemini-3-pro-image-preview",
+    ],
     capabilities: {
       generate: {
         maxCount: 4,
