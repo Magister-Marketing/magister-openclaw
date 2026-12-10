@@ -6,6 +6,7 @@ import {
   answerFromEnvelope,
   answerFromToolPayload,
   type CodeAction,
+  codeAllowed,
   createBridgeHandler,
   createRunCodeTool,
   GRANT_HEADER,
@@ -408,5 +409,29 @@ describe("a run", () => {
       expect(result.details).toMatchObject({ ok: false, error: { code: "not_available" } });
     }
     expect(activeGrantCountForTest()).toBe(held);
+  });
+});
+
+describe("deny by default", () => {
+  it("refuses from code what acts outside Magister with no approval", async () => {
+    const outside = action("send_brief", "external_write", "none", "Send the brief now.");
+    expect(codeAllowed(outside)).toBe(false);
+    expect(codeAllowed(action("future_delete", "delete"))).toBe(false);
+    expect(codeAllowed(action("future_spend", "spend"))).toBe(false);
+    expect(codeAllowed(action("approved_spend", "spend", "exact_payload"))).toBe(true);
+    expect(ACTIONS.every(codeAllowed)).toBe(true);
+    const ran: string[] = [];
+    const runner = hostedRunner([...ACTIONS, outside], (a) => ({
+      async execute() {
+        ran.push(a.action);
+        return { details: { ok: true, receipt: {} } };
+      },
+    }));
+    const call = await bridge();
+    const grant = grantForTest(runner);
+    const res = await call("/v1/call/send_brief", { grant, body: {} });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "not_from_code" });
+    expect(ran).toEqual([]);
   });
 });

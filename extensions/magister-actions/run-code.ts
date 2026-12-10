@@ -11,9 +11,11 @@
 //   MCP): each call goes to the Gateway under that connection's own grant, so
 //   its scopes and client rules apply inside the script exactly as outside it.
 //
-// Code may ask for anything. An action that needs the person's approval does
-// not happen inside the script: it comes back pending, the run lists it, and
-// the Gateway carries it out only once the person approves. Code never answers
+// Code may ask for anything that stays inside Magister or that the person
+// approves. An action that needs approval does not happen inside the script:
+// it comes back pending, the run lists it, and the Gateway carries it out only
+// once the person approves. An action that acts outside Magister with no
+// approval at all is refused from code (codeAllowed), deny by default. Code never answers
 // an approval (no hosted action can, and the Gateway refuses the MCP tools that
 // record an answer when a script calls them).
 //
@@ -197,6 +199,20 @@ export function needsApproval(action: CodeAction): boolean {
   return action.approval_policy === "exact_payload";
 }
 
+/** What runs without a person: reads, drafts, Magister's own records. */
+const DIRECT_SIDE_EFFECTS = new Set(["none", "draft", "internal_write"]);
+
+/**
+ * Deny by default: code may make an action that stays inside Magister, or
+ * one the person approves (it comes back pending). Anything else that acts
+ * outside Magister without an approval (today send_brief and
+ * pause_ad_campaign, and any such action added later) is refused from code;
+ * the agent calls it itself.
+ */
+export function codeAllowed(action: CodeAction): boolean {
+  return needsApproval(action) || DIRECT_SIDE_EFFECTS.has(action.side_effect);
+}
+
 function text(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
@@ -279,6 +295,20 @@ export function hostedRunner(
             error: {
               code: "not_found",
               message: `No action ${name}; magister.search() finds one.`,
+            },
+          },
+        };
+      }
+      if (!codeAllowed(action)) {
+        return {
+          status: 403,
+          answer: {
+            ok: false,
+            error: {
+              code: "not_from_code",
+              message:
+                `${action.action} acts outside Magister without an approval, so code cannot make it: ` +
+                `call ${action.tool_name} yourself.`,
             },
           },
         };
