@@ -155,6 +155,37 @@ describe("the tools socket", () => {
   });
 });
 
+describe("the call cap", () => {
+  it("admits at most four calls at once, counted before any of them awaits", async () => {
+    const call = await bridge();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let running = 0;
+    const grant = grantForTest(() => ({
+      async execute() {
+        running += 1;
+        await gate;
+        return { details: { ok: true, receipt: {}, error: null } };
+      },
+    }));
+    const pending = Array.from({ length: 6 }, () =>
+      call("/v1/call/get_marketing_plan", { grant, body: { arguments: { project_id: "p1" } } }),
+    );
+    // The two over the cap are answered while the four still wait.
+    const settled = await Promise.race([
+      Promise.all(pending.map((p) => p.then((r) => r.status))),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
+    ]);
+    expect(settled).toBeNull();
+    release();
+    const statuses = (await Promise.all(pending)).map((r) => r.status).toSorted();
+    expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
+    expect(running).toBe(4);
+  });
+});
+
 describe("a run", () => {
   it("never puts the grant on a command line", () => {
     const python = runCodeArgv({ language: "python", code: "print(1)", nodePath: "/usr/bin/node" });

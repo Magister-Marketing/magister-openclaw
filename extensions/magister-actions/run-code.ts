@@ -10,8 +10,11 @@
 // launcher reads it from its own environment and sends it to the supervisor,
 // which leaves it in an owner-only file inside the attempt for the SDK. A call through the socket is
 // made by the same action tool the agent would call itself (same Gateway
-// checks, envelope and activity log), and only for actions that need no
-// person's say-so: reads, drafts and writes inside Magister. Anything that
+// checks, envelope, activity log and per-chat availability), never one the
+// machine's tool policy denies, and only for actions that need no person's
+// say-so: reads, drafts and writes inside Magister. Tool-call hooks see the
+// run_code call, not each call inside it: the turn budget counts a run as
+// one call, which its own bounds (600 s, 200 calls, 4 at a time) cap. Anything that
 // sends, spends, deletes or asks for approval is refused, so the agent calls
 // that tool itself and the person sees the usual card.
 import { execFile } from "node:child_process";
@@ -29,6 +32,7 @@ const MAX_CODE_BYTES = 64 * 1024;
 const MAX_OUTPUT_BYTES = 32 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_CALLS_PER_RUN = 200;
+const MAX_CONCURRENT_CALLS = 4;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 600;
 /** What code may do without a person: read, draft, change Magister's own records. */
@@ -51,6 +55,9 @@ type Grant = {
   expiresAt: number;
   toolFor: (action: CodeAction) => ActionTool | null;
   calls: Array<{ action: string; ok: boolean; error_code: string | null }>;
+  /** Calls admitted so far: counted before any await, with those still running. */
+  admitted: number;
+  inFlight: number;
 };
 
 const grants = new Map<string, Grant>();
@@ -169,44 +176,60 @@ export function createBridgeHandler(actions: CodeAction[], now: () => number = D
       });
       return;
     }
-    if (grant.calls.length >= MAX_CALLS_PER_RUN) {
+    if (grant.admitted >= MAX_CALLS_PER_RUN || grant.inFlight >= MAX_CONCURRENT_CALLS) {
       send(res, 429, {
         code: "rate_limited",
-        message: `One run makes at most ${MAX_CALLS_PER_RUN} calls.`,
+        message: `One run makes at most ${MAX_CALLS_PER_RUN} calls, ${MAX_CONCURRENT_CALLS} at a time.`,
       });
       return;
     }
-    let body: unknown;
+    // Reserved before the first await, so parallel requests cannot pass the cap together.
+    grant.admitted += 1;
+    grant.inFlight += 1;
     try {
-      body = await readBody(req);
-    } catch {
-      send(res, 400, { code: "validation_error", message: "The body must be JSON, at most 1 MB." });
-      return;
-    }
-    const args =
-      body && typeof body === "object" && "arguments" in body
-        ? (body as { arguments: unknown }).arguments
-        : body;
-    if (!args || typeof args !== "object" || Array.isArray(args)) {
-      send(res, 400, { code: "validation_error", message: "The arguments must be an object." });
-      return;
-    }
-    const tool = grant.toolFor(action);
-    if (!tool) {
-      send(res, 403, {
-        code: "not_available",
-        message: `${action.action} is not available in this chat.`,
+      let body: unknown;
+      try {
+        body = await readBody(req);
+      } catch {
+        send(res, 400, {
+          code: "validation_error",
+          message: "The body must be JSON, at most 1 MB.",
+        });
+        return;
+      }
+      const args =
+        body && typeof body === "object" && "arguments" in body
+          ? (body as { arguments: unknown }).arguments
+          : body;
+      if (!args || typeof args !== "object" || Array.isArray(args)) {
+        send(res, 400, { code: "validation_error", message: "The arguments must be an object." });
+        return;
+      }
+      const tool = grant.toolFor(action);
+      if (!tool) {
+        send(res, 403, {
+          code: "not_available",
+          message: `${action.action} is not available in this chat.`,
+        });
+        return;
+      }
+      const result = await tool.execute(
+        `run-code-${randomUUID()}`,
+        args as Record<string, unknown>,
+      );
+      const envelope = (result?.details ?? {}) as {
+        ok?: boolean;
+        error?: { code?: string } | null;
+      };
+      grant.calls.push({
+        action: action.action,
+        ok: envelope.ok === true,
+        error_code: envelope.error?.code ?? null,
       });
-      return;
+      send(res, 200, envelope);
+    } finally {
+      grant.inFlight -= 1;
     }
-    const result = await tool.execute(`run-code-${randomUUID()}`, args as Record<string, unknown>);
-    const envelope = (result?.details ?? {}) as { ok?: boolean; error?: { code?: string } | null };
-    grant.calls.push({
-      action: action.action,
-      ok: envelope.ok === true,
-      error_code: envelope.error?.code ?? null,
-    });
-    send(res, 200, envelope);
   };
 }
 
@@ -353,6 +376,8 @@ export function createRunCodeTool(params: {
         expiresAt: Date.now() + (timeout + 30) * 1000,
         toolFor: params.toolFor,
         calls: [],
+        admitted: 0,
+        inFlight: 0,
       };
       grants.set(grant, record);
       try {
@@ -421,6 +446,12 @@ export function activeGrantCountForTest(): number {
 /** For tests: a grant as run_code makes one. */
 export function grantForTest(toolFor: Grant["toolFor"], ttlMs = 60_000): string {
   const grant = randomBytes(24).toString("base64url");
-  grants.set(grant, { expiresAt: Date.now() + ttlMs, toolFor, calls: [] });
+  grants.set(grant, {
+    expiresAt: Date.now() + ttlMs,
+    toolFor,
+    calls: [],
+    admitted: 0,
+    inFlight: 0,
+  });
   return grant;
 }

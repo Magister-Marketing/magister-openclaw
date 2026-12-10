@@ -1482,12 +1482,16 @@ export default definePluginEntry({
     }
     // Code the agent writes calls the same action tools, through the tools
     // socket (run-code.ts): one call can read, filter and loop over many.
+    // Never an action the machine's tool policy denies.
+    const deniedTools = new Set<string>(api.config?.tools?.deny ?? []);
     api.registerTool(
       (context) =>
         createRunCodeTool({
           context,
           toolFor: (action: CodeAction) =>
-            createContextualMagisterActionTool(api, action as ActionContract, fetch, context),
+            deniedTools.has(action.tool_name)
+              ? null
+              : createContextualMagisterActionTool(api, action as ActionContract, fetch, context),
           bridge: () =>
             process.env.MAGISTER_TOOLS_SOCKET
               ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET, contract.actions)
