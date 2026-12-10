@@ -4065,7 +4065,7 @@
           },
           "remove": {
             "default": false,
-            "description": "Stop following this advertiser.",
+            "description": "Stop following this advertiser: in `country`, or without one in every country this brand follows it in.",
             "type": "boolean"
           }
         },
@@ -7458,6 +7458,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "3b3570657e4f08298c7bff4c38f26d33947eca0c4c3f05839b6e430877fc3df3",
+  "registry_revision": "e35139584e77699d6a9515c5dc950818a70908a6ddca3b140f34f53cef058527",
   "schema_version": 1
 }
