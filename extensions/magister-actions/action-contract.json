@@ -3905,6 +3905,18 @@
             "default": "meta",
             "type": "string"
           },
+          "publisher_platform": {
+            "description": "Only Meta ads shown on this platform.",
+            "enum": [
+              "facebook",
+              "instagram",
+              "messenger",
+              "audience_network",
+              "threads",
+              "whatsapp"
+            ],
+            "type": "string"
+          },
           "query": {
             "description": "Keyword search across every advertiser (instead of advertiser/page_id).",
             "maxLength": 200,
@@ -7370,6 +7382,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "47e42aa11965c046954c32377a27c9cda733d755363e3febfc664b9cbde0b724",
+  "registry_revision": "57eafbc2c8493e7b72253017667bb20f2115ded1904df9a33985addbc86fd1da",
   "schema_version": 1
 }
