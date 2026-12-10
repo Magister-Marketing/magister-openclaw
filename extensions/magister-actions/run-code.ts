@@ -1,22 +1,30 @@
-// run_code: the agent writes a script, the brand's machine runs it in the tool
-// sandbox, and the script calls Magister's actions through a socket this host
-// serves, so one tool call can read, filter and loop over many actions.
+// Code the agent writes, run on the brand's machine. The script runs in the
+// tool sandbox and reaches Magister through a socket this host serves, so one
+// tool call can read, filter and loop over many actions; only what it prints
+// goes back to the model.
+//
+// Two kinds of run share the socket, the SDK and the limits:
+// - the hosted agent's run_code: each call is made by the same action tool the
+//   agent would call itself (same Gateway checks, envelope, activity log and
+//   per-chat availability), never one the machine's tool policy denies;
+// - an outside agent's magister_run (Claude Code, Codex, Claude, ChatGPT over
+//   MCP): each call goes to the Gateway under that connection's own grant, so
+//   its scopes and client rules apply inside the script exactly as outside it.
+//
+// Code may ask for anything. An action that needs the person's approval does
+// not happen inside the script: it comes back pending, the run lists it, and
+// the Gateway carries it out only once the person approves. Code never answers
+// an approval (no hosted action can, and the Gateway refuses the MCP tools that
+// record an answer when a script calls them).
 //
 // The machine's credentials never enter the sandbox. The supervisor binds this
-// host's socket into the model's shell (sandbox_supervisor.py
-// HOST_TOOLS_SOCKET_PATH) into a run_code run only; reaching it is not
-// authority. Each run gets a one-time grant that names the chat it came from
-// and dies when the run ends. The grant never rides on a command line: the
-// launcher reads it from its own environment and sends it to the supervisor,
-// which leaves it in an owner-only file inside the attempt for the SDK. A call through the socket is
-// made by the same action tool the agent would call itself (same Gateway
-// checks, envelope, activity log and per-chat availability), never one the
-// machine's tool policy denies, and only for actions that need no person's
-// say-so: reads, drafts and writes inside Magister. Tool-call hooks see the
-// run_code call, not each call inside it: the turn budget counts a run as
-// one call, which its own bounds (600 s, 200 calls, 4 at a time) cap. Anything that
-// sends, spends, deletes or asks for approval is refused, so the agent calls
-// that tool itself and the person sees the usual card.
+// host's socket into a run's attempt only (sandbox_supervisor.py
+// HOST_TOOLS_SOCKET_PATH); reaching it is not authority. Each run gets a
+// one-time grant that dies when the run ends; it never rides on a command line
+// (the launcher sends it to the supervisor, which leaves it in an owner-only
+// file for the SDK). Tool-call hooks see the run, not each call inside it: the
+// turn budget counts a run as one call, which its own bounds (600 s, 200 calls,
+// 4 at a time, 25 approval requests) cap.
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
@@ -33,10 +41,9 @@ const MAX_OUTPUT_BYTES = 32 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_CALLS_PER_RUN = 200;
 const MAX_CONCURRENT_CALLS = 4;
+const MAX_APPROVALS_PER_RUN = 25;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 600;
-/** What code may do without a person: read, draft, change Magister's own records. */
-export const CODE_SIDE_EFFECTS = new Set(["none", "draft", "internal_write"]);
 
 export type CodeAction = {
   action: string;
@@ -51,10 +58,37 @@ type ActionTool = {
   execute: (callId: string, params: Record<string, unknown>) => Promise<{ details?: unknown }>;
 };
 
+/** One answer as the SDK reads it, whichever backend made the call. */
+export type CallAnswer = {
+  ok: boolean;
+  result?: unknown;
+  error?: { code: string; message: string; user_action?: string | null } | null;
+  /** The action waits for the person: nothing has happened yet. */
+  approval?: {
+    operation_id: string | null;
+    approval_url: string | null;
+    message: string | null;
+  } | null;
+};
+
+/** What a run's calls reach. */
+export type Runner = {
+  call: (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ status: number; answer: CallAnswer }>;
+  search: (query: string, limit: number) => Promise<unknown[]>;
+  /** Whether a call asks the person, when the runner knows before calling. */
+  needsApproval?: (name: string) => boolean | undefined;
+};
+
 type Grant = {
   expiresAt: number;
-  toolFor: (action: CodeAction) => ActionTool | null;
+  runner: Runner;
   calls: Array<{ action: string; ok: boolean; error_code: string | null }>;
+  approvals: Array<{ action: string } & NonNullable<CallAnswer["approval"]>>;
+  /** Tools that asked for approval in this run: refused once the run has asked for its share. */
+  approvalTools: Set<string>;
   /** Calls admitted so far: counted before any await, with those still running. */
   admitted: number;
   inFlight: number;
@@ -65,9 +99,9 @@ const grants = new Map<string, Grant>();
 const TOOL_NAME_ALIASES: Record<string, string> = { bash: "exec", "apply-patch": "apply_patch" };
 
 /**
- * `tools` keys that never change which tools a web chat gets: schema
- * delivery, exec and loop settings, draft checks, and `subagents` (a subagent
- * session never gets run_code, which is offered in web chat only).
+ * `tools` keys that never change which tools a chat, a Slack thread or a
+ * workflow gets: schema delivery, exec and loop settings, draft checks, and
+ * `subagents` (whose own allow list keeps run_code from every subagent).
  */
 const NEUTRAL_TOOL_KEYS = new Set([
   "deny",
@@ -90,19 +124,37 @@ function sandboxOff(sandbox: unknown): boolean {
   return keys.length === 1 && keys[0] === "mode" && (sandbox as { mode?: unknown }).mode === "off";
 }
 
+/** A channel, group or sender tool rule anywhere under `channels`. */
+function hasChannelToolRule(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== "object" || depth > 8) {
+    return false;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "tools" || key === "toolsBySender") {
+      return true;
+    }
+    if (hasChannelToolRule(child, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The machine's tool policy as a set of denied names, read only when it is
  * plain enough to match exactly as the runtime does: a global `tools.deny` of
  * exact names and nothing else that selects tools. Fail closed: any other
  * `tools` key (an allow list, a profile, a provider or sandbox rule, one this
  * code does not know), a per-agent or default `tools`, a sandbox that is not
- * off, or a deny entry that is a glob or a `group:` returns null, and run_code
- * stays off rather than guess how the runtime would match it. The names are
- * normalized as the runtime normalizes them (lowercase, aliases).
+ * off, a channel, group or sender tool rule (Slack's per-person rules), or a
+ * deny entry that is a glob or a `group:` returns null, and run_code stays off
+ * on every surface rather than guess how the runtime would match it. The names
+ * are normalized as the runtime normalizes them (lowercase, aliases).
  */
 export function plainToolDenyList(config: unknown): Set<string> | null {
   const root = (config ?? {}) as {
     tools?: Record<string, unknown>;
+    channels?: unknown;
     agents?: {
       defaults?: { tools?: unknown; sandbox?: unknown };
       list?: Array<{ tools?: unknown; sandbox?: unknown }>;
@@ -113,6 +165,9 @@ export function plainToolDenyList(config: unknown): Set<string> | null {
     if (!NEUTRAL_TOOL_KEYS.has(key) && !(Array.isArray(value) && value.length === 0)) {
       return null;
     }
+  }
+  if (hasChannelToolRule(root.channels)) {
+    return null;
   }
   const defaults = root.agents?.defaults;
   if (defaults?.tools !== undefined || !sandboxOff(defaults?.sandbox)) {
@@ -138,8 +193,120 @@ export function plainToolDenyList(config: unknown): Set<string> | null {
   return names;
 }
 
-export function codeCallable(action: CodeAction): boolean {
-  return action.approval_policy === "none" && CODE_SIDE_EFFECTS.has(action.side_effect);
+export function needsApproval(action: CodeAction): boolean {
+  return action.approval_policy === "exact_payload";
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
+/** The hosted action envelope (`ok`, `receipt`, `error.code`) as a CallAnswer. */
+export function answerFromEnvelope(envelope: unknown): CallAnswer {
+  const env = (envelope ?? {}) as {
+    ok?: unknown;
+    operation_id?: unknown;
+    receipt?: Record<string, unknown>;
+    error?: { code?: unknown; message?: unknown; user_action?: unknown } | null;
+  };
+  if (env.ok === true) {
+    return { ok: true, result: env.receipt ?? {} };
+  }
+  if (env.error?.code === "approval_required") {
+    return {
+      ok: false,
+      approval: {
+        operation_id: text(env.operation_id),
+        approval_url: text(env.receipt?.approval_url),
+        message: text(env.error.message),
+      },
+    };
+  }
+  return {
+    ok: false,
+    error: {
+      code: text(env.error?.code) ?? "upstream_failed",
+      message: text(env.error?.message) ?? "The action failed.",
+      user_action: text(env.error?.user_action),
+    },
+  };
+}
+
+/** An MCP tool's payload (data, or `{error, message}`) as a CallAnswer. */
+export function answerFromToolPayload(payload: unknown): CallAnswer {
+  const body = (payload ?? {}) as Record<string, unknown>;
+  if (typeof body.error === "string") {
+    if (body.error === "needs_approval") {
+      return {
+        ok: false,
+        approval: {
+          operation_id: text(body.operation_id),
+          approval_url: text(body.approval_url),
+          message: text(body.message),
+        },
+      };
+    }
+    return {
+      ok: false,
+      error: {
+        code: body.error,
+        message: text(body.message) ?? "The tool failed.",
+        user_action: text(body.user_action),
+      },
+    };
+  }
+  return { ok: true, result: payload };
+}
+
+/** The hosted agent's run: calls made by the machine's own action tools. */
+export function hostedRunner(
+  actions: CodeAction[],
+  toolFor: (action: CodeAction) => ActionTool | null,
+): Runner {
+  const byName = new Map<string, CodeAction>();
+  for (const action of actions) {
+    byName.set(action.action, action);
+    byName.set(action.tool_name, action);
+  }
+  return {
+    async call(name, args) {
+      const action = byName.get(name);
+      if (!action) {
+        return {
+          status: 404,
+          answer: {
+            ok: false,
+            error: {
+              code: "not_found",
+              message: `No action ${name}; magister.search() finds one.`,
+            },
+          },
+        };
+      }
+      const tool = toolFor(action);
+      if (!tool) {
+        return {
+          status: 403,
+          answer: {
+            ok: false,
+            error: {
+              code: "not_available",
+              message: `${action.action} is not available in this chat.`,
+            },
+          },
+        };
+      }
+      const result = await tool.execute(`run-code-${randomUUID()}`, args);
+      return { status: 200, answer: answerFromEnvelope(result?.details) };
+    },
+    async search(query, limit) {
+      return searchActions(actions, query, limit);
+    },
+    needsApproval(name) {
+      const action = byName.get(name);
+      return action ? needsApproval(action) : undefined;
+    },
+  };
 }
 
 function words(text: string): string[] {
@@ -165,7 +332,7 @@ export function searchActions(actions: CodeAction[], query: string, limit: numbe
     .map(({ action }) => ({
       name: action.action,
       side_effect: action.side_effect,
-      callable_from_code: codeCallable(action),
+      needs_approval: needsApproval(action),
       summary: action.description.split(/(?<=\.)\s/)[0],
       parameters: action.input_schema,
     }));
@@ -205,26 +372,23 @@ function readBody(req: http.IncomingMessage): Promise<unknown> {
 }
 
 /** The host side of the socket: answers a run's calls, refuses everything else. */
-export function createBridgeHandler(actions: CodeAction[], now: () => number = Date.now) {
-  const byName = new Map<string, CodeAction>();
-  for (const action of actions) {
-    byName.set(action.action, action);
-    byName.set(action.tool_name, action);
-  }
+export function createBridgeHandler(now: () => number = Date.now) {
   return async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const token = req.headers[GRANT_HEADER];
     const grant = typeof token === "string" ? grants.get(token) : undefined;
     if (!grant || grant.expiresAt <= now()) {
       send(res, 401, {
         code: "not_authorized",
-        message: "Only code started by run_code can call Magister.",
+        message: "Only code started by a Magister run can call Magister.",
       });
       return;
     }
     const url = new URL(req.url ?? "/", "http://magister");
     if (req.method === "GET" && url.pathname === "/v1/search") {
       const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
-      send(res, 200, { actions: searchActions(actions, url.searchParams.get("q") ?? "", limit) });
+      send(res, 200, {
+        actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
+      });
       return;
     }
     const match = /^\/v1\/call\/([A-Za-z0-9_]{1,80})$/.exec(url.pathname);
@@ -235,27 +399,19 @@ export function createBridgeHandler(actions: CodeAction[], now: () => number = D
       });
       return;
     }
-    const action = byName.get(match[1]);
-    if (!action) {
-      send(res, 404, {
-        code: "not_found",
-        message: `No action ${match[1]}; magister.search() finds one.`,
-      });
-      return;
-    }
-    if (!codeCallable(action)) {
-      send(res, 403, {
-        code: "not_from_code",
-        message:
-          `${action.action} needs the person's say-so (${action.side_effect}), so code cannot make it: ` +
-          `finish the script, then call ${action.tool_name} yourself.`,
-      });
-      return;
-    }
+    const name = match[1];
     if (grant.admitted >= MAX_CALLS_PER_RUN || grant.inFlight >= MAX_CONCURRENT_CALLS) {
       send(res, 429, {
         code: "rate_limited",
         message: `One run makes at most ${MAX_CALLS_PER_RUN} calls, ${MAX_CONCURRENT_CALLS} at a time.`,
+      });
+      return;
+    }
+    const asks = grant.runner.needsApproval?.(name) ?? grant.approvalTools.has(name);
+    if (asks && grant.approvals.length >= MAX_APPROVALS_PER_RUN) {
+      send(res, 429, {
+        code: "rate_limited",
+        message: `One run asks the person for at most ${MAX_APPROVALS_PER_RUN} approvals.`,
       });
       return;
     }
@@ -281,28 +437,21 @@ export function createBridgeHandler(actions: CodeAction[], now: () => number = D
         send(res, 400, { code: "validation_error", message: "The arguments must be an object." });
         return;
       }
-      const tool = grant.toolFor(action);
-      if (!tool) {
-        send(res, 403, {
-          code: "not_available",
-          message: `${action.action} is not available in this chat.`,
+      const { status, answer } = await grant.runner.call(name, args as Record<string, unknown>);
+      if (status === 200) {
+        if (answer.approval) {
+          grant.approvalTools.add(name);
+          grant.approvals.push({ action: name, ...answer.approval });
+        }
+        grant.calls.push({
+          action: name,
+          ok: answer.ok,
+          error_code: answer.approval ? "approval_required" : (answer.error?.code ?? null),
         });
+        send(res, 200, answer);
         return;
       }
-      const result = await tool.execute(
-        `run-code-${randomUUID()}`,
-        args as Record<string, unknown>,
-      );
-      const envelope = (result?.details ?? {}) as {
-        ok?: boolean;
-        error?: { code?: string } | null;
-      };
-      grant.calls.push({
-        action: action.action,
-        ok: envelope.ok === true,
-        error_code: envelope.error?.code ?? null,
-      });
-      send(res, 200, envelope);
+      send(res, status, answer.error ?? { code: "upstream_failed", message: "The call failed." });
     } finally {
       grant.inFlight -= 1;
     }
@@ -317,11 +466,11 @@ let bridge: Promise<boolean> | null = null;
  * OpenClaw commands on the machine load this plugin too, and must not take
  * the socket). Resolves false when it cannot listen; a later run tries again.
  */
-export function ensureToolsBridge(socketPath: string, actions: CodeAction[]): Promise<boolean> {
+export function ensureToolsBridge(socketPath: string): Promise<boolean> {
   if (bridge) {
     return bridge;
   }
-  const handler = createBridgeHandler(actions);
+  const handler = createBridgeHandler();
   const started = new Promise<boolean>((resolve) => {
     try {
       if (existsSync(socketPath)) {
@@ -401,9 +550,123 @@ function tail(text: string): string {
         raw.subarray(raw.length - MAX_OUTPUT_BYTES).toString("utf8");
 }
 
+export type RunResult = {
+  ok: boolean;
+  exit_code?: number | null;
+  timed_out?: boolean;
+  stdout?: string;
+  stderr?: string;
+  calls?: Grant["calls"];
+  approvals_pending?: Grant["approvals"];
+  note?: string;
+  error?: { code: string; message: string };
+};
+
+const APPROVALS_NOTE =
+  "Nothing in approvals_pending has happened: each waits for the person. Tell them what is " +
+  "waiting and where to approve it; Magister carries out each one they approve.";
+
+/** Run one script in the sandbox with a fresh grant over `runner`. */
+export async function runScript(params: {
+  launcher: string;
+  workspace: string;
+  runner: Runner;
+  language: "python" | "node";
+  code: string;
+  timeoutSeconds?: number;
+}): Promise<RunResult> {
+  if (Buffer.byteLength(params.code, "utf8") > MAX_CODE_BYTES) {
+    return { ok: false, error: { code: "validation_error", message: "The code is over 64 KB." } };
+  }
+  const timeout = Math.min(params.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS);
+  const grant = randomBytes(24).toString("base64url");
+  const record: Grant = {
+    expiresAt: Date.now() + (timeout + 30) * 1000,
+    runner: params.runner,
+    calls: [],
+    approvals: [],
+    approvalTools: new Set(),
+    admitted: 0,
+    inFlight: 0,
+  };
+  grants.set(grant, record);
+  try {
+    const argv = runCodeArgv({
+      language: params.language,
+      code: params.code,
+      nodePath: process.execPath,
+    });
+    const outcome = await new Promise<{
+      exit: number | null;
+      stdout: string;
+      stderr: string;
+      killed: boolean;
+    }>((resolve) => {
+      execFile(
+        params.launcher,
+        launcherArgs({
+          workspace: params.workspace,
+          attempt: `run-code-${randomUUID()}`,
+          timeout,
+          argv,
+        }),
+        {
+          // The launcher's own environment: the grant reaches the
+          // supervisor in the request, never on a command line.
+          env: {
+            PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+            MAGISTER_RUN_GRANT: grant,
+          },
+          encoding: "utf8",
+          maxBuffer: 8 * MAX_OUTPUT_BYTES,
+          timeout: (timeout + 15) * 1000,
+          killSignal: "SIGKILL",
+        },
+        (error, stdout, stderr) => {
+          const code =
+            error && typeof (error as { code?: unknown }).code === "number"
+              ? (error as { code: number }).code
+              : error
+                ? null
+                : 0;
+          resolve({
+            exit: code,
+            stdout: stdout ?? "",
+            stderr: stderr ?? "",
+            killed: Boolean(error?.killed),
+          });
+        },
+      );
+    });
+    return {
+      ok: outcome.exit === 0,
+      exit_code: outcome.exit,
+      timed_out: outcome.killed,
+      stdout: tail(outcome.stdout),
+      stderr: tail(outcome.stderr),
+      calls: record.calls,
+      approvals_pending: record.approvals,
+      ...(record.approvals.length ? { note: APPROVALS_NOTE } : {}),
+    };
+  } finally {
+    grants.delete(grant);
+  }
+}
+
+const RUN_DESCRIPTION =
+  "Run a Python or Node script on the brand's machine that calls Magister's actions in a loop, " +
+  "instead of one tool call per item: `magister.call(action, **args)` (Node: " +
+  "`await magister.call(action, {...})`) returns the action's result, `magister.search(words)` " +
+  "lists matching actions with their parameters. Print what you need; stdout comes back. " +
+  "Use it for work over many items (every blocked task, all drafts) or to filter a large " +
+  "result. An action that sends, spends, deletes or needs approval is not done by the " +
+  "script: it returns {'approval_state': 'pending'} and the run lists it under " +
+  "approvals_pending for the person to approve. No network, no secrets; the workspace is " +
+  "read-only.";
+
 export function createRunCodeTool(params: {
   context: OpenClawPluginToolContext;
-  toolFor: (action: CodeAction) => ActionTool | null;
+  runner: Runner;
   /** Serve (or find) the bridge; false when this machine has none. */
   bridge: () => Promise<boolean>;
   /** False when the machine's tool policy is not one run_code can honour exactly. */
@@ -413,15 +676,7 @@ export function createRunCodeTool(params: {
   return {
     name: RUN_CODE_TOOL_NAME,
     label: "Run code",
-    description:
-      "Run a Python or Node script on the brand's machine that calls Magister's actions in a loop, " +
-      "instead of one tool call per item: `magister.call(action, **args)` (Node: " +
-      "`await magister.call(action, {...})`) returns the action's result, `magister.search(words)` " +
-      "lists matching actions with their parameters. Print what you need; stdout comes back. " +
-      "Use it for work over many items (every blocked task, all drafts) or to filter a large " +
-      "result. Reads, drafts and changes to Magister's own records only: an action that sends, " +
-      "spends, deletes or asks for approval is refused, so call that tool yourself. No network, " +
-      "no secrets; the workspace is read-only.",
+    description: RUN_DESCRIPTION,
     parameters: Type.Object({
       language: Type.Union([Type.Literal("python"), Type.Literal("node")]),
       code: Type.String({ minLength: 1, maxLength: MAX_CODE_BYTES }),
@@ -444,79 +699,16 @@ export function createRunCodeTool(params: {
           error: { code: "not_available", message: "run_code is not available on this machine." },
         });
       }
-      if (Buffer.byteLength(args.code, "utf8") > MAX_CODE_BYTES) {
-        return jsonResult({
-          ok: false,
-          error: { code: "validation_error", message: "The code is over 64 KB." },
-        });
-      }
-      const timeout = Math.min(
-        args.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS,
-        MAX_TIMEOUT_SECONDS,
-      );
-      const grant = randomBytes(24).toString("base64url");
-      const record: Grant = {
-        expiresAt: Date.now() + (timeout + 30) * 1000,
-        toolFor: params.toolFor,
-        calls: [],
-        admitted: 0,
-        inFlight: 0,
-      };
-      grants.set(grant, record);
-      try {
-        const argv = runCodeArgv({
+      return jsonResult(
+        await runScript({
+          launcher,
+          workspace,
+          runner: params.runner,
           language: args.language,
           code: args.code,
-          nodePath: process.execPath,
-        });
-        const outcome = await new Promise<{
-          exit: number | null;
-          stdout: string;
-          stderr: string;
-          killed: boolean;
-        }>((resolve) => {
-          execFile(
-            launcher,
-            launcherArgs({ workspace, attempt: `run-code-${randomUUID()}`, timeout, argv }),
-            {
-              // The launcher's own environment: the grant reaches the
-              // supervisor in the request, never on a command line.
-              env: {
-                PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-                MAGISTER_RUN_GRANT: grant,
-              },
-              encoding: "utf8",
-              maxBuffer: 8 * MAX_OUTPUT_BYTES,
-              timeout: (timeout + 15) * 1000,
-              killSignal: "SIGKILL",
-            },
-            (error, stdout, stderr) => {
-              const code =
-                error && typeof (error as { code?: unknown }).code === "number"
-                  ? (error as { code: number }).code
-                  : error
-                    ? null
-                    : 0;
-              resolve({
-                exit: code,
-                stdout: stdout ?? "",
-                stderr: stderr ?? "",
-                killed: Boolean(error?.killed),
-              });
-            },
-          );
-        });
-        return jsonResult({
-          ok: outcome.exit === 0,
-          exit_code: outcome.exit,
-          timed_out: outcome.killed,
-          stdout: tail(outcome.stdout),
-          stderr: tail(outcome.stderr),
-          calls: record.calls,
-        });
-      } finally {
-        grants.delete(grant);
-      }
+          timeoutSeconds: args.timeout_seconds,
+        }),
+      );
     },
   };
 }
@@ -526,15 +718,22 @@ export function activeGrantCountForTest(): number {
   return grants.size;
 }
 
-/** For tests: a grant as run_code makes one. */
-export function grantForTest(toolFor: Grant["toolFor"], ttlMs = 60_000): string {
+/** For tests: a grant as a run makes one. */
+export function grantForTest(runner: Runner, ttlMs = 60_000): string {
   const grant = randomBytes(24).toString("base64url");
   grants.set(grant, {
     expiresAt: Date.now() + ttlMs,
-    toolFor,
+    runner,
     calls: [],
+    approvals: [],
+    approvalTools: new Set(),
     admitted: 0,
     inFlight: 0,
   });
   return grant;
+}
+
+/** For tests: what a run has recorded so far. */
+export function grantRecordForTest(grant: string) {
+  return grants.get(grant);
 }

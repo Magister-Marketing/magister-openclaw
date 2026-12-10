@@ -3,15 +3,20 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   activeGrantCountForTest,
-  grantForTest,
+  answerFromEnvelope,
+  answerFromToolPayload,
   type CodeAction,
-  codeCallable,
   createBridgeHandler,
   createRunCodeTool,
   GRANT_HEADER,
+  grantForTest,
+  grantRecordForTest,
+  hostedRunner,
   launcherArgs,
+  needsApproval,
   plainToolDenyList,
   runCodeArgv,
+  type Runner,
   searchActions,
 } from "./run-code.js";
 
@@ -35,8 +40,15 @@ const ACTIONS = [
   ),
   action("add_plan_item_note", "internal_write", "none", "Add a note to a plan item."),
   action("send_email", "external_write", "exact_payload", "Send an email."),
-  action("create_ad_campaign", "spend", "exact_payload", "Create an ad campaign."),
+  action("create_ad_campaign", "draft", "none", "Create a paused ad campaign."),
 ];
+
+const PENDING = {
+  ok: false,
+  operation_id: "op-1",
+  receipt: { approval_url: "https://magister.test/approve/op-1", approval_state: "pending" },
+  error: { code: "approval_required", message: "Approve the exact email." },
+};
 
 const servers: http.Server[] = [];
 afterEach(() => {
@@ -46,14 +58,14 @@ afterEach(() => {
 });
 
 async function bridge(now?: () => number) {
-  const handler = createBridgeHandler(ACTIONS, now);
+  const handler = createBridgeHandler(now);
   const server = http.createServer((req, res) => void handler(req, res));
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
-  return (path: string, init: { grant?: string; body?: unknown; method?: string } = {}) =>
+  return (path: string, init: { grant?: string; body?: unknown } = {}) =>
     fetch(`http://127.0.0.1:${port}${path}`, {
-      method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+      method: init.body === undefined ? "GET" : "POST",
       headers: {
         "content-type": "application/json",
         ...(init.grant ? { [GRANT_HEADER]: init.grant } : {}),
@@ -62,38 +74,69 @@ async function bridge(now?: () => number) {
     });
 }
 
-function recordingTool(envelope: unknown = { ok: true, receipt: { items: [] }, error: null }) {
+/** A hosted runner whose action tools record their calls and answer `envelopes[name]`. */
+function recording(envelopes: Record<string, unknown> = {}) {
   const calls: Array<{ action: string; params: Record<string, unknown> }> = [];
-  return {
-    calls,
-    toolFor: (a: CodeAction) => ({
-      async execute(_id: string, params: Record<string, unknown>) {
-        calls.push({ action: a.action, params });
-        return { details: envelope };
-      },
-    }),
-  };
+  const runner = hostedRunner(ACTIONS, (a) => ({
+    async execute(_id: string, params: Record<string, unknown>) {
+      calls.push({ action: a.action, params });
+      return { details: envelopes[a.action] ?? { ok: true, receipt: { items: [] }, error: null } };
+    },
+  }));
+  return { calls, runner };
 }
 
-describe("which actions code may make", () => {
-  it("allows reads, drafts and Magister's own writes, never what needs the person", () => {
-    expect(ACTIONS.filter(codeCallable).map((a) => a.action)).toEqual([
-      "get_marketing_plan",
-      "add_plan_item_note",
-    ]);
-    expect(codeCallable(action("draft_post", "draft"))).toBe(true);
-    expect(codeCallable(action("approved_write", "internal_write", "exact_payload"))).toBe(false);
-    expect(codeCallable(action("remove_file", "delete"))).toBe(false);
+describe("one answer shape for every backend", () => {
+  it("reads the machine's action envelope", () => {
+    expect(answerFromEnvelope({ ok: true, receipt: { items: [1] } })).toEqual({
+      ok: true,
+      result: { items: [1] },
+    });
+    expect(answerFromEnvelope(PENDING)).toEqual({
+      ok: false,
+      approval: {
+        operation_id: "op-1",
+        approval_url: "https://magister.test/approve/op-1",
+        message: "Approve the exact email.",
+      },
+    });
+    expect(
+      answerFromEnvelope({ ok: false, error: { code: "validation_error", message: "bad" } }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "validation_error", message: "bad" },
+    });
   });
 
-  it("ranks the actions a query names, name words first", () => {
+  it("reads an MCP tool's payload the same way", () => {
+    expect(answerFromToolPayload({ items: [1] })).toEqual({ ok: true, result: { items: [1] } });
+    expect(
+      answerFromToolPayload({
+        error: "needs_approval",
+        message: "Approve it.",
+        operation_id: "op-2",
+        approval_url: "u",
+      }),
+    ).toEqual({
+      ok: false,
+      approval: { operation_id: "op-2", approval_url: "u", message: "Approve it." },
+    });
+    expect(
+      answerFromToolPayload({ error: "limit_reached", message: "Out of credits." }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "limit_reached", message: "Out of credits." },
+    });
+  });
+
+  it("knows which hosted actions ask the person, and ranks a search", () => {
+    expect(ACTIONS.filter(needsApproval).map((a) => a.action)).toEqual(["send_email"]);
     const hits = searchActions(ACTIONS, "plan note", 5);
     expect(hits.map((h) => h.name)).toEqual(["add_plan_item_note", "get_marketing_plan"]);
-    expect(hits[0]).toMatchObject({ side_effect: "internal_write", callable_from_code: true });
-    expect(hits[0].summary).toBe("Add a note to a plan item.");
+    expect(hits[0]).toMatchObject({ side_effect: "internal_write", needs_approval: false });
     expect(searchActions(ACTIONS, "email", 5)[0]).toMatchObject({
       name: "send_email",
-      callable_from_code: false,
+      needs_approval: true,
     });
   });
 });
@@ -105,48 +148,97 @@ describe("the tools socket", () => {
     expect((await call("/v1/search?q=plan", { grant: "made-up" })).status).toBe(401);
     let clock = 0;
     const later = await bridge(() => clock);
-    const grant = grantForTest(recordingTool().toolFor, 1_000);
+    const grant = grantForTest(recording().runner, 1_000);
     clock = Date.now() + 2_000;
     expect((await later("/v1/search?q=plan", { grant })).status).toBe(401);
   });
 
-  it("runs an allowed action through the agent's own tool and records it", async () => {
+  it("runs an action through the agent's own tool and records it", async () => {
     const call = await bridge();
-    const tool = recordingTool({ ok: true, receipt: { items: [{ id: "a" }] }, error: null });
-    const grant = grantForTest(tool.toolFor);
+    const { calls, runner } = recording({
+      get_marketing_plan: { ok: true, receipt: { items: [{ id: "a" }] } },
+    });
+    const grant = grantForTest(runner);
     const res = await call("/v1/call/get_marketing_plan", {
       grant,
       body: { arguments: { project_id: "p1" } },
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, receipt: { items: [{ id: "a" }] } });
-    expect(tool.calls).toEqual([{ action: "get_marketing_plan", params: { project_id: "p1" } }]);
-    // The tool name works too, and bare arguments are accepted.
+    expect(await res.json()).toEqual({ ok: true, result: { items: [{ id: "a" }] } });
     await call("/v1/call/magister_add_plan_item_note", {
       grant,
       body: { project_id: "p1", note: "x" },
     });
-    expect(tool.calls[1]).toEqual({
-      action: "add_plan_item_note",
-      params: { project_id: "p1", note: "x" },
-    });
+    expect(calls).toEqual([
+      { action: "get_marketing_plan", params: { project_id: "p1" } },
+      { action: "add_plan_item_note", params: { project_id: "p1", note: "x" } },
+    ]);
   });
 
-  it("refuses what needs the person, so the agent calls that tool itself", async () => {
+  it("turns an action that needs approval into a pending request the run lists", async () => {
     const call = await bridge();
-    const tool = recordingTool();
-    const grant = grantForTest(tool.toolFor);
-    for (const name of ["send_email", "create_ad_campaign"]) {
-      const res = await call(`/v1/call/${name}`, { grant, body: { arguments: {} } });
-      expect(res.status).toBe(403);
-      expect(await res.json()).toMatchObject({ code: "not_from_code" });
+    const { calls, runner } = recording({ send_email: PENDING });
+    const grant = grantForTest(runner);
+    const res = await call("/v1/call/send_email", {
+      grant,
+      body: { arguments: { to: "a@b.test" } },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: false, approval: { operation_id: "op-1" } });
+    expect(calls).toEqual([{ action: "send_email", params: { to: "a@b.test" } }]);
+    expect(grantRecordForTest(grant)?.approvals).toEqual([
+      {
+        action: "send_email",
+        operation_id: "op-1",
+        approval_url: "https://magister.test/approve/op-1",
+        message: "Approve the exact email.",
+      },
+    ]);
+  });
+
+  it("asks the person for at most 25 approvals in one run", async () => {
+    const call = await bridge();
+    const { calls, runner } = recording({ send_email: PENDING });
+    const grant = grantForTest(runner);
+    for (let i = 0; i < 25; i += 1) {
+      expect((await call("/v1/call/send_email", { grant, body: {} })).status).toBe(200);
     }
-    expect(tool.calls).toEqual([]);
+    expect((await call("/v1/call/send_email", { grant, body: {} })).status).toBe(429);
+    expect(calls).toHaveLength(25);
+    // Calls that ask nobody still run.
+    expect((await call("/v1/call/get_marketing_plan", { grant, body: {} })).status).toBe(200);
+  });
+
+  it("caps an unknown backend's approvals by the tools that asked", async () => {
+    const call = await bridge();
+    let asked = 0;
+    const runner: Runner = {
+      async call(name) {
+        asked += 1;
+        return name === "send_email"
+          ? {
+              status: 200,
+              answer: {
+                ok: false,
+                approval: { operation_id: "x", approval_url: null, message: null },
+              },
+            }
+          : { status: 200, answer: { ok: true, result: {} } };
+      },
+      async search() {
+        return [];
+      },
+    };
+    const grant = grantForTest(runner);
+    for (let i = 0; i < 26; i += 1) {
+      await call("/v1/call/send_email", { grant, body: {} });
+    }
+    expect(asked).toBe(25);
   });
 
   it("names unknown actions and bad bodies", async () => {
     const call = await bridge();
-    const grant = grantForTest(recordingTool().toolFor);
+    const grant = grantForTest(recording().runner);
     expect((await call("/v1/call/no_such_action", { grant, body: {} })).status).toBe(404);
     expect((await call("/v1/call/../etc", { grant, body: {} })).status).toBe(404);
     expect(
@@ -154,11 +246,19 @@ describe("the tools socket", () => {
     ).toBe(400);
     expect((await call("/v1/search?q=plan", { grant })).status).toBe(200);
   });
+
+  it("refuses an action not available to this chat", async () => {
+    const call = await bridge();
+    const grant = grantForTest(hostedRunner(ACTIONS, () => null));
+    const res = await call("/v1/call/get_marketing_plan", { grant, body: {} });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "not_available" });
+  });
 });
 
 describe("the machine's tool policy", () => {
-  it("reads the machine's real policy as plain", () => {
-    // openclaw-image/default-config/openclaw.json, as entrypoint.sh leaves it.
+  it("reads the machine's real policy as plain, Slack included", () => {
+    // openclaw-image/default-config/openclaw.json and entrypoint.sh's Slack channel.
     const machine = {
       tools: {
         deny: ["cron", "nodes", "canvas", "gateway"],
@@ -167,6 +267,15 @@ describe("the machine's tool policy", () => {
         loopDetection: {},
         draftVerification: {},
         subagents: { tools: { allow: ["read"] } },
+      },
+      channels: {
+        slack: {
+          enabled: true,
+          mode: "http",
+          dmPolicy: "open",
+          allowFrom: ["*"],
+          groupPolicy: "open",
+        },
       },
       agents: {
         defaults: { sandbox: { mode: "off" }, subagents: {} },
@@ -177,12 +286,8 @@ describe("the machine's tool policy", () => {
   });
 
   it("reads a plain deny list as the runtime matches it", () => {
-    const machine = {
-      tools: { deny: ["cron", "nodes", "canvas", "gateway", "Magister_Send_Email", "bash"] },
-    };
-    expect(plainToolDenyList(machine)).toEqual(
-      new Set(["cron", "nodes", "canvas", "gateway", "magister_send_email", "exec"]),
-    );
+    const config = { tools: { deny: ["cron", "Magister_Send_Email", "bash"] } };
+    expect(plainToolDenyList(config)).toEqual(new Set(["cron", "magister_send_email", "exec"]));
     expect(plainToolDenyList({})).toEqual(new Set());
     expect(plainToolDenyList({ tools: { allow: [] } })).toEqual(new Set());
   });
@@ -196,13 +301,14 @@ describe("the machine's tool policy", () => {
       { tools: { profile: "minimal" } },
       { tools: { byProvider: {} } },
       { tools: { deny: "cron" } },
-      { agents: { list: [{ id: "marketing", tools: { deny: ["x"] } }] } },
       { tools: { sandbox: { tools: { deny: ["x"] } } } },
       { tools: { somethingNew: {} } },
+      { agents: { list: [{ id: "marketing", tools: { deny: ["x"] } }] } },
       { agents: { defaults: { tools: { deny: ["x"] } } } },
       { agents: { defaults: { sandbox: { mode: "all" } } } },
-      { agents: { defaults: { sandbox: { mode: "off", tools: { deny: ["x"] } } } } },
       { agents: { list: [{ id: "marketing", sandbox: { mode: "non-main" } }] } },
+      { channels: { slack: { groups: { C1: { tools: { deny: ["x"] } } } } } },
+      { channels: { slack: { groups: { C1: { toolsBySender: { U1: { deny: ["x"] } } } } } } },
     ]) {
       expect(plainToolDenyList(config)).toBeNull();
     }
@@ -217,17 +323,19 @@ describe("the call cap", () => {
       release = resolve;
     });
     let running = 0;
-    const grant = grantForTest(() => ({
-      async execute() {
+    const grant = grantForTest({
+      async call() {
         running += 1;
         await gate;
-        return { details: { ok: true, receipt: {}, error: null } };
+        return { status: 200, answer: { ok: true, result: {} } };
       },
-    }));
+      async search() {
+        return [];
+      },
+    });
     const pending = Array.from({ length: 6 }, () =>
       call("/v1/call/get_marketing_plan", { grant, body: { arguments: { project_id: "p1" } } }),
     );
-    // The two over the cap are answered while the four still wait.
     const settled = await Promise.race([
       Promise.all(pending.map((p) => p.then((r) => r.status))),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
@@ -279,14 +387,20 @@ describe("a run", () => {
     expect(args.slice(9)).toEqual(["--", ...python]);
   });
 
-  it("is unavailable without the sandbox or the bridge, and holds no grant afterwards", async () => {
-    const base = { context: { workspaceDir: "/w" }, toolFor: recordingTool().toolFor };
+  it("is unavailable without the sandbox, the bridge or a plain policy, and holds no grant afterwards", async () => {
+    const base = { context: { workspaceDir: "/w" }, runner: recording().runner };
     const held = activeGrantCountForTest();
     for (const tool of [
       createRunCodeTool({ ...base, bridge: async () => true, launcher: "/bin/sh" }),
       createRunCodeTool({
         ...base,
         bridge: async () => false,
+        launcher: "/usr/local/bin/magister-tool-sandbox",
+      }),
+      createRunCodeTool({
+        ...base,
+        bridge: async () => true,
+        policyPlain: () => false,
         launcher: "/usr/local/bin/magister-tool-sandbox",
       }),
     ]) {

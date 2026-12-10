@@ -38,6 +38,7 @@ import {
   type CodeAction,
   createRunCodeTool,
   ensureToolsBridge,
+  hostedRunner,
   plainToolDenyList,
   RUN_CODE_TOOL_NAME,
 } from "./run-code.js";
@@ -1059,11 +1060,22 @@ export async function holdForApprovalDecision(options: {
 const MAGISTER_APPROVAL_GUIDANCE =
   '## Magister action permissions\nFor tools marked "Exact-action permission": If the result says user permission is pending, briefly tell the user permission is needed and end this turn — when the runtime holds this call open, the decision returns as this call\'s result; treat it as the action\'s outcome, and never re-request a denied action or pursue its outcome through another tool. When receipt.approval_presentation is "inline_web", a trusted server-owned card is already in the conversation: do not print receipt.approval_url, emit another permission UI, ask for a synthetic confirmation message, or poll in this turn. When receipt.approval_presentation is "slack_card_scheduled", the trusted server-owned card is already being delivered to the originating Slack thread: give one normal final reply, never call message(action=send) or a Slack/proxy tool just to acknowledge it, and end this turn. When receipt.approval_presentation is "link_only", show receipt.approval_url once and do not render a synthetic Approve button. When receipt.permission_continuation is "automatic", Magister will resume this same session after the decision; when it is "manual", tell the user to return after deciding.';
 
+export type ActionToolOptions = {
+  /**
+   * false: an approval-gated call returns its pending approval at once
+   * instead of holding the call open until the person decides (run_code: a
+   * script cannot wait hours). The Gateway carries the action out when the
+   * person approves and resumes the chat, as it does after a restart.
+   */
+  holdForApproval?: boolean;
+};
+
 export function createMagisterActionTool(
   api: OpenClawPluginApi,
   action: ActionContract,
   fetchImpl: FetchLike = fetch,
   context: OpenClawPluginToolContext = {},
+  options: ActionToolOptions = {},
 ) {
   return {
     name: action.tool_name,
@@ -1256,7 +1268,7 @@ export function createMagisterActionTool(
             }),
           );
         }
-        if (action.approval_policy === "exact_payload") {
+        if (action.approval_policy === "exact_payload" && options.holdForApproval !== false) {
           // A held tool does not produce its ordinary result event until the
           // human decides, but web chat needs the trusted approval card while
           // the tool is still waiting. Publish the already-validated pending
@@ -1384,11 +1396,12 @@ export function createContextualMagisterActionTool(
   action: ActionContract,
   fetchImpl: FetchLike = fetch,
   context: OpenClawPluginToolContext = {},
+  options: ActionToolOptions = {},
 ) {
   if (!actionAvailableInContext(action, context)) {
     return null;
   }
-  return createMagisterActionTool(api, action, fetchImpl, context);
+  return createMagisterActionTool(api, action, fetchImpl, context, options);
 }
 
 export const magisterStandaloneToolNames = [
@@ -1482,28 +1495,27 @@ export default definePluginEntry({
       );
     }
     // Code the agent writes calls the same action tools, through the tools
-    // socket (run-code.ts): one call can read, filter and loop over many.
-    // Offered in the person's web chat only (never a Slack channel, whose
-    // sender rules a plugin cannot read, a workflow or a subagent), and only
-    // while the machine's tool policy is plain names it can honour exactly:
-    // read from the current config on every call, never an action it denies.
+    // socket (run-code.ts): one call can read, filter and loop over many. The
+    // same on every surface (web chat, Slack, workflows); a subagent's own
+    // allow list leaves it out. Only while the machine's tool policy is plain
+    // names it can honour exactly, read from the current config on every call,
+    // and never an action that policy denies.
     api.registerTool(
       (context) => {
-        if (!WEBCHAT_SESSION_RE.test(context.sessionKey ?? "")) {
-          return null;
-        }
         return createRunCodeTool({
           context,
-          toolFor: (action: CodeAction) => {
+          runner: hostedRunner(contract.actions, (action: CodeAction) => {
             const denied = plainToolDenyList(api.config);
             return !denied || denied.has(action.tool_name.toLowerCase())
               ? null
-              : createContextualMagisterActionTool(api, action as ActionContract, fetch, context);
-          },
+              : createContextualMagisterActionTool(api, action as ActionContract, fetch, context, {
+                  holdForApproval: false,
+                });
+          }),
           policyPlain: () => plainToolDenyList(api.config) !== null,
           bridge: () =>
             process.env.MAGISTER_TOOLS_SOCKET
-              ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET, contract.actions)
+              ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET)
               : Promise.resolve(false),
         });
       },
