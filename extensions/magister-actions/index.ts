@@ -41,6 +41,7 @@ import {
   hostedRunner,
   plainToolDenyList,
   RUN_CODE_TOOL_NAME,
+  type StepsRequest,
 } from "./run-code.js";
 
 const DEFAULT_ENDPOINT = "http://magister-gateway.internal:8081/api/agent/actions";
@@ -1062,13 +1063,110 @@ const MAGISTER_APPROVAL_GUIDANCE =
 
 export type ActionToolOptions = {
   /**
-   * false: an approval-gated call returns its pending approval at once
-   * instead of holding the call open until the person decides (run_code: a
-   * script cannot wait hours). The Gateway carries the action out when the
-   * person approves and resumes the chat, as it does after a restart.
+   * A script's call (run_code). It is marked for the Gateway, which then
+   * queues a call that would ask a person instead of asking for it alone, and
+   * it is never held open (a script cannot wait hours). `onQueued` gets the
+   * exact arguments that were sent for a queued call: the run asks for all of
+   * its queued calls once, when it ends (`requestStepsApproval`).
    */
-  holdForApproval?: boolean;
+  fromScript?: { onQueued: (sent: Record<string, unknown>) => void };
 };
+
+/** Sent on an action call a script made (Gateway: code_steps.CODE_RUN_HEADER). */
+const CODE_RUN_HEADER = "x-magister-code-run";
+
+/** A queued call's answer: the person is asked when the script ends. */
+export function isQueuedForApproval(envelope: ActionEnvelope): boolean {
+  return (
+    envelope.error?.code === "approval_required" &&
+    envelope.receipt["approval_state"] === "deferred"
+  );
+}
+
+/** A pending approval whose trusted card the web chat draws inline. */
+function isPendingInlineCard(envelope: ActionEnvelope): boolean {
+  return (
+    envelope.status.state === "running" &&
+    envelope.status.terminal === false &&
+    envelope.receipt["approval_state"] === "pending" &&
+    envelope.receipt["approval_presentation"] === "inline_web"
+  );
+}
+
+/**
+ * Ask the person once for every call a script queued, and wait for the answer
+ * as any approval-gated tool call does: the pending card is published to the
+ * chat, the call is held while the Gateway says to hold it, and the decision
+ * (with each step's outcome) comes back as the result. Null when the request
+ * could not be made at all; nothing was asked then.
+ */
+export async function requestStepsApproval(
+  api: OpenClawPluginApi,
+  context: OpenClawPluginToolContext,
+  request: StepsRequest,
+  fetchImpl: FetchLike = fetch,
+): Promise<ActionEnvelope | null> {
+  const brokerEnabled = process.env.MAGISTER_BROKER_BASE_URL === "http://127.0.0.1:18796";
+  const gatewayToken = process.env.GATEWAY_TOKEN ?? (brokerEnabled ? "broker-local" : undefined);
+  if (!gatewayToken) {
+    return null;
+  }
+  let config: Required<PluginConfig>;
+  try {
+    config = resolveConfig(api);
+  } catch {
+    return null;
+  }
+  const runtimeSessionKey = trustedRuntimeSessionKey(context);
+  const runtimeSessionId = context.sessionId?.trim();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), config.timeoutMs);
+  let envelope: ActionEnvelope | null;
+  try {
+    const response = await fetchImpl(`${config.endpoint}/steps_approval`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${gatewayToken}`,
+        "content-type": "application/json",
+        ...(runtimeSessionKey ? { "x-magister-session-key": runtimeSessionKey } : {}),
+        ...(runtimeSessionKey && runtimeSessionId
+          ? { "x-magister-session-id": runtimeSessionId }
+          : {}),
+      },
+      body: JSON.stringify({ steps: request.steps, idempotency_key: request.idempotencyKey }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return null;
+    }
+    envelope = parseActionEnvelope(
+      JSON.parse(await readBoundedBody(response, config.maxResponseBytes)),
+    );
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!envelope) {
+    return null;
+  }
+  // The trusted card, while this call waits or after it returns (web chat
+  // draws it from this update; the Gateway re-verifies the ids it carries).
+  if (isPendingInlineCard(envelope)) {
+    request.onUpdate?.(jsonResult(envelope));
+  }
+  const held = await holdForApprovalDecision({
+    envelope,
+    endpoint: config.endpoint,
+    gatewayToken,
+    runtimeSessionKey,
+    runtimeSessionId,
+    fetchImpl,
+    maxResponseBytes: config.maxResponseBytes,
+    signal: request.signal,
+  });
+  return held ?? envelope;
+}
 
 export function createMagisterActionTool(
   api: OpenClawPluginApi,
@@ -1212,6 +1310,7 @@ export function createMagisterActionTool(
             ...(prepared.attestation
               ? { "x-magister-artifact-attestation": prepared.attestation }
               : {}),
+            ...(options.fromScript ? { [CODE_RUN_HEADER]: "1" } : {}),
           },
           body: JSON.stringify({ arguments: prepared.params }),
           signal: controller.signal,
@@ -1268,20 +1367,17 @@ export function createMagisterActionTool(
             }),
           );
         }
-        if (action.approval_policy === "exact_payload" && options.holdForApproval !== false) {
+        if (options.fromScript && isQueuedForApproval(envelope)) {
+          options.fromScript.onQueued(prepared.params);
+        }
+        if (action.approval_policy === "exact_payload" && !options.fromScript) {
           // A held tool does not produce its ordinary result event until the
           // human decides, but web chat needs the trusted approval card while
           // the tool is still waiting. Publish the already-validated pending
           // envelope as a progress update before entering the hold; the HTTP
           // adapter reduces it to opaque approval/operation ids and the
           // Gateway re-verifies those ids against durable state.
-          if (
-            envelope.status.state === "running" &&
-            envelope.status.terminal === false &&
-            envelope.receipt["permission_hold"] === true &&
-            envelope.receipt["approval_state"] === "pending" &&
-            envelope.receipt["approval_presentation"] === "inline_web"
-          ) {
+          if (envelope.receipt["permission_hold"] === true && isPendingInlineCard(envelope)) {
             onUpdate?.(jsonResult(envelope));
           }
           const held = await holdForApprovalDecision({
@@ -1504,14 +1600,22 @@ export default definePluginEntry({
       (context) => {
         return createRunCodeTool({
           context,
-          runner: hostedRunner(contract.actions, (action: CodeAction) => {
-            const denied = plainToolDenyList(api.config);
-            return !denied || denied.has(action.tool_name.toLowerCase())
-              ? null
-              : createContextualMagisterActionTool(api, action as ActionContract, fetch, context, {
-                  holdForApproval: false,
-                });
-          }),
+          runner: hostedRunner(
+            contract.actions,
+            (action: CodeAction, onQueued) => {
+              const denied = plainToolDenyList(api.config);
+              return !denied || denied.has(action.tool_name.toLowerCase())
+                ? null
+                : createContextualMagisterActionTool(
+                    api,
+                    action as ActionContract,
+                    fetch,
+                    context,
+                    { fromScript: { onQueued } },
+                  );
+            },
+            (request) => requestStepsApproval(api, context, request),
+          ),
           policyPlain: () => plainToolDenyList(api.config) !== null,
           bridge: () =>
             process.env.MAGISTER_TOOLS_SOCKET

@@ -1,12 +1,14 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   activeGrantCountForTest,
   answerFromEnvelope,
   answerFromToolPayload,
   type CodeAction,
-  codeAllowed,
   createBridgeHandler,
   createRunCodeTool,
   GRANT_HEADER,
@@ -18,7 +20,10 @@ import {
   plainToolDenyList,
   runCodeArgv,
   type Runner,
+  runScript,
   searchActions,
+  type StepsRequest,
+  stepsOutcomeFromEnvelope,
 } from "./run-code.js";
 
 function action(name: string, sideEffect: string, approval = "none", description = ""): CodeAction {
@@ -51,19 +56,35 @@ const PENDING = {
   error: { code: "approval_required", message: "Approve the exact email." },
 };
 
+/** The Gateway queued the call: the person is asked when the script ends. */
+const QUEUED = {
+  ok: false,
+  operation_id: "op-q",
+  receipt: { approval_state: "deferred" },
+  error: { code: "approval_required", message: "This step needs the person's approval." },
+};
+
 const servers: http.Server[] = [];
+const folders: string[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) {
     server.close();
   }
+  for (const folder of folders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
-async function bridge(now?: () => number) {
+async function bridgePort(now?: () => number) {
   const handler = createBridgeHandler(now);
   const server = http.createServer((req, res) => void handler(req, res));
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
+  return (server.address() as AddressInfo).port;
+}
+
+async function bridge(now?: () => number) {
+  const port = await bridgePort(now);
   return (path: string, init: { grant?: string; body?: unknown } = {}) =>
     fetch(`http://127.0.0.1:${port}${path}`, {
       method: init.body === undefined ? "GET" : "POST",
@@ -75,16 +96,46 @@ async function bridge(now?: () => number) {
     });
 }
 
-/** A hosted runner whose action tools record their calls and answer `envelopes[name]`. */
-function recording(envelopes: Record<string, unknown> = {}) {
+/**
+ * A hosted runner whose action tools record their calls and answer
+ * `envelopes[name]`, telling the run what they sent when the answer is
+ * QUEUED, as the real tool does. `asked` holds every steps request, answered
+ * with `stepsEnvelope`.
+ */
+function recording(envelopes: Record<string, unknown> = {}, stepsEnvelope: unknown = null) {
   const calls: Array<{ action: string; params: Record<string, unknown> }> = [];
-  const runner = hostedRunner(ACTIONS, (a) => ({
-    async execute(_id: string, params: Record<string, unknown>) {
-      calls.push({ action: a.action, params });
-      return { details: envelopes[a.action] ?? { ok: true, receipt: { items: [] }, error: null } };
+  const asked: StepsRequest[] = [];
+  const runner = hostedRunner(
+    ACTIONS,
+    (a, onQueued) => ({
+      async execute(_id: string, params: Record<string, unknown>) {
+        calls.push({ action: a.action, params });
+        const envelope = envelopes[a.action] ?? { ok: true, receipt: { items: [] }, error: null };
+        if (envelope === QUEUED) {
+          onQueued({ ...params, sent: true });
+        }
+        return { details: envelope };
+      },
+    }),
+    async (request) => {
+      asked.push(request);
+      return stepsEnvelope;
     },
-  }));
-  return { calls, runner };
+  );
+  return { calls, asked, runner };
+}
+
+/** A runner that is not the hosted one: only what a test gives it. */
+function bareRunner(call: Runner["call"]): Runner {
+  return {
+    call,
+    async search() {
+      return [];
+    },
+    async askForSteps() {
+      return { state: "not_asked", message: "" };
+    },
+  };
 }
 
 describe("one answer shape for every backend", () => {
@@ -176,7 +227,32 @@ describe("the tools socket", () => {
     ]);
   });
 
-  it("turns an action that needs approval into a pending request the run lists", async () => {
+  it("queues a step the Gateway deferred and tells the script only its number", async () => {
+    const call = await bridge();
+    const { calls, runner } = recording({ send_email: QUEUED });
+    const grant = grantForTest(runner);
+    const first = await call("/v1/call/send_email", { grant, body: { to: "a@b.test" } });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({
+      ok: false,
+      approval: { queued: true, step: 1, message: "This step needs the person's approval." },
+    });
+    const second = await call("/v1/call/magister_send_email", { grant, body: { to: "c@d.test" } });
+    expect(await second.json()).toMatchObject({ approval: { queued: true, step: 2 } });
+    expect(calls).toHaveLength(2);
+    // What the run asks with is what the tool sent, by the action's own name.
+    expect(grantRecordForTest(grant)?.steps).toEqual([
+      { action: "send_email", arguments: { to: "a@b.test", sent: true } },
+      { action: "send_email", arguments: { to: "c@d.test", sent: true } },
+    ]);
+    expect(grantRecordForTest(grant)?.approvals).toEqual([]);
+    expect(grantRecordForTest(grant)?.calls).toEqual([
+      { action: "send_email", ok: false, error_code: "approval_required" },
+      { action: "magister_send_email", ok: false, error_code: "approval_required" },
+    ]);
+  });
+
+  it("lists by itself an approval a Gateway asked for alone", async () => {
     const call = await bridge();
     const { calls, runner } = recording({ send_email: PENDING });
     const grant = grantForTest(runner);
@@ -185,8 +261,12 @@ describe("the tools socket", () => {
       body: { arguments: { to: "a@b.test" } },
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: false, approval: { operation_id: "op-1" } });
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      approval: { queued: false, operation_id: "op-1" },
+    });
     expect(calls).toEqual([{ action: "send_email", params: { to: "a@b.test" } }]);
+    expect(grantRecordForTest(grant)?.steps).toEqual([]);
     expect(grantRecordForTest(grant)?.approvals).toEqual([
       {
         action: "send_email",
@@ -197,15 +277,20 @@ describe("the tools socket", () => {
     ]);
   });
 
-  it("asks the person for at most 25 approvals in one run", async () => {
+  it("asks the person to approve at most 25 steps in one run", async () => {
     const call = await bridge();
-    const { calls, runner } = recording({ send_email: PENDING });
+    const { calls, runner } = recording({ send_email: QUEUED });
     const grant = grantForTest(runner);
     for (let i = 0; i < 25; i += 1) {
       expect((await call("/v1/call/send_email", { grant, body: {} })).status).toBe(200);
     }
-    expect((await call("/v1/call/send_email", { grant, body: {} })).status).toBe(429);
+    const over = await call("/v1/call/send_email", { grant, body: {} });
+    expect(over.status).toBe(429);
+    expect(await over.json()).toMatchObject({
+      message: "One run asks the person to approve at most 25 steps.",
+    });
     expect(calls).toHaveLength(25);
+    expect(grantRecordForTest(grant)?.steps).toHaveLength(25);
     // Calls that ask nobody still run.
     expect((await call("/v1/call/get_marketing_plan", { grant, body: {} })).status).toBe(200);
   });
@@ -213,23 +298,18 @@ describe("the tools socket", () => {
   it("caps an unknown backend's approvals by the tools that asked", async () => {
     const call = await bridge();
     let asked = 0;
-    const runner: Runner = {
-      async call(name) {
-        asked += 1;
-        return name === "send_email"
-          ? {
-              status: 200,
-              answer: {
-                ok: false,
-                approval: { operation_id: "x", approval_url: null, message: null },
-              },
-            }
-          : { status: 200, answer: { ok: true, result: {} } };
-      },
-      async search() {
-        return [];
-      },
-    };
+    const runner = bareRunner(async (name) => {
+      asked += 1;
+      return name === "send_email"
+        ? {
+            status: 200,
+            answer: {
+              ok: false,
+              approval: { operation_id: "x", approval_url: null, message: null },
+            },
+          }
+        : { status: 200, answer: { ok: true, result: {} } };
+    });
     const grant = grantForTest(runner);
     for (let i = 0; i < 26; i += 1) {
       await call("/v1/call/send_email", { grant, body: {} });
@@ -250,7 +330,13 @@ describe("the tools socket", () => {
 
   it("refuses an action not available to this chat", async () => {
     const call = await bridge();
-    const grant = grantForTest(hostedRunner(ACTIONS, () => null));
+    const grant = grantForTest(
+      hostedRunner(
+        ACTIONS,
+        () => null,
+        async () => null,
+      ),
+    );
     const res = await call("/v1/call/get_marketing_plan", { grant, body: {} });
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ code: "not_available" });
@@ -324,16 +410,13 @@ describe("the call cap", () => {
       release = resolve;
     });
     let running = 0;
-    const grant = grantForTest({
-      async call() {
+    const grant = grantForTest(
+      bareRunner(async () => {
         running += 1;
         await gate;
         return { status: 200, answer: { ok: true, result: {} } };
-      },
-      async search() {
-        return [];
-      },
-    });
+      }),
+    );
     const pending = Array.from({ length: 6 }, () =>
       call("/v1/call/get_marketing_plan", { grant, body: { arguments: { project_id: "p1" } } }),
     );
@@ -412,26 +495,219 @@ describe("a run", () => {
   });
 });
 
-describe("deny by default", () => {
-  it("refuses from code what acts outside Magister with no approval", async () => {
-    const outside = action("send_brief", "external_write", "none", "Send the brief now.");
-    expect(codeAllowed(outside)).toBe(false);
-    expect(codeAllowed(action("future_delete", "delete"))).toBe(false);
-    expect(codeAllowed(action("future_spend", "spend"))).toBe(false);
-    expect(codeAllowed(action("approved_spend", "spend", "exact_payload"))).toBe(true);
-    expect(ACTIONS.every(codeAllowed)).toBe(true);
+describe("the same rules as a chat", () => {
+  it("lets code make an action the agent may make, approval or not", async () => {
+    // The Gateway decides what asks the person; nothing is refused for being code.
+    const outside = action("pause_ad_campaign", "external_write", "none", "Pause a campaign.");
     const ran: string[] = [];
-    const runner = hostedRunner([...ACTIONS, outside], (a) => ({
-      async execute() {
-        ran.push(a.action);
-        return { details: { ok: true, receipt: {} } };
-      },
-    }));
+    const runner = hostedRunner(
+      [...ACTIONS, outside],
+      (a) => ({
+        async execute() {
+          ran.push(a.action);
+          return { details: { ok: true, receipt: { status: "paused" } } };
+        },
+      }),
+      async () => null,
+    );
     const call = await bridge();
     const grant = grantForTest(runner);
-    const res = await call("/v1/call/send_brief", { grant, body: {} });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: "not_from_code" });
-    expect(ran).toEqual([]);
+    const res = await call("/v1/call/pause_ad_campaign", { grant, body: {} });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, result: { status: "paused" } });
+    expect(ran).toEqual(["pause_ad_campaign"]);
+  });
+});
+
+describe("one approval for a run's steps", () => {
+  const STEPS = [
+    {
+      step: 1,
+      title: "Send email",
+      action: "send_email",
+      status: "success",
+      receipt: { id: "m1" },
+    },
+    {
+      step: 2,
+      title: "Publish content",
+      action: "publish_content",
+      status: "success",
+      receipt: {},
+    },
+  ];
+
+  /** A decided approval as the hold reads it back (get_action_approval). */
+  function decided(state: string, receipt: Record<string, unknown>, ok = true) {
+    return {
+      ok,
+      status: { state: state === "succeeded" ? "succeeded" : "failed", terminal: true },
+      receipt: { approval: { operation_id: "op-s", state, terminal: true, receipt } },
+      error: null,
+    };
+  }
+
+  it("reads what the person decided and how each step went", () => {
+    expect(
+      stepsOutcomeFromEnvelope(decided("succeeded", { steps: STEPS, completed: 2, total: 2 })),
+    ).toEqual({
+      state: "approved",
+      message: "The person approved and every step ran.",
+      steps: STEPS,
+    });
+    const stopped = [STEPS[0], { ...STEPS[1], status: "failed", message: "No such draft." }];
+    expect(
+      stepsOutcomeFromEnvelope(
+        decided("failed", {
+          steps: stopped,
+          message: "1 of 2 steps done. Step 2 (Publish content) failed.",
+        }),
+      ),
+    ).toEqual({
+      state: "stopped",
+      message: "1 of 2 steps done. Step 2 (Publish content) failed.",
+      steps: stopped,
+    });
+    expect(
+      stepsOutcomeFromEnvelope(
+        decided("denied", { decision: "denied", decision_note: "Not this week." }),
+      ),
+    ).toMatchObject({ state: "denied", decision_note: "Not this week." });
+    expect(stepsOutcomeFromEnvelope(decided("failed", { state: "expired" }))).toMatchObject({
+      state: "failed",
+    });
+  });
+
+  it("says what the person sees while a request waits, and never that anything ran", () => {
+    const pending = (receipt: Record<string, unknown>) => ({
+      ok: false,
+      status: { state: "running", terminal: false },
+      receipt: { approval_state: "pending", approval_url: "https://magister.test/a", ...receipt },
+      error: { code: "approval_required", message: "User permission is required." },
+    });
+    const inline = stepsOutcomeFromEnvelope(
+      pending({ approval_presentation: "inline_web", permission_continuation: "automatic" }),
+    );
+    expect(inline.state).toBe("pending");
+    expect(inline.message).toMatch(/^Nothing has happened yet\./);
+    expect(inline.message).toContain("already in the conversation");
+    expect(inline.message).toContain("resumes this chat");
+    expect(inline.approval_url).toBe("https://magister.test/a");
+    const link = stepsOutcomeFromEnvelope(pending({ approval_presentation: "link_only" }));
+    expect(link.message).toContain("Show the person approval_url once");
+    expect(link.message).toContain("come back after deciding");
+  });
+
+  it("says nobody was asked when the request could not be made or was refused", () => {
+    expect(stepsOutcomeFromEnvelope(null)).toMatchObject({ state: "not_asked" });
+    expect(
+      stepsOutcomeFromEnvelope({
+        ok: false,
+        status: { state: "failed", terminal: true },
+        receipt: {},
+        error: {
+          code: "validation_error",
+          message: "Step 2 (send_email) cannot be asked for: no recipient.",
+        },
+      }),
+    ).toEqual({
+      state: "not_asked",
+      message:
+        "Step 2 (send_email) cannot be asked for: no recipient. Nobody was asked and nothing happened.",
+    });
+  });
+
+  /** A launcher that makes `calls` through the bridge as a script would, then exits `exit`. */
+  function fakeLauncher(port: number, calls: string[], exit: number): string {
+    const folder = mkdtempSync(join(tmpdir(), "run-code-"));
+    folders.push(folder);
+    const file = join(folder, "launcher.mjs");
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
+for (const name of ${JSON.stringify(calls)}) {
+  const res = await fetch("http://127.0.0.1:${port}/v1/call/" + name, {
+    method: "POST",
+    headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+    body: JSON.stringify({ arguments: { n: name } }),
+  });
+  console.log(JSON.stringify((await res.json()).approval ?? "ran"));
+}
+process.exit(${exit});
+`,
+    );
+    chmodSync(file, 0o755);
+    return file;
+  }
+
+  it("asks once, when the script ends, for the steps it queued in order", async () => {
+    const port = await bridgePort();
+    const { asked, runner } = recording(
+      { send_email: QUEUED },
+      decided("succeeded", { steps: STEPS, completed: 2, total: 2 }),
+    );
+    const updates: unknown[] = [];
+    const held = activeGrantCountForTest();
+    const result = await runScript({
+      launcher: fakeLauncher(port, ["send_email", "get_marketing_plan", "send_email"], 0),
+      workspace: "/w",
+      runner,
+      language: "python",
+      code: "print(1)",
+      onUpdate: (update) => updates.push(update),
+    });
+    expect(result.ok).toBe(true);
+    expect(result.stdout?.trim().split("\n")).toEqual([
+      '{"queued":true,"step":1,"message":"This step needs the person\'s approval."}',
+      '"ran"',
+      '{"queued":true,"step":2,"message":"This step needs the person\'s approval."}',
+    ]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0].steps).toEqual([
+      { action: "send_email", arguments: { n: "send_email", sent: true } },
+      { action: "send_email", arguments: { n: "send_email", sent: true } },
+    ]);
+    expect(asked[0].idempotencyKey).toMatch(/^run-code-steps-[0-9a-f-]{36}$/);
+    expect(asked[0].onUpdate).toBeTypeOf("function");
+    expect(result.approval).toMatchObject({ state: "approved", steps: STEPS });
+    expect(result.approvals_pending).toBeUndefined();
+    // The run's grant is gone before the person is asked.
+    expect(activeGrantCountForTest()).toBe(held);
+  });
+
+  it("asks for nothing when the script failed, and says so", async () => {
+    const port = await bridgePort();
+    const { asked, runner } = recording({ send_email: QUEUED });
+    const result = await runScript({
+      launcher: fakeLauncher(port, ["send_email"], 3),
+      workspace: "/w",
+      runner,
+      language: "python",
+      code: "print(1)",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.exit_code).toBe(3);
+    expect(asked).toEqual([]);
+    expect(result.approval).toEqual({
+      state: "not_asked",
+      message:
+        "The script did not finish, so the 1 step it queued were not sent for approval. " +
+        "Nobody was asked and nothing happened; fix the script and run it again.",
+    });
+  });
+
+  it("asks nobody when the script queued nothing", async () => {
+    const port = await bridgePort();
+    const { asked, runner } = recording();
+    const result = await runScript({
+      launcher: fakeLauncher(port, ["get_marketing_plan"], 0),
+      workspace: "/w",
+      runner,
+      language: "node",
+      code: "1",
+    });
+    expect(result.ok).toBe(true);
+    expect(asked).toEqual([]);
+    expect(result.approval).toBeUndefined();
   });
 });

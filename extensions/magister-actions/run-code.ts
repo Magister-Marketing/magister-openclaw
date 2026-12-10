@@ -11,13 +11,15 @@
 //   MCP): each call goes to the Gateway under that connection's own grant, so
 //   its scopes and client rules apply inside the script exactly as outside it.
 //
-// Code may ask for anything that stays inside Magister or that the person
-// approves. An action that needs approval does not happen inside the script:
-// it comes back pending, the run lists it, and the Gateway carries it out only
-// once the person approves. An action that acts outside Magister with no
-// approval at all is refused from code (codeAllowed), deny by default. Code never answers
-// an approval (no hosted action can, and the Gateway refuses the MCP tools that
-// record an answer when a script calls them).
+// Code may call what the agent may call, under the same rules. An action the
+// brand's settings allow runs inside the script, as it does in a chat. One
+// that would ask the person does not: the Gateway queues it (the call returns
+// at once, and the script goes on), and when the script ends the person is
+// asked ONCE for every queued step, as one ordinary approval ("Run 3 steps").
+// The Gateway then runs what they approved, in the script's order, stopping
+// at the first step that fails. A script that fails asks for nothing. Code
+// never answers an approval (no hosted action can, and the Gateway refuses
+// the MCP tools that record an answer when a script calls them).
 //
 // The machine's credentials never enter the sandbox. The supervisor binds this
 // host's socket into a run's attempt only (sandbox_supervisor.py
@@ -26,7 +28,7 @@
 // (the launcher sends it to the supervisor, which leaves it in an owner-only
 // file for the SDK). Tool-call hooks see the run, not each call inside it: the
 // turn budget counts a run as one call, which its own bounds (600 s, 200 calls,
-// 4 at a time, 25 approval requests) cap.
+// 4 at a time, 25 steps for the person to approve) cap.
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
@@ -43,7 +45,8 @@ const MAX_OUTPUT_BYTES = 32 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_CALLS_PER_RUN = 200;
 const MAX_CONCURRENT_CALLS = 4;
-const MAX_APPROVALS_PER_RUN = 25;
+/** The most one approval asks for (Gateway: code_steps.MAX_STEPS). */
+const MAX_STEPS_PER_RUN = 25;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 600;
 
@@ -60,6 +63,9 @@ type ActionTool = {
   execute: (callId: string, params: Record<string, unknown>) => Promise<{ details?: unknown }>;
 };
 
+/** A call queued for the run's one approval: what to ask with when the run ends. */
+export type QueuedStep = { action: string; arguments: Record<string, unknown> };
+
 /** One answer as the SDK reads it, whichever backend made the call. */
 export type CallAnswer = {
   ok: boolean;
@@ -67,10 +73,41 @@ export type CallAnswer = {
   error?: { code: string; message: string; user_action?: string | null } | null;
   /** The action waits for the person: nothing has happened yet. */
   approval?: {
+    /**
+     * Queued for the run's one approval. Absent when the Gateway asked for
+     * this call by itself (one that does not queue): it is then listed alone.
+     */
+    queued?: QueuedStep;
     operation_id: string | null;
     approval_url: string | null;
     message: string | null;
   } | null;
+};
+
+/** How the run's one approval ended, as the model reads it. */
+export type StepsOutcome = {
+  /**
+   * approved: the person approved and every step ran. stopped: they approved
+   * and a step did not succeed (the steps after it did not run). denied: they
+   * said no. pending: they have not decided; nothing has happened. not_asked:
+   * nobody was asked and nothing happened. failed: the approval ended without
+   * running the steps (it expired, or could not be read).
+   */
+  state: "approved" | "stopped" | "denied" | "pending" | "not_asked" | "failed";
+  message: string;
+  /** Each step's outcome, in order: status success, failed, running or not_run. */
+  steps?: unknown[];
+  approval_url?: string;
+  decision_note?: string;
+};
+
+export type StepsRequest = {
+  /** The queued calls, in the order the script made them. */
+  steps: QueuedStep[];
+  /** One key per run: the same run asks once however often it is sent. */
+  idempotencyKey: string;
+  signal?: AbortSignal;
+  onUpdate?: (update: ReturnType<typeof jsonResult>) => void;
 };
 
 /** What a run's calls reach. */
@@ -82,15 +119,22 @@ export type Runner = {
   search: (query: string, limit: number) => Promise<unknown[]>;
   /** Whether a call asks the person, when the runner knows before calling. */
   needsApproval?: (name: string) => boolean | undefined;
+  /** Ask the person once for the steps a run queued, and wait as an approval-gated call does. */
+  askForSteps: (request: StepsRequest) => Promise<StepsOutcome>;
 };
 
 type Grant = {
   expiresAt: number;
   runner: Runner;
   calls: Array<{ action: string; ok: boolean; error_code: string | null }>;
-  approvals: Array<{ action: string } & NonNullable<CallAnswer["approval"]>>;
-  /** Tools that asked for approval in this run: refused once the run has asked for its share. */
+  /** Calls queued for the run's one approval, in the order the script made them. */
+  steps: QueuedStep[];
+  /** Calls the Gateway asked for by themselves (one that does not queue). */
+  approvals: Array<{ action: string } & Omit<NonNullable<CallAnswer["approval"]>, "queued">>;
+  /** Tools that asked for approval in this run, for a runner that cannot say before calling. */
   approvalTools: Set<string>;
+  /** Calls that may ask and have not answered yet: counted with the steps, before any await. */
+  asking: number;
   /** Calls admitted so far: counted before any await, with those still running. */
   admitted: number;
   inFlight: number;
@@ -199,20 +243,6 @@ export function needsApproval(action: CodeAction): boolean {
   return action.approval_policy === "exact_payload";
 }
 
-/** What runs without a person: reads, drafts, Magister's own records. */
-const DIRECT_SIDE_EFFECTS = new Set(["none", "draft", "internal_write"]);
-
-/**
- * Deny by default: code may make an action that stays inside Magister, or
- * one the person approves (it comes back pending). Anything else that acts
- * outside Magister without an approval (today send_brief and
- * pause_ad_campaign, and any such action added later) is refused from code;
- * the agent calls it itself.
- */
-export function codeAllowed(action: CodeAction): boolean {
-  return needsApproval(action) || DIRECT_SIDE_EFFECTS.has(action.side_effect);
-}
-
 function text(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
@@ -274,10 +304,99 @@ export function answerFromToolPayload(payload: unknown): CallAnswer {
   return { ok: true, result: payload };
 }
 
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+const NOT_SENT_MESSAGE =
+  "The queued steps could not be sent for approval. Nobody was asked and nothing happened; " +
+  "run the script again.";
+
+/** What the person is shown and what happens next, for a request that waits. */
+function pendingMessage(receipt: Record<string, unknown>): string {
+  const where =
+    receipt.approval_presentation === "inline_web"
+      ? "A card asking the person to approve these steps is already in the conversation: " +
+        "do not print a link, draw another approval, or ask them to confirm in words."
+      : receipt.approval_presentation === "slack_card_scheduled"
+        ? "A card asking the person to approve these steps is being delivered to the Slack thread: " +
+          "give one normal reply and do not send another message about it."
+        : "Show the person approval_url once so they can approve these steps.";
+  const next =
+    receipt.permission_continuation === "automatic"
+      ? "Magister resumes this chat with each step's outcome once they decide."
+      : "Ask them to come back after deciding.";
+  return `Nothing has happened yet. ${where} ${next} Say briefly what is waiting and end this turn.`;
+}
+
+/** The approval envelope a steps request ends with, as a StepsOutcome. */
+export function stepsOutcomeFromEnvelope(envelope: unknown): StepsOutcome {
+  const env = asObject(envelope);
+  if (!env) {
+    return { state: "not_asked", message: NOT_SENT_MESSAGE };
+  }
+  const receipt = asObject(env.receipt) ?? {};
+  const error = asObject(env.error);
+  if (asObject(env.status)?.terminal !== true) {
+    const url = text(receipt.approval_url);
+    return {
+      state: "pending",
+      message: pendingMessage(receipt),
+      ...(url ? { approval_url: url } : {}),
+    };
+  }
+  // A decided approval reads back under receipt.approval; one answered at
+  // once (already decided when asked again) carries its receipt directly.
+  const approval = asObject(receipt.approval);
+  const outcome = asObject(approval?.receipt) ?? asObject(receipt.receipt) ?? receipt;
+  if (outcome.decision === "denied" || approval?.state === "denied") {
+    const note = text(outcome.decision_note);
+    return {
+      state: "denied",
+      message:
+        "The person said no to these steps. None of them ran. Do not ask again or do them another way.",
+      ...(note ? { decision_note: note } : {}),
+    };
+  }
+  if (Array.isArray(outcome.steps)) {
+    const done = outcome.steps.every((step) => asObject(step)?.status === "success");
+    return {
+      state: done ? "approved" : "stopped",
+      message: done
+        ? "The person approved and every step ran."
+        : (text(outcome.message) ??
+          "The person approved, and a step did not succeed. Read each step's outcome before doing anything further."),
+      steps: outcome.steps,
+    };
+  }
+  if (error?.code === "validation_error") {
+    return {
+      state: "not_asked",
+      message: `${text(error.message) ?? "A step could not be asked for."} Nobody was asked and nothing happened.`,
+    };
+  }
+  return {
+    state: "failed",
+    message:
+      text(outcome.user_message) ??
+      text(outcome.message) ??
+      text(error?.message) ??
+      "The approval ended without running the steps.",
+  };
+}
+
 /** The hosted agent's run: calls made by the machine's own action tools. */
 export function hostedRunner(
   actions: CodeAction[],
-  toolFor: (action: CodeAction) => ActionTool | null,
+  /** The action's own tool for one call; `onQueued` gets what it sent when the Gateway queues it. */
+  toolFor: (
+    action: CodeAction,
+    onQueued: (sent: Record<string, unknown>) => void,
+  ) => ActionTool | null,
+  /** The approval envelope for a run's queued steps, or null when it could not be asked. */
+  ask: (request: StepsRequest) => Promise<unknown>,
 ): Runner {
   const byName = new Map<string, CodeAction>();
   for (const action of actions) {
@@ -299,21 +418,10 @@ export function hostedRunner(
           },
         };
       }
-      if (!codeAllowed(action)) {
-        return {
-          status: 403,
-          answer: {
-            ok: false,
-            error: {
-              code: "not_from_code",
-              message:
-                `${action.action} acts outside Magister without an approval, so code cannot make it: ` +
-                `call ${action.tool_name} yourself.`,
-            },
-          },
-        };
-      }
-      const tool = toolFor(action);
+      let sent: Record<string, unknown> | null = null;
+      const tool = toolFor(action, (params) => {
+        sent = params;
+      });
       if (!tool) {
         return {
           status: 403,
@@ -327,7 +435,11 @@ export function hostedRunner(
         };
       }
       const result = await tool.execute(`run-code-${randomUUID()}`, args);
-      return { status: 200, answer: answerFromEnvelope(result?.details) };
+      const answer = answerFromEnvelope(result?.details);
+      if (answer.approval && sent) {
+        answer.approval.queued = { action: action.action, arguments: sent };
+      }
+      return { status: 200, answer };
     },
     async search(query, limit) {
       return searchActions(actions, query, limit);
@@ -335,6 +447,9 @@ export function hostedRunner(
     needsApproval(name) {
       const action = byName.get(name);
       return action ? needsApproval(action) : undefined;
+    },
+    async askForSteps(request) {
+      return stepsOutcomeFromEnvelope(await ask(request));
     },
   };
 }
@@ -438,16 +553,17 @@ export function createBridgeHandler(now: () => number = Date.now) {
       return;
     }
     const asks = grant.runner.needsApproval?.(name) ?? grant.approvalTools.has(name);
-    if (asks && grant.approvals.length >= MAX_APPROVALS_PER_RUN) {
+    if (asks && grant.steps.length + grant.approvals.length + grant.asking >= MAX_STEPS_PER_RUN) {
       send(res, 429, {
         code: "rate_limited",
-        message: `One run asks the person for at most ${MAX_APPROVALS_PER_RUN} approvals.`,
+        message: `One run asks the person to approve at most ${MAX_STEPS_PER_RUN} steps.`,
       });
       return;
     }
-    // Reserved before the first await, so parallel requests cannot pass the cap together.
+    // Reserved before the first await, so parallel requests cannot pass a cap together.
     grant.admitted += 1;
     grant.inFlight += 1;
+    grant.asking += asks ? 1 : 0;
     try {
       let body: unknown;
       try {
@@ -469,21 +585,34 @@ export function createBridgeHandler(now: () => number = Date.now) {
       }
       const { status, answer } = await grant.runner.call(name, args as Record<string, unknown>);
       if (status === 200) {
-        if (answer.approval) {
-          grant.approvalTools.add(name);
-          grant.approvals.push({ action: name, ...answer.approval });
-        }
         grant.calls.push({
           action: name,
           ok: answer.ok,
           error_code: answer.approval ? "approval_required" : (answer.error?.code ?? null),
         });
-        send(res, 200, answer);
+        if (!answer.approval) {
+          send(res, 200, answer);
+          return;
+        }
+        grant.approvalTools.add(name);
+        const { queued, ...alone } = answer.approval;
+        if (queued) {
+          // The script reads the step's number; what to ask with stays here.
+          grant.steps.push(queued);
+          send(res, 200, {
+            ok: false,
+            approval: { queued: true, step: grant.steps.length, message: alone.message },
+          });
+          return;
+        }
+        grant.approvals.push({ action: name, ...alone });
+        send(res, 200, { ok: false, approval: { queued: false, ...alone } });
         return;
       }
       send(res, status, answer.error ?? { code: "upstream_failed", message: "The call failed." });
     } finally {
       grant.inFlight -= 1;
+      grant.asking -= asks ? 1 : 0;
     }
   };
 }
@@ -587,6 +716,9 @@ export type RunResult = {
   stdout?: string;
   stderr?: string;
   calls?: Grant["calls"];
+  /** The run's one approval for the steps it queued, when it queued any. */
+  approval?: StepsOutcome;
+  /** Calls the Gateway asked for by themselves (one that does not queue). */
   approvals_pending?: Grant["approvals"];
   note?: string;
   error?: { code: string; message: string };
@@ -596,6 +728,15 @@ const APPROVALS_NOTE =
   "Nothing in approvals_pending has happened: each waits for the person. Tell them what is " +
   "waiting and where to approve it; Magister carries out each one they approve.";
 
+function notAsked(steps: number): StepsOutcome {
+  return {
+    state: "not_asked",
+    message:
+      `The script did not finish, so the ${steps} step${steps === 1 ? "" : "s"} it queued ` +
+      "were not sent for approval. Nobody was asked and nothing happened; fix the script and run it again.",
+  };
+}
+
 /** Run one script in the sandbox with a fresh grant over `runner`. */
 export async function runScript(params: {
   launcher: string;
@@ -604,6 +745,8 @@ export async function runScript(params: {
   language: "python" | "node";
   code: string;
   timeoutSeconds?: number;
+  signal?: AbortSignal;
+  onUpdate?: StepsRequest["onUpdate"];
 }): Promise<RunResult> {
   if (Buffer.byteLength(params.code, "utf8") > MAX_CODE_BYTES) {
     return { ok: false, error: { code: "validation_error", message: "The code is over 64 KB." } };
@@ -614,12 +757,15 @@ export async function runScript(params: {
     expiresAt: Date.now() + (timeout + 30) * 1000,
     runner: params.runner,
     calls: [],
+    steps: [],
     approvals: [],
     approvalTools: new Set(),
+    asking: 0,
     admitted: 0,
     inFlight: 0,
   };
   grants.set(grant, record);
+  let result: RunResult;
   try {
     const argv = runCodeArgv({
       language: params.language,
@@ -668,19 +814,34 @@ export async function runScript(params: {
         },
       );
     });
-    return {
+    result = {
       ok: outcome.exit === 0,
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: tail(outcome.stdout),
       stderr: tail(outcome.stderr),
       calls: record.calls,
-      approvals_pending: record.approvals,
-      ...(record.approvals.length ? { note: APPROVALS_NOTE } : {}),
+      ...(record.approvals.length
+        ? { approvals_pending: record.approvals, note: APPROVALS_NOTE }
+        : {}),
     };
   } finally {
+    // The script is over: nothing more is queued once the person is asked.
     grants.delete(grant);
   }
+  if (record.steps.length) {
+    // A script that failed may have stopped half way through what it meant
+    // to do: its queued steps are asked for only when it finished.
+    result.approval = result.ok
+      ? await params.runner.askForSteps({
+          steps: record.steps,
+          idempotencyKey: `run-code-steps-${randomUUID()}`,
+          signal: params.signal,
+          onUpdate: params.onUpdate,
+        })
+      : notAsked(record.steps.length);
+  }
+  return result;
 }
 
 const RUN_DESCRIPTION =
@@ -689,10 +850,11 @@ const RUN_DESCRIPTION =
   "`await magister.call(action, {...})`) returns the action's result, `magister.search(words)` " +
   "lists matching actions with their parameters. Print what you need; stdout comes back. " +
   "Use it for work over many items (every blocked task, all drafts) or to filter a large " +
-  "result. An action that sends, spends, deletes or needs approval is not done by the " +
-  "script: it returns {'approval_state': 'pending'} and the run lists it under " +
-  "approvals_pending for the person to approve. No network, no secrets; the workspace is " +
-  "read-only.";
+  "result. An action that needs the person's approval does not happen inside the script: " +
+  "the call returns {'approval_state': 'queued', 'step': n} and the script goes on. When " +
+  "the script ends the person is asked once for every queued step, and the result's " +
+  "`approval` says what they decided and how each step went; a script that fails asks " +
+  "for nothing. No network, no secrets; the workspace is read-only.";
 
 export function createRunCodeTool(params: {
   context: OpenClawPluginToolContext;
@@ -715,6 +877,8 @@ export function createRunCodeTool(params: {
     async execute(
       _callId: string,
       args: { language: "python" | "node"; code: string; timeout_seconds?: number },
+      signal?: AbortSignal,
+      onUpdate?: StepsRequest["onUpdate"],
     ) {
       const launcher = params.launcher ?? process.env.MAGISTER_TOOL_SANDBOX_LAUNCHER;
       const workspace = params.context.workspaceDir;
@@ -737,6 +901,8 @@ export function createRunCodeTool(params: {
           language: args.language,
           code: args.code,
           timeoutSeconds: args.timeout_seconds,
+          signal,
+          onUpdate,
         }),
       );
     },
@@ -755,8 +921,10 @@ export function grantForTest(runner: Runner, ttlMs = 60_000): string {
     expiresAt: Date.now() + ttlMs,
     runner,
     calls: [],
+    steps: [],
     approvals: [],
     approvalTools: new Set(),
+    asking: 0,
     admitted: 0,
     inFlight: 0,
   });
