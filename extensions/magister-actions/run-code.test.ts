@@ -15,8 +15,10 @@ import {
   grantForTest,
   grantRecordForTest,
   hostedRunner,
+  latestStepUsed,
   launcherArgs,
   needsApproval,
+  PENDING_EXIT,
   plainToolDenyList,
   runCodeArgv,
   type Runner,
@@ -249,6 +251,79 @@ describe("the tools socket", () => {
     expect(grantRecordForTest(grant)?.calls).toEqual([
       { action: "send_email", ok: false, error_code: "approval_required" },
       { action: "magister_send_email", ok: false, error_code: "approval_required" },
+    ]);
+  });
+
+  it("lets a later step carry an earlier queued step's result as a marker", async () => {
+    const call = await bridge();
+    const { runner } = recording({ send_email: QUEUED });
+    const grant = grantForTest(runner);
+    // Nothing is queued yet, so there is no step 1 to use the result of.
+    const early = await call("/v1/call/send_email", {
+      grant,
+      body: { body: "see [[step 1: receipt.url]]" },
+    });
+    expect(early.status).toBe(400);
+    expect(await early.json()).toEqual({
+      code: "validation_error",
+      message: "This run has not queued a step 1 to use the result of.",
+    });
+    await call("/v1/call/send_email", { grant, body: { to: "a@b.test" } });
+    const later = await call("/v1/call/send_email", {
+      grant,
+      body: { to: "c@d.test", links: [{ href: "[[step 1: receipt.url]]" }] },
+    });
+    expect(await later.json()).toMatchObject({ approval: { queued: true, step: 2 } });
+    // The marker rides in the step as written: the Gateway fills it when the card runs.
+    expect(grantRecordForTest(grant)?.steps[1]).toEqual({
+      action: "send_email",
+      arguments: { to: "c@d.test", links: [{ href: "[[step 1: receipt.url]]" }], sent: true },
+    });
+    expect(latestStepUsed({ a: ["[[step 2: receipt.id]] and [[step 11: status]]"], b: 3 })).toBe(
+      11,
+    );
+    expect(latestStepUsed({ a: "[[step 0: x]] [[step 1: has space]] [[step 1:x]]" })).toBe(0);
+  });
+
+  it("ends the script at a call that needs a result nobody has approved yet", async () => {
+    const call = await bridge();
+    const { runner } = recording({
+      send_email: QUEUED,
+      add_plan_item_note: {
+        ok: false,
+        receipt: {},
+        error: {
+          code: "validation_error",
+          message:
+            "add_plan_item_note uses the result of step 1, which does not exist until the person approves it.",
+          user_action: "Make this call after the approval, with the real value.",
+        },
+      },
+    });
+    const grant = grantForTest(runner);
+    await call("/v1/call/send_email", { grant, body: { to: "a@b.test" } });
+    const refused = await call("/v1/call/add_plan_item_note", {
+      grant,
+      body: { note: "sent: [[step 1: receipt.message_id]]" },
+    });
+    expect(refused.status).toBe(200);
+    expect(await refused.json()).toEqual({
+      ok: false,
+      error: {
+        code: "needs_earlier_step",
+        message:
+          "add_plan_item_note uses the result of step 1, which does not exist until the person approves it.",
+        user_action:
+          "Make this call after the person decides, with step 1's real result from the approval's outcome.",
+      },
+    });
+    // The same failure with no marker in the call is an ordinary failure.
+    const plain = await call("/v1/call/add_plan_item_note", { grant, body: { note: "x" } });
+    expect(await plain.json()).toMatchObject({ error: { code: "validation_error" } });
+    expect(grantRecordForTest(grant)?.calls.map((entry) => entry.error_code)).toEqual([
+      "approval_required",
+      "needs_earlier_step",
+      "validation_error",
     ]);
   });
 
@@ -694,6 +769,44 @@ process.exit(${exit});
         "The script did not finish, so the 1 step it queued were not sent for approval. " +
         "Nobody was asked and nothing happened; fix the script and run it again.",
     });
+  });
+
+  it("asks for the steps queued so far when the script stopped to wait for one of them", async () => {
+    const port = await bridgePort();
+    const { asked, runner } = recording(
+      { send_email: QUEUED },
+      decided("succeeded", { steps: STEPS, completed: 2, total: 2 }),
+    );
+    const result = await runScript({
+      launcher: fakeLauncher(port, ["send_email", "send_email"], PENDING_EXIT),
+      workspace: "/w",
+      runner,
+      language: "python",
+      code: "print(1)",
+    });
+    // A stop, not a failure: the person is asked, and the agent is told to finish by hand.
+    expect(result).toMatchObject({ ok: true, exit_code: 75, paused: true });
+    expect(result.note).toContain("do the rest with the real values in approval.steps");
+    expect(result.note).toContain("do not run this script again");
+    expect(asked).toHaveLength(1);
+    expect(asked[0].steps).toHaveLength(2);
+    expect(result.approval).toMatchObject({ state: "approved", steps: STEPS });
+  });
+
+  it("treats that exit status as a failure when nothing was queued to wait for", async () => {
+    const port = await bridgePort();
+    const { asked, runner } = recording();
+    const result = await runScript({
+      launcher: fakeLauncher(port, ["get_marketing_plan"], PENDING_EXIT),
+      workspace: "/w",
+      runner,
+      language: "python",
+      code: "print(1)",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.paused).toBeUndefined();
+    expect(result.note).toBeUndefined();
+    expect(asked).toEqual([]);
   });
 
   it("asks nobody when the script queued nothing", async () => {

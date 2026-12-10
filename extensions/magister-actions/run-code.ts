@@ -19,7 +19,19 @@
 // The Gateway then runs what they approved, in the script's order, stopping
 // at the first step that fails. A script that fails asks for nothing. Code
 // never answers an approval (no hosted action can, and the Gateway refuses
-// the MCP tools that record an answer when a script calls them).
+// the MCP tools that record an answer when a script calls them). What a
+// script may call without anyone being asked is the Gateway's decision too
+// (code_steps.script_may_call): an action that acts outside Magister and asks
+// nobody is refused there unless it is on its reviewed list.
+//
+// A later step may use an earlier queued step's result, which does not exist
+// until the person approves: the SDK hands the script a stand-in that travels
+// as a marker ("[[step 1: receipt.url]]"), the card shows the step with the
+// marker in place, and the Gateway fills it from the approved step's real
+// result when the card runs. Only a call that waits on the card can carry
+// one. A script that needs the value itself (to read it, or for a call that
+// runs at once) stops there with PENDING_EXIT: the steps queued so far are
+// asked for, and the agent does the rest once the person has decided.
 //
 // The machine's credentials never enter the sandbox. The supervisor binds this
 // host's socket into a run's attempt only (sandbox_supervisor.py
@@ -47,6 +59,12 @@ const MAX_CALLS_PER_RUN = 200;
 const MAX_CONCURRENT_CALLS = 4;
 /** The most one approval asks for (Gateway: code_steps.MAX_STEPS). */
 const MAX_STEPS_PER_RUN = 25;
+/** An earlier step's result inside a later call (Gateway: code_steps.MARKER_RE). */
+const STEP_MARKER = /\[\[step ([1-9][0-9]?): [A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){0,5}\]\]/g;
+/** The SDK's exit status for a script that stopped where it needs a queued step's result. */
+export const PENDING_EXIT = 75;
+/** The error code the SDK ends such a script on. */
+export const PENDING_CODE = "needs_earlier_step";
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 600;
 
@@ -516,6 +534,21 @@ function readBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
+/** The highest step number whose result `value` uses anywhere in its strings, or 0. */
+export function latestStepUsed(value: unknown): number {
+  if (typeof value === "string") {
+    let latest = 0;
+    for (const match of value.matchAll(STEP_MARKER)) {
+      latest = Math.max(latest, Number(match[1]));
+    }
+    return latest;
+  }
+  if (value && typeof value === "object") {
+    return Math.max(0, ...Object.values(value).map(latestStepUsed));
+  }
+  return 0;
+}
+
 /** The host side of the socket: answers a run's calls, refuses everything else. */
 export function createBridgeHandler(now: () => number = Date.now) {
   return async (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -583,8 +616,29 @@ export function createBridgeHandler(now: () => number = Date.now) {
         send(res, 400, { code: "validation_error", message: "The arguments must be an object." });
         return;
       }
+      const uses = latestStepUsed(args);
+      if (uses > grant.steps.length) {
+        send(res, 400, {
+          code: "validation_error",
+          message: `This run has not queued a step ${uses} to use the result of.`,
+        });
+        return;
+      }
       const { status, answer } = await grant.runner.call(name, args as Record<string, unknown>);
       if (status === 200) {
+        if (uses && answer.error) {
+          // The call carries a result that does not exist yet and cannot wait
+          // on the card for it (it runs at once, or its action will not take
+          // the marker): the script stops here and the agent makes this call
+          // with the real value once the person has decided.
+          answer.error = {
+            code: PENDING_CODE,
+            message: answer.error.message,
+            user_action:
+              `Make this call after the person decides, with step ${uses}'s real result ` +
+              "from the approval's outcome.",
+          };
+        }
         grant.calls.push({
           action: name,
           ok: answer.ok,
@@ -720,6 +774,11 @@ export type RunResult = {
   approval?: StepsOutcome;
   /** Calls the Gateway asked for by themselves (one that does not queue). */
   approvals_pending?: Grant["approvals"];
+  /**
+   * The script stopped where it needs the result of a step the person had not
+   * approved yet. It did not fail: the steps it queued were asked for.
+   */
+  paused?: true;
   note?: string;
   error?: { code: string; message: string };
 };
@@ -727,6 +786,11 @@ export type RunResult = {
 const APPROVALS_NOTE =
   "Nothing in approvals_pending has happened: each waits for the person. Tell them what is " +
   "waiting and where to approve it; Magister carries out each one they approve.";
+
+const PAUSED_NOTE =
+  "The script stopped where it needs the result of a step that waits for the person (stderr " +
+  "says which). It did not fail and nothing after that point ran. Once `approval` shows the " +
+  "steps ran, do the rest with the real values in approval.steps; do not run this script again.";
 
 function notAsked(steps: number): StepsOutcome {
   return {
@@ -814,16 +878,22 @@ export async function runScript(params: {
         },
       );
     });
+    // A stop the SDK made on purpose, with steps to ask for: not a failure.
+    const paused = outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0;
+    const notes = [
+      ...(paused ? [PAUSED_NOTE] : []),
+      ...(record.approvals.length ? [APPROVALS_NOTE] : []),
+    ];
     result = {
-      ok: outcome.exit === 0,
+      ok: outcome.exit === 0 || paused,
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: tail(outcome.stdout),
       stderr: tail(outcome.stderr),
       calls: record.calls,
-      ...(record.approvals.length
-        ? { approvals_pending: record.approvals, note: APPROVALS_NOTE }
-        : {}),
+      ...(paused ? { paused: true as const } : {}),
+      ...(record.approvals.length ? { approvals_pending: record.approvals } : {}),
+      ...(notes.length ? { note: notes.join(" ") } : {}),
     };
   } finally {
     // The script is over: nothing more is queued once the person is asked.
@@ -831,7 +901,8 @@ export async function runScript(params: {
   }
   if (record.steps.length) {
     // A script that failed may have stopped half way through what it meant
-    // to do: its queued steps are asked for only when it finished.
+    // to do: its queued steps are asked for only when it finished, or when
+    // it stopped to wait for one of them.
     result.approval = result.ok
       ? await params.runner.askForSteps({
           steps: record.steps,
@@ -854,7 +925,12 @@ const RUN_DESCRIPTION =
   "the call returns {'approval_state': 'queued', 'step': n} and the script goes on. When " +
   "the script ends the person is asked once for every queued step, and the result's " +
   "`approval` says what they decided and how each step went; a script that fails asks " +
-  "for nothing. No network, no secrets; the workspace is read-only.";
+  "for nothing. A later call that also needs approval may use a queued step's result before " +
+  "it exists: read it as you would the real one (`post['receipt']['url']`) and pass it in, " +
+  "alone or inside text; Magister fills it in when that step runs. The script cannot print, " +
+  "test or branch on such a value, and a call that runs at once cannot take it: either stops " +
+  "the script there, the person is asked for the steps so far, and you do the rest with the " +
+  "real values afterwards. No network, no secrets; the workspace is read-only.";
 
 export function createRunCodeTool(params: {
   context: OpenClawPluginToolContext;
