@@ -3834,13 +3834,13 @@
             "type": "array"
           },
           "brands": {
-            "description": "Brand names to find on `platforms` (TikTok, Instagram and YouTube offer account search).",
+            "description": "Brand names to find on `platforms` (TikTok, Instagram and YouTube offer account search). Each counts once per platform searched, within the six accounts a call reads.",
             "items": {
               "maxLength": 120,
               "minLength": 2,
               "type": "string"
             },
-            "maxItems": 3,
+            "maxItems": 2,
             "type": "array"
           },
           "days": {
@@ -7246,6 +7246,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "73a2c4846ef3f37644c12407822aca5fe00eb00fa34060d53dc375f67254ddf5",
+  "registry_revision": "4f2c72bf43668ca79588f16434595e55bf6d494a93190261df72ff4978eb6384",
   "schema_version": 1
 }
