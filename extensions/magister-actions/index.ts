@@ -56,6 +56,17 @@ const INTEGRATION_ACTIONS = new Set([
   "integration_delete",
   "integration_spend",
 ]);
+/** Competitive intelligence reads several providers and, for customer
+ *  language, a model pass after them: the Gateway ends each read at 300s and
+ *  the machine's broker allows 315s, so this hop sits above both. At the 45s
+ *  default it gave up first, the read finished unobserved, and the retry the
+ *  timeout invited paid again. */
+const RESEARCH_CALL_TIMEOUT_MS = 330_000;
+const RESEARCH_ACTIONS = new Set([
+  "top_social_posts",
+  "competitor_paid_search",
+  "customer_language",
+]);
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_WORKSPACE_DIR = "/data/.openclaw/workspace";
 const MAX_COMPLETION_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -385,6 +396,9 @@ export function actionTimeoutMs(action: string, configuredTimeoutMs: number): nu
   }
   if (INTEGRATION_ACTIONS.has(action)) {
     return Math.max(configuredTimeoutMs, INTEGRATION_CALL_TIMEOUT_MS);
+  }
+  if (RESEARCH_ACTIONS.has(action)) {
+    return Math.max(configuredTimeoutMs, RESEARCH_CALL_TIMEOUT_MS);
   }
   return configuredTimeoutMs;
 }
