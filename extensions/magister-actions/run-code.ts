@@ -62,6 +62,46 @@ type Grant = {
 
 const grants = new Map<string, Grant>();
 
+const TOOL_NAME_ALIASES: Record<string, string> = { bash: "exec", "apply-patch": "apply_patch" };
+
+/**
+ * The machine's tool policy as a set of denied names, read only when it is
+ * plain enough to match exactly as the runtime does: a global `tools.deny` of
+ * exact names, and no allow list, profile, provider rule or per-agent policy.
+ * Anything richer (a glob, a `group:`, an allow list) returns null, and
+ * run_code stays off rather than guess how the runtime would match it. The
+ * names are normalized as the runtime normalizes them (lowercase, aliases).
+ */
+export function plainToolDenyList(config: unknown): Set<string> | null {
+  const root = (config ?? {}) as {
+    tools?: Record<string, unknown>;
+    agents?: { list?: Array<{ tools?: unknown }> };
+  };
+  const tools = root.tools ?? {};
+  for (const key of ["allow", "alsoAllow", "profile", "byProvider"]) {
+    const value = tools[key];
+    if (value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+      return null;
+    }
+  }
+  if ((root.agents?.list ?? []).some((agent) => agent?.tools !== undefined)) {
+    return null;
+  }
+  const deny = tools.deny ?? [];
+  if (!Array.isArray(deny)) {
+    return null;
+  }
+  const names = new Set<string>();
+  for (const entry of deny) {
+    if (typeof entry !== "string" || /[*?[\]{}:]/.test(entry)) {
+      return null;
+    }
+    const name = entry.trim().toLowerCase();
+    names.add(TOOL_NAME_ALIASES[name] ?? name);
+  }
+  return names;
+}
+
 export function codeCallable(action: CodeAction): boolean {
   return action.approval_policy === "none" && CODE_SIDE_EFFECTS.has(action.side_effect);
 }
@@ -330,6 +370,8 @@ export function createRunCodeTool(params: {
   toolFor: (action: CodeAction) => ActionTool | null;
   /** Serve (or find) the bridge; false when this machine has none. */
   bridge: () => Promise<boolean>;
+  /** False when the machine's tool policy is not one run_code can honour exactly. */
+  policyPlain?: () => boolean;
   launcher?: string;
 }) {
   return {
@@ -355,7 +397,12 @@ export function createRunCodeTool(params: {
     ) {
       const launcher = params.launcher ?? process.env.MAGISTER_TOOL_SANDBOX_LAUNCHER;
       const workspace = params.context.workspaceDir;
-      if (launcher !== SANDBOX_LAUNCHER || !workspace || !(await params.bridge())) {
+      if (
+        launcher !== SANDBOX_LAUNCHER ||
+        !workspace ||
+        params.policyPlain?.() === false ||
+        !(await params.bridge())
+      ) {
         return jsonResult({
           ok: false,
           error: { code: "not_available", message: "run_code is not available on this machine." },

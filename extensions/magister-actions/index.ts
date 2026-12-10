@@ -38,6 +38,7 @@ import {
   type CodeAction,
   createRunCodeTool,
   ensureToolsBridge,
+  plainToolDenyList,
   RUN_CODE_TOOL_NAME,
 } from "./run-code.js";
 
@@ -1482,21 +1483,30 @@ export default definePluginEntry({
     }
     // Code the agent writes calls the same action tools, through the tools
     // socket (run-code.ts): one call can read, filter and loop over many.
-    // Never an action the machine's tool policy denies.
-    const deniedTools = new Set<string>(api.config?.tools?.deny ?? []);
+    // Offered in the person's web chat only (never a Slack channel, whose
+    // sender rules a plugin cannot read, a workflow or a subagent), and only
+    // while the machine's tool policy is plain names it can honour exactly:
+    // read from the current config on every call, never an action it denies.
     api.registerTool(
-      (context) =>
-        createRunCodeTool({
+      (context) => {
+        if (!WEBCHAT_SESSION_RE.test(context.sessionKey ?? "")) {
+          return null;
+        }
+        return createRunCodeTool({
           context,
-          toolFor: (action: CodeAction) =>
-            deniedTools.has(action.tool_name)
+          toolFor: (action: CodeAction) => {
+            const denied = plainToolDenyList(api.config);
+            return !denied || denied.has(action.tool_name.toLowerCase())
               ? null
-              : createContextualMagisterActionTool(api, action as ActionContract, fetch, context),
+              : createContextualMagisterActionTool(api, action as ActionContract, fetch, context);
+          },
+          policyPlain: () => plainToolDenyList(api.config) !== null,
           bridge: () =>
             process.env.MAGISTER_TOOLS_SOCKET
               ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET, contract.actions)
               : Promise.resolve(false),
-        }),
+        });
+      },
       { name: RUN_CODE_TOOL_NAME },
     );
   },

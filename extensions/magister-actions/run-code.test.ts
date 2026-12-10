@@ -10,6 +10,7 @@ import {
   createRunCodeTool,
   GRANT_HEADER,
   launcherArgs,
+  plainToolDenyList,
   runCodeArgv,
   searchActions,
 } from "./run-code.js";
@@ -152,6 +153,34 @@ describe("the tools socket", () => {
       (await call("/v1/call/get_marketing_plan", { grant, body: { arguments: [1] } })).status,
     ).toBe(400);
     expect((await call("/v1/search?q=plan", { grant })).status).toBe(200);
+  });
+});
+
+describe("the machine's tool policy", () => {
+  it("reads a plain deny list as the runtime matches it", () => {
+    const machine = {
+      tools: { deny: ["cron", "nodes", "canvas", "gateway", "Magister_Send_Email", "bash"] },
+    };
+    expect(plainToolDenyList(machine)).toEqual(
+      new Set(["cron", "nodes", "canvas", "gateway", "magister_send_email", "exec"]),
+    );
+    expect(plainToolDenyList({})).toEqual(new Set());
+    expect(plainToolDenyList({ tools: { allow: [] } })).toEqual(new Set());
+  });
+
+  it("turns run_code off for any policy richer than exact names", () => {
+    for (const config of [
+      { tools: { deny: ["magister_*"] } },
+      { tools: { deny: ["group:openclaw"] } },
+      { tools: { allow: ["read"] } },
+      { tools: { alsoAllow: ["x"] } },
+      { tools: { profile: "minimal" } },
+      { tools: { byProvider: {} } },
+      { tools: { deny: "cron" } },
+      { agents: { list: [{ id: "marketing", tools: { deny: ["x"] } }] } },
+    ]) {
+      expect(plainToolDenyList(config)).toBeNull();
+    }
   });
 });
 
