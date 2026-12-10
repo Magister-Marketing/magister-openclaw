@@ -34,6 +34,12 @@ import {
   startCheckoutSweeper,
   trackRepoCall,
 } from "./repo-checkout.js";
+import {
+  type CodeAction,
+  createRunCodeTool,
+  ensureToolsBridge,
+  RUN_CODE_TOOL_NAME,
+} from "./run-code.js";
 
 const DEFAULT_ENDPOINT = "http://magister-gateway.internal:8081/api/agent/actions";
 const BROKER_ENDPOINT = "http://127.0.0.1:18796/api/agent/actions";
@@ -1388,6 +1394,7 @@ export const magisterStandaloneToolNames = [
   "search_project_corpus",
   "move_file",
   "trash_file",
+  RUN_CODE_TOOL_NAME,
 ] as const;
 
 export default definePluginEntry({
@@ -1473,6 +1480,21 @@ export default definePluginEntry({
         },
       );
     }
+    // Code the agent writes calls the same action tools, through the tools
+    // socket (run-code.ts): one call can read, filter and loop over many.
+    api.registerTool(
+      (context) =>
+        createRunCodeTool({
+          context,
+          toolFor: (action: CodeAction) =>
+            createContextualMagisterActionTool(api, action as ActionContract, fetch, context),
+          bridge: () =>
+            process.env.MAGISTER_TOOLS_SOCKET
+              ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET, contract.actions)
+              : Promise.resolve(false),
+        }),
+      { name: RUN_CODE_TOOL_NAME },
+    );
   },
 });
 
