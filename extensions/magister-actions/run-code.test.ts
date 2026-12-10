@@ -157,6 +157,25 @@ describe("the tools socket", () => {
 });
 
 describe("the machine's tool policy", () => {
+  it("reads the machine's real policy as plain", () => {
+    // openclaw-image/default-config/openclaw.json, as entrypoint.sh leaves it.
+    const machine = {
+      tools: {
+        deny: ["cron", "nodes", "canvas", "gateway"],
+        deferredSchemas: ["message"],
+        exec: {},
+        loopDetection: {},
+        draftVerification: {},
+        subagents: { tools: { allow: ["read"] } },
+      },
+      agents: {
+        defaults: { sandbox: { mode: "off" }, subagents: {} },
+        list: [{ id: "marketing", name: "Marketing", workspace: "/w" }],
+      },
+    };
+    expect(plainToolDenyList(machine)).toEqual(new Set(["cron", "nodes", "canvas", "gateway"]));
+  });
+
   it("reads a plain deny list as the runtime matches it", () => {
     const machine = {
       tools: { deny: ["cron", "nodes", "canvas", "gateway", "Magister_Send_Email", "bash"] },
@@ -178,6 +197,12 @@ describe("the machine's tool policy", () => {
       { tools: { byProvider: {} } },
       { tools: { deny: "cron" } },
       { agents: { list: [{ id: "marketing", tools: { deny: ["x"] } }] } },
+      { tools: { sandbox: { tools: { deny: ["x"] } } } },
+      { tools: { somethingNew: {} } },
+      { agents: { defaults: { tools: { deny: ["x"] } } } },
+      { agents: { defaults: { sandbox: { mode: "all" } } } },
+      { agents: { defaults: { sandbox: { mode: "off", tools: { deny: ["x"] } } } } },
+      { agents: { list: [{ id: "marketing", sandbox: { mode: "non-main" } }] } },
     ]) {
       expect(plainToolDenyList(config)).toBeNull();
     }

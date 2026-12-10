@@ -65,27 +65,63 @@ const grants = new Map<string, Grant>();
 const TOOL_NAME_ALIASES: Record<string, string> = { bash: "exec", "apply-patch": "apply_patch" };
 
 /**
+ * `tools` keys that never change which tools a web chat gets: schema
+ * delivery, exec and loop settings, draft checks, and `subagents` (a subagent
+ * session never gets run_code, which is offered in web chat only).
+ */
+const NEUTRAL_TOOL_KEYS = new Set([
+  "deny",
+  "deferredSchemas",
+  "exec",
+  "loopDetection",
+  "draftVerification",
+  "subagents",
+]);
+
+/** A sandbox setting that adds no tool policy: absent, or `{ mode: "off" }`. */
+function sandboxOff(sandbox: unknown): boolean {
+  if (sandbox === undefined) {
+    return true;
+  }
+  if (!sandbox || typeof sandbox !== "object") {
+    return false;
+  }
+  const keys = Object.keys(sandbox);
+  return keys.length === 1 && keys[0] === "mode" && (sandbox as { mode?: unknown }).mode === "off";
+}
+
+/**
  * The machine's tool policy as a set of denied names, read only when it is
  * plain enough to match exactly as the runtime does: a global `tools.deny` of
- * exact names, and no allow list, profile, provider rule or per-agent policy.
- * Anything richer (a glob, a `group:`, an allow list) returns null, and
- * run_code stays off rather than guess how the runtime would match it. The
- * names are normalized as the runtime normalizes them (lowercase, aliases).
+ * exact names and nothing else that selects tools. Fail closed: any other
+ * `tools` key (an allow list, a profile, a provider or sandbox rule, one this
+ * code does not know), a per-agent or default `tools`, a sandbox that is not
+ * off, or a deny entry that is a glob or a `group:` returns null, and run_code
+ * stays off rather than guess how the runtime would match it. The names are
+ * normalized as the runtime normalizes them (lowercase, aliases).
  */
 export function plainToolDenyList(config: unknown): Set<string> | null {
   const root = (config ?? {}) as {
     tools?: Record<string, unknown>;
-    agents?: { list?: Array<{ tools?: unknown }> };
+    agents?: {
+      defaults?: { tools?: unknown; sandbox?: unknown };
+      list?: Array<{ tools?: unknown; sandbox?: unknown }>;
+    };
   };
   const tools = root.tools ?? {};
-  for (const key of ["allow", "alsoAllow", "profile", "byProvider"]) {
-    const value = tools[key];
-    if (value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+  for (const [key, value] of Object.entries(tools)) {
+    if (!NEUTRAL_TOOL_KEYS.has(key) && !(Array.isArray(value) && value.length === 0)) {
       return null;
     }
   }
-  if ((root.agents?.list ?? []).some((agent) => agent?.tools !== undefined)) {
+  const defaults = root.agents?.defaults;
+  if (defaults?.tools !== undefined || !sandboxOff(defaults?.sandbox)) {
     return null;
+  }
+  for (const agent of root.agents?.list ?? []) {
+    if (agent?.tools !== undefined || !sandboxOff(agent?.sandbox)) {
+      return null;
+    }
   }
   const deny = tools.deny ?? [];
   if (!Array.isArray(deny)) {
