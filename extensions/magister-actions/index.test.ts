@@ -945,6 +945,10 @@ describe("typed gateway execution", () => {
     // Above the broker's 170s, which is above PageSpeed's 120s on the Gateway.
     expect(actionTimeoutMs("integration_read", 45_000)).toBe(180_000);
     expect(actionTimeoutMs("integration_change", 45_000)).toBe(180_000);
+    // Above the broker's 315s, which is above the Gateway's 300s per read.
+    expect(actionTimeoutMs("top_social_posts", 45_000)).toBe(330_000);
+    expect(actionTimeoutMs("competitor_paid_search", 45_000)).toBe(330_000);
+    expect(actionTimeoutMs("customer_language", 45_000)).toBe(330_000);
   });
 
   it("rejects a raw legacy result instead of inferring success", async () => {
