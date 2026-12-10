@@ -3841,7 +3841,7 @@
             "type": "string"
           },
           "brand": {
-            "description": "Advertiser name contains.",
+            "description": "A brand: part of the advertiser's name or of the brand a label found, or whole words of the title.",
             "maxLength": 120,
             "minLength": 2,
             "type": "string"
@@ -7568,6 +7568,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "dfaeaeba23d55f49bf0670d468ef74a25d8f591d861fc8f6cb27a658d37fd0a2",
+  "registry_revision": "7182e3216fa1c685856b77e6230ccbd4b9b434f6c505aa331d569c1f51d2bf9c",
   "schema_version": 1
 }
