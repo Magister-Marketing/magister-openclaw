@@ -208,6 +208,7 @@ const READ_CACHE_POLICIES: Readonly<Record<string, ReadCachePolicy>> = {
   get_influencer_discovery: { provenance: "research", ttlSeconds: 900 },
   get_social_analytics: { provenance: "analytics", ttlSeconds: 300 },
   get_ad_analytics: { provenance: "analytics", ttlSeconds: 300 },
+  get_ad_breakdown: { provenance: "analytics", ttlSeconds: 300 },
   list_skills: { provenance: "integration_discovery", ttlSeconds: 300 },
   get_skill: { provenance: "integration_discovery", ttlSeconds: 300 },
 };

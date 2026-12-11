@@ -1872,6 +1872,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -1984,6 +1985,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -2176,6 +2178,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -2462,6 +2465,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -5446,6 +5450,123 @@
       "tool_name": "magister_get_ad_analytics"
     },
     {
+      "action": "list_ads",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Lists the selected project's paid ads as campaigns with their ad sets and ads on Meta Ads, TikTok Ads, LinkedIn Ads, Pinterest Ads, X Ads, Reddit Ads, ChatGPT Ads, and Google Ads, with each one's spend and results for a date range, each ad's text, image and link tags, whether it is spending now, and, where Google Analytics is connected, the site visits, key events and revenue its tagged clicks led to.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "campaign_id": {
+            "description": "One campaign `id` from this tool or list_ad_campaigns. Omit to list campaigns.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "compare_previous": {
+            "default": false,
+            "description": "Also return each row's numbers for the window of the same length just before.",
+            "type": "boolean"
+          },
+          "from_date": {
+            "description": "First day, YYYY-MM-DD. Default: 30 days ending at to_date.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "level": {
+            "default": "ad",
+            "description": "How deep the tree goes: campaigns only, down to ad sets, or down to each ad.",
+            "enum": ["campaign", "ad_set", "ad"],
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "description": "Campaigns a page (at most 25), biggest spenders first; with campaign_id, that campaign's ad sets a page (at most 100), in a fixed order when they take more than one.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "page": {
+            "default": 1,
+            "description": "Which page of campaigns, or with campaign_id of that campaign's ad sets. next_page names the next.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "show": {
+            "default": "delivered",
+            "description": "Which campaigns: `delivered` served in the window, `spending` is running now, `all` is every one.",
+            "enum": ["delivered", "spending", "all"],
+            "type": "string"
+          },
+          "to_date": {
+            "description": "Last day, YYYY-MM-DD. Default: today.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "none",
+      "spend_limited": false,
+      "tool_name": "magister_list_ads"
+    },
+    {
+      "action": "get_ad_breakdown",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Returns one paid ad's, ad set's or campaign's results for a date range in the selected project's connected ad accounts: totals, each day, and the same numbers split by age, gender, country, placement or device where the ad platform reports them.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "breakdowns": {
+            "description": "Up to 4 of: age, gender, country, region, placement, device, or the ad platform's own breakdown name. One the platform cannot report comes back under unsupported_breakdowns.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "from_date": {
+            "description": "First day, YYYY-MM-DD. Default: 30 days ending at to_date.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "An `id` from list_ads: an ad's, an ad set's or a campaign's.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "level": {
+            "default": "ad",
+            "description": "What `id` names.",
+            "enum": ["campaign", "ad_set", "ad"],
+            "type": "string"
+          },
+          "to_date": {
+            "description": "Last day, YYYY-MM-DD. Default: today.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "none",
+      "spend_limited": false,
+      "tool_name": "magister_get_ad_breakdown"
+    },
+    {
       "action": "get_action_approval",
       "approval_policy": "none",
       "async_status_adapter": "action_approval",
@@ -8184,6 +8305,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "548a620dd849df8ebc608ee9e9493af7ab16d0d6b301faca420d08dfd11d3111",
+  "registry_revision": "bd181ed874798d2a0f9faf40bef076ea96431a472cb4029e8140657024610677",
   "schema_version": 1
 }
