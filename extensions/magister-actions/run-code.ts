@@ -362,8 +362,9 @@ export const STEPS_UNANSWERED = Object.freeze({ unanswered: true });
 
 const UNANSWERED_MESSAGE =
   "The request to ask the person for these steps got no answer, so they may have been asked " +
-  "anyway. Nothing has run. Run the same script again, unchanged: the same steps ask for the " +
-  "same approval, never a second one, and its answer says whether the person is already deciding.";
+  "anyway. Nothing has run. Before running the script again, check what the person is already " +
+  "being asked: a call made with its own idempotency_key reaches the approval it is already on, " +
+  "and one made without a key is asked for a second time.";
 
 function stable(value: unknown): unknown {
   if (Array.isArray(value)) {

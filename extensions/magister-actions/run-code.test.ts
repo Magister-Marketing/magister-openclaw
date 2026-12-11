@@ -773,7 +773,10 @@ describe("one approval for a run's steps", () => {
     const outcome = stepsOutcomeFromEnvelope(STEPS_UNANSWERED);
     expect(outcome.state).toBe("unanswered");
     expect(outcome.message).toContain("may have been asked");
-    expect(outcome.message).toContain("Run the same script again, unchanged");
+    // What a run again does, said as it is: a keyed call meets its approval,
+    // one without a key is asked for again.
+    expect(outcome.message).toContain("check what the person is already being asked");
+    expect(outcome.message).toContain("without a key is asked for a second time");
     expect(outcome.message).not.toContain("Nobody was asked");
   });
 
