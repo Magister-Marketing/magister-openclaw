@@ -792,7 +792,7 @@ describe("one approval for a run's steps", () => {
       ]),
     ).toBe(key);
     // Anything different is a different card.
-    expect(stepsKey([...steps].reverse())).not.toBe(key);
+    expect(stepsKey(steps.toReversed())).not.toBe(key);
     expect(stepsKey([steps[0]])).not.toBe(key);
     expect(
       stepsKey([
