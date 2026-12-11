@@ -4658,7 +4658,7 @@
           },
           "sort": {
             "default": "newest",
-            "description": "longest_running: the longest-running first. performance: the highest signals.score first (an estimate from Meta's impressions order within the advertiser, run time, running now, variants and their growth, and platforms; no spend or results exist).",
+            "description": "longest_running: the longest-running first. performance: the highest signals.score first (an estimate from Meta's impressions order within the advertiser or the keyword search, run time, running now, variants and their growth, and platforms; no spend or results exist).",
             "enum": ["newest", "longest_running", "performance"],
             "type": "string"
           },
@@ -8184,6 +8184,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "006eec3ef5182857f660740e75fa096b08e5c293baab4a2b9159a329173facb3",
+  "registry_revision": "548a620dd849df8ebc608ee9e9493af7ab16d0d6b301faca420d08dfd11d3111",
   "schema_version": 1
 }
