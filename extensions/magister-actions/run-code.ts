@@ -116,9 +116,19 @@ export type StepsOutcome = {
    * nobody was asked and nothing happened. unanswered: the request to ask was
    * sent and no answer came back, so the person may have been asked. failed:
    * the approval ended without running the steps (it expired, or could not
-   * be read).
+   * be read). asked_before: an outside connection's run whose exact steps
+   * were asked for before and are already decided; nobody was asked again and
+   * nothing new ran (the hosted run reads that decision's own outcome).
    */
-  state: "approved" | "stopped" | "denied" | "pending" | "not_asked" | "unanswered" | "failed";
+  state:
+    | "approved"
+    | "stopped"
+    | "denied"
+    | "pending"
+    | "not_asked"
+    | "unanswered"
+    | "failed"
+    | "asked_before";
   message: string;
   /** Each step's outcome, in order: status success, failed, running or not_run. */
   steps?: unknown[];
