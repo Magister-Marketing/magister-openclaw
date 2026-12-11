@@ -1174,7 +1174,10 @@ const RUN_DESCRIPTION =
   "the script there, the person is asked for the steps so far, and you do the rest with the " +
   "real values afterwards. The script reaches the package registries and the brand's own " +
   "sites; any other host answers 403 until the person approves it (request_network_access, " +
-  "queued like any step). No secrets; the workspace is read-only.";
+  "queued like any step). No secrets; the workspace is read-only, /tmp is not. Python starts " +
+  "with `import magister` and installs a package with `uv pip install --target /tmp/p <name>` " +
+  "(there is no pip; then `sys.path.insert(0, '/tmp/p')`); in Node `magister` is already " +
+  "defined (do not import it) and packages install with `npm install --prefix /tmp/n <name>`.";
 
 export function createRunCodeTool(params: {
   context: OpenClawPluginToolContext;
