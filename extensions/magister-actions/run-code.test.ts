@@ -567,6 +567,40 @@ describe("the call cap", () => {
     expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
     expect(running).toBe(4);
   });
+
+  it("counts a search as a call: at most four at once, and within the run's calls", async () => {
+    const call = await bridge();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let searching = 0;
+    const runner = bareRunner(async () => ({ status: 200, answer: { ok: true, result: {} } }));
+    runner.search = async () => {
+      searching += 1;
+      await gate;
+      return [];
+    };
+    const grant = grantForTest(runner);
+    const pending = Array.from({ length: 6 }, () => call("/v1/search?q=post", { grant }));
+    const settled = await Promise.race([
+      Promise.all(pending.map((p) => p.then((r) => r.status))),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
+    ]);
+    expect(settled).toBeNull();
+    release();
+    const statuses = (await Promise.all(pending)).map((r) => r.status).toSorted();
+    expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
+    expect(searching).toBe(4);
+
+    // Four searches so far; calls and searches share the run's 200.
+    for (let i = 0; i < 196; i += 1) {
+      expect((await call("/v1/search?q=post", { grant })).status).toBe(200);
+    }
+    expect((await call("/v1/search?q=post", { grant })).status).toBe(429);
+    const body = { arguments: { project_id: "p1" } };
+    expect((await call("/v1/call/get_marketing_plan", { grant, body })).status).toBe(429);
+  });
 });
 
 describe("a run", () => {

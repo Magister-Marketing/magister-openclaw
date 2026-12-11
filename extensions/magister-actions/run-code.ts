@@ -612,6 +612,22 @@ export function latestStepUsed(value: unknown): number {
   return 0;
 }
 
+/**
+ * Refuses a call or a search past the run's caps, and says so; false when it
+ * may go on. A search counts as a call: the Gateway ranks every tool for each
+ * one, and nothing else bounds how many a script makes.
+ */
+function refusedOverCap(grant: Grant, res: http.ServerResponse): boolean {
+  if (grant.admitted < MAX_CALLS_PER_RUN && grant.inFlight < MAX_CONCURRENT_CALLS) {
+    return false;
+  }
+  send(res, 429, {
+    code: "rate_limited",
+    message: `One run makes at most ${MAX_CALLS_PER_RUN} calls and searches, ${MAX_CONCURRENT_CALLS} at a time.`,
+  });
+  return true;
+}
+
 /** The host side of the socket: answers a run's calls, refuses everything else. */
 export function createBridgeHandler(now: () => number = Date.now) {
   return async (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -626,10 +642,19 @@ export function createBridgeHandler(now: () => number = Date.now) {
     }
     const url = new URL(req.url ?? "/", "http://magister");
     if (req.method === "GET" && url.pathname === "/v1/search") {
-      const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
-      send(res, 200, {
-        actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
-      });
+      if (refusedOverCap(grant, res)) {
+        return;
+      }
+      grant.admitted += 1;
+      grant.inFlight += 1;
+      try {
+        const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
+        send(res, 200, {
+          actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
+        });
+      } finally {
+        grant.inFlight -= 1;
+      }
       return;
     }
     const match = /^\/v1\/call\/([A-Za-z0-9_]{1,80})$/.exec(url.pathname);
@@ -641,11 +666,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
       return;
     }
     const name = match[1];
-    if (grant.admitted >= MAX_CALLS_PER_RUN || grant.inFlight >= MAX_CONCURRENT_CALLS) {
-      send(res, 429, {
-        code: "rate_limited",
-        message: `One run makes at most ${MAX_CALLS_PER_RUN} calls, ${MAX_CONCURRENT_CALLS} at a time.`,
-      });
+    if (refusedOverCap(grant, res)) {
       return;
     }
     const asks = grant.runner.needsApproval?.(name) ?? grant.approvalTools.has(name);
