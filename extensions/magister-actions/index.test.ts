@@ -17,10 +17,13 @@ import {
   createMagisterActionTool,
   gatewayIsDrainingForRestart,
   holdForApprovalDecision,
+  isQueuedForApproval,
   magisterStandaloneToolNames,
   nativeActionContract,
   parseActionEnvelope,
+  requestStepsApproval,
 } from "./index.js";
+import { STEPS_UNANSWERED } from "./run-code.js";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const action = nativeActionContract.actions.find((row) => row.action === "get_brand");
@@ -1710,5 +1713,237 @@ describe("hold-the-turn approvals", () => {
     });
 
     expect(result).toBeNull();
+  });
+});
+
+describe("a script's calls and its one approval", () => {
+  const SENT = {
+    idempotency_key: "script-step-0001",
+    to: ["member@example.com"],
+    subject: "From a script",
+    body: "Body",
+  };
+
+  const queuedEnvelope = () =>
+    envelope({
+      ok: false,
+      operation_id: "op_queued_1",
+      side_effect: "external_write",
+      status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+      receipt: { approval_state: "deferred" },
+      error: {
+        code: "approval_required",
+        message: "This step needs the person's approval.",
+        retryable: false,
+        retry_after_seconds: null,
+        user_action: null,
+      },
+    });
+
+  const pendingEnvelope = (receipt: Record<string, unknown> = {}) =>
+    envelope({
+      ok: false,
+      operation_id: `op_${"b".repeat(32)}`,
+      side_effect: "external_write",
+      status: { state: "running", terminal: false, poll_after_seconds: 5, stale_seconds: 0 },
+      receipt: {
+        approval_id: "11111111-1111-4111-8111-111111111111",
+        approval_url: "https://app.test/api/approvals/open?approval=1",
+        approval_state: "pending",
+        approval_presentation: "inline_web",
+        permission_continuation: "automatic",
+        ...receipt,
+      },
+      error: {
+        code: "approval_required",
+        message: "User permission is required",
+        retryable: false,
+        retry_after_seconds: null,
+        user_action: null,
+      },
+    });
+
+  it("marks a script's call for the Gateway and hands back what it sent when queued", async () => {
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const seen: Array<Record<string, string>> = [];
+    const queued: Array<Record<string, unknown>> = [];
+    const tool = createMagisterActionTool(
+      api(),
+      writeAction,
+      async (_input, init) => {
+        seen.push(init?.headers as Record<string, string>);
+        return new Response(JSON.stringify(queuedEnvelope()), { status: 200 });
+      },
+      {},
+      { fromScript: { onQueued: (sent) => queued.push(sent) } },
+    );
+
+    const result = await tool.execute("call-script-1", SENT);
+
+    expect(seen[0]["x-magister-code-run"]).toBe("1");
+    expect(queued).toEqual([SENT]);
+    const answered = parseActionEnvelope(resultJson(result));
+    expect(answered && isQueuedForApproval(answered)).toBe(true);
+  });
+
+  it("never marks a chat's own call, and never holds a script's", async () => {
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const seen: Array<Record<string, string>> = [];
+    const chat = createMagisterActionTool(api(), action, async (_input, init) => {
+      seen.push(init?.headers as Record<string, string>);
+      return new Response(JSON.stringify(envelope()), { status: 200 });
+    });
+    await chat.execute("call-chat-1", {});
+    expect(seen[0]["x-magister-code-run"]).toBeUndefined();
+
+    // A Gateway that asked for the call alone and says to hold it: a script's
+    // call still returns at once, and nothing is published or queued.
+    const urls: string[] = [];
+    const queued: unknown[] = [];
+    const updates: unknown[] = [];
+    const script = createMagisterActionTool(
+      api(),
+      writeAction,
+      async (input) => {
+        urls.push(requestUrl(input as string));
+        return new Response(
+          JSON.stringify(
+            pendingEnvelope({
+              permission_hold: true,
+              hold_deadline: new Date(Date.now() + 60_000).toISOString(),
+              hold_poll_seconds: 2,
+            }),
+          ),
+          { status: 200 },
+        );
+      },
+      {},
+      { fromScript: { onQueued: (sent) => queued.push(sent) } },
+    );
+    const result = await script.execute("call-script-2", SENT, undefined, (update) =>
+      updates.push(update),
+    );
+    expect(resultJson(result)).toMatchObject({ status: { terminal: false } });
+    expect(urls).toHaveLength(1);
+    expect(queued).toEqual([]);
+    expect(updates).toEqual([]);
+  });
+
+  it("asks once for a run's steps, as the session that ran the script", async () => {
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const requests: Array<{ url: string; headers: Record<string, string>; body: unknown }> = [];
+    const updates: unknown[] = [];
+    const steps = [
+      { action: "send_email", arguments: SENT },
+      { action: "publish_content", arguments: { idempotency_key: "script-step-0002" } },
+    ];
+
+    const answer = await requestStepsApproval(
+      api(),
+      {
+        sessionKey: "agent:marketing:webchat:00000000-0000-4000-8000-000000000001",
+        sessionId: "s-1",
+      },
+      { steps, idempotencyKey: "run-code-steps-1", onUpdate: (update) => updates.push(update) },
+      async (input, init) => {
+        requests.push({
+          url: requestUrl(input as string),
+          headers: init?.headers as Record<string, string>,
+          body: JSON.parse(String(init?.body)),
+        });
+        return new Response(JSON.stringify(pendingEnvelope()), { status: 200 });
+      },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe(
+      "http://magister-gateway.internal:8081/api/agent/actions/steps_approval",
+    );
+    expect(requests[0].body).toEqual({ steps, idempotency_key: "run-code-steps-1" });
+    expect(requests[0].headers.authorization).toBe("Bearer secret-machine-token");
+    // The trusted card is published for the web chat; nothing says to hold, so the answer is the pending one.
+    expect(updates).toHaveLength(1);
+    expect(answer).toMatchObject({
+      status: { terminal: false },
+      receipt: { approval_state: "pending", approval_presentation: "inline_web" },
+    });
+  });
+
+  it("waits for the decision when the Gateway says to hold, and returns each step's outcome", async () => {
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const urls: string[] = [];
+    const answer = await requestStepsApproval(
+      api(),
+      {},
+      { steps: [{ action: "send_email", arguments: SENT }], idempotencyKey: "run-code-steps-2" },
+      async (input) => {
+        const url = requestUrl(input as string);
+        urls.push(url);
+        if (url.endsWith("/steps_approval")) {
+          return new Response(
+            JSON.stringify(
+              pendingEnvelope({
+                permission_hold: true,
+                hold_deadline: new Date(Date.now() + 60_000).toISOString(),
+                hold_poll_seconds: 2,
+              }),
+            ),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/approval_resolution_ack")) {
+          return new Response(JSON.stringify({ delivered: true }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify(
+            envelope({
+              receipt: {
+                approval: {
+                  state: "succeeded",
+                  terminal: true,
+                  receipt: { steps: [{ step: 1, status: "success" }], completed: 1, total: 1 },
+                },
+              },
+            }),
+          ),
+          { status: 200 },
+        );
+      },
+    );
+
+    expect(urls.map((url) => url.split("/").at(-1))).toEqual([
+      "steps_approval",
+      "get_action_approval",
+      "approval_resolution_ack",
+    ]);
+    expect(answer).toMatchObject({
+      operation_id: `op_${"b".repeat(32)}`,
+      status: { terminal: true },
+      receipt: { approval: { state: "succeeded", receipt: { completed: 1 } } },
+    });
+  }, 15_000);
+
+  it("tells a request that was never sent from one that went unanswered", async () => {
+    process.env.GATEWAY_TOKEN = "secret-machine-token";
+    const request = {
+      steps: [{ action: "send_email", arguments: SENT }],
+      idempotencyKey: "run-code-steps-3",
+    };
+    const answered = (response: () => Response | Promise<Response>) =>
+      requestStepsApproval(api(), {}, request, async () => response());
+    // Sent, and no usable answer came back: the person may have been asked.
+    expect(await answered(() => new Response("no", { status: 502 }))).toBe(STEPS_UNANSWERED);
+    expect(await answered(() => new Response("{}", { status: 200 }))).toBe(STEPS_UNANSWERED);
+    expect(
+      await answered(() => {
+        throw new Error("network");
+      }),
+    ).toBe(STEPS_UNANSWERED);
+    // Turned away before the steps were read: nobody was asked.
+    expect(await answered(() => new Response('{"detail":"bad"}', { status: 422 }))).toBeNull();
+    expect(await answered(() => new Response("", { status: 401 }))).toBeNull();
+    // Never sent at all.
+    delete process.env.GATEWAY_TOKEN;
+    expect(await answered(() => new Response("{}", { status: 200 }))).toBeNull();
   });
 });
