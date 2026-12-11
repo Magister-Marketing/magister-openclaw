@@ -373,7 +373,7 @@ function stable(value: unknown): unknown {
   return object
     ? Object.fromEntries(
         Object.keys(object)
-          .sort()
+          .toSorted()
           .map((key) => [key, stable(object[key])]),
       )
     : value;
