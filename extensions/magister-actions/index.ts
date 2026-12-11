@@ -42,6 +42,7 @@ import {
   hostedRunner,
   plainToolDenyList,
   RUN_CODE_TOOL_NAME,
+  STEPS_UNANSWERED,
   type StepsRequest,
 } from "./run-code.js";
 
@@ -1099,14 +1100,16 @@ function isPendingInlineCard(envelope: ActionEnvelope): boolean {
  * as any approval-gated tool call does: the pending card is published to the
  * chat, the call is held while the Gateway says to hold it, and the decision
  * (with each step's outcome) comes back as the result. Null when the request
- * could not be made at all; nothing was asked then.
+ * could not be made at all, or the Gateway turned it away before reading it:
+ * nothing was asked then. ``STEPS_UNANSWERED`` when it was sent and no usable
+ * answer came back: the Gateway may have asked the person anyway.
  */
 export async function requestStepsApproval(
   api: OpenClawPluginApi,
   context: OpenClawPluginToolContext,
   request: StepsRequest,
   fetchImpl: FetchLike = fetch,
-): Promise<ActionEnvelope | null> {
+): Promise<ActionEnvelope | typeof STEPS_UNANSWERED | null> {
   const brokerEnabled = process.env.MAGISTER_BROKER_BASE_URL === "http://127.0.0.1:18796";
   const gatewayToken = process.env.GATEWAY_TOKEN ?? (brokerEnabled ? "broker-local" : undefined);
   if (!gatewayToken) {
@@ -1122,7 +1125,7 @@ export async function requestStepsApproval(
   const runtimeSessionId = context.sessionId?.trim();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs);
-  let envelope: ActionEnvelope | null;
+  let envelope: ActionEnvelope;
   try {
     const response = await fetchImpl(`${config.endpoint}/steps_approval`, {
       method: "POST",
@@ -1137,19 +1140,27 @@ export async function requestStepsApproval(
       body: JSON.stringify({ steps: request.steps, idempotency_key: request.idempotencyKey }),
       signal: controller.signal,
     });
-    if (!response.ok) {
-      return null;
+    let answer: ActionEnvelope | null = null;
+    try {
+      // The Gateway's own answer, whatever its status: a refusal says why.
+      answer = parseActionEnvelope(
+        JSON.parse(await readBoundedBody(response, config.maxResponseBytes)),
+      );
+    } catch {
+      answer = null;
     }
-    envelope = parseActionEnvelope(
-      JSON.parse(await readBoundedBody(response, config.maxResponseBytes)),
-    );
+    if (!answer) {
+      // Turned away before the steps were read (the request itself was
+      // refused): nobody was asked. Any other answer that is not the
+      // Gateway's own is not known to have stopped short of asking.
+      return [400, 401, 403, 404, 413, 422].includes(response.status) ? null : STEPS_UNANSWERED;
+    }
+    envelope = answer;
   } catch {
-    return null;
+    // Timed out or dropped after it was sent.
+    return STEPS_UNANSWERED;
   } finally {
     clearTimeout(timeout);
-  }
-  if (!envelope) {
-    return null;
   }
   // The trusted card, while this call waits or after it returns (web chat
   // draws it from this update; the Gateway re-verifies the ids it carries).

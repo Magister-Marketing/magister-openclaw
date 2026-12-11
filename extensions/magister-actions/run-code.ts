@@ -47,7 +47,7 @@
 // turn budget counts a run as one call, which its own bounds (600 s, 200 calls,
 // 4 at a time, 25 steps for the person to approve) cap.
 import { execFile } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import http from "node:http";
 import { jsonResult, type OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
@@ -113,10 +113,12 @@ export type StepsOutcome = {
    * approved: the person approved and every step ran. stopped: they approved
    * and a step did not succeed (the steps after it did not run). denied: they
    * said no. pending: they have not decided; nothing has happened. not_asked:
-   * nobody was asked and nothing happened. failed: the approval ended without
-   * running the steps (it expired, or could not be read).
+   * nobody was asked and nothing happened. unanswered: the request to ask was
+   * sent and no answer came back, so the person may have been asked. failed:
+   * the approval ended without running the steps (it expired, or could not
+   * be read).
    */
-  state: "approved" | "stopped" | "denied" | "pending" | "not_asked" | "failed";
+  state: "approved" | "stopped" | "denied" | "pending" | "not_asked" | "unanswered" | "failed";
   message: string;
   /** Each step's outcome, in order: status success, failed, running or not_run. */
   steps?: unknown[];
@@ -127,7 +129,10 @@ export type StepsOutcome = {
 export type StepsRequest = {
   /** The queued calls, in the order the script made them. */
   steps: QueuedStep[];
-  /** One key per run: the same run asks once however often it is sent. */
+  /**
+   * One key for these exact steps (``stepsKey``): the same steps ask once,
+   * however often they are sent, by this run or by the same script run again.
+   */
   idempotencyKey: string;
   signal?: AbortSignal;
   onUpdate?: (update: ReturnType<typeof jsonResult>) => void;
@@ -337,6 +342,46 @@ const NOT_SENT_MESSAGE =
   "The queued steps could not be sent for approval. Nobody was asked and nothing happened; " +
   "run the script again.";
 
+/**
+ * A steps request that was sent and got no usable answer (it timed out, the
+ * connection dropped, the Gateway answered with an error it did not explain).
+ * The Gateway may have asked the person anyway, so this is never reported as
+ * "nobody was asked".
+ */
+export const STEPS_UNANSWERED = Object.freeze({ unanswered: true });
+
+const UNANSWERED_MESSAGE =
+  "The request to ask the person for these steps got no answer, so they may have been asked " +
+  "anyway. Nothing has run. Run the same script again, unchanged: the same steps ask for the " +
+  "same approval, never a second one, and its answer says whether the person is already deciding.";
+
+function stable(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stable);
+  }
+  const object = asObject(value);
+  return object
+    ? Object.fromEntries(
+        Object.keys(object)
+          .sort()
+          .map((key) => [key, stable(object[key])]),
+      )
+    : value;
+}
+
+/**
+ * The key a run's steps are asked under: the same steps, the same key. A
+ * script that is run again after its request went unanswered then reaches the
+ * approval it already has, as a call repeated with its own idempotency key
+ * does, instead of putting a second card in front of the person.
+ */
+export function stepsKey(steps: QueuedStep[]): string {
+  const digest = createHash("sha256")
+    .update(JSON.stringify(stable(steps)))
+    .digest("hex");
+  return `run-code-steps-${digest.slice(0, 40)}`;
+}
+
 /** What the person is shown and what happens next, for a request that waits. */
 function pendingMessage(receipt: Record<string, unknown>): string {
   const where =
@@ -356,6 +401,9 @@ function pendingMessage(receipt: Record<string, unknown>): string {
 
 /** The approval envelope a steps request ends with, as a StepsOutcome. */
 export function stepsOutcomeFromEnvelope(envelope: unknown): StepsOutcome {
+  if (envelope === STEPS_UNANSWERED) {
+    return { state: "unanswered", message: UNANSWERED_MESSAGE };
+  }
   const env = asObject(envelope);
   if (!env) {
     return { state: "not_asked", message: NOT_SENT_MESSAGE };
@@ -656,11 +704,31 @@ export function createBridgeHandler(now: () => number = Date.now) {
         grant.approvalTools.add(name);
         const { queued, ...alone } = answer.approval;
         if (queued) {
+          // The same call made again (same action, same arguments, its
+          // idempotency key among them) is the step it already is, as the
+          // call made twice outside a script is one approval.
+          const same = JSON.stringify(stable(queued));
+          const known = grant.steps.findIndex((step) => JSON.stringify(stable(step)) === same);
+          if (known < 0 && grant.steps.length >= MAX_STEPS_PER_RUN) {
+            // A tool is only known to ask once it has: the cap is checked
+            // again here, so the card is never refused whole for one step.
+            send(res, 429, {
+              code: "rate_limited",
+              message: `One run asks the person to approve at most ${MAX_STEPS_PER_RUN} steps.`,
+            });
+            return;
+          }
+          if (known < 0) {
+            grant.steps.push(queued);
+          }
           // The script reads the step's number; what to ask with stays here.
-          grant.steps.push(queued);
           send(res, 200, {
             ok: false,
-            approval: { queued: true, step: grant.steps.length, message: alone.message },
+            approval: {
+              queued: true,
+              step: known < 0 ? grant.steps.length : known + 1,
+              message: alone.message,
+            },
           });
           return;
         }
@@ -914,7 +982,7 @@ export async function runScript(params: {
     result.approval = result.ok
       ? await params.runner.askForSteps({
           steps: record.steps,
-          idempotencyKey: `run-code-steps-${randomUUID()}`,
+          idempotencyKey: stepsKey(record.steps),
           signal: params.signal,
           onUpdate: params.onUpdate,
         })
@@ -952,9 +1020,10 @@ export function outsideRunner(ask: (event: RunEvent) => Promise<unknown>): Runne
       const outcome = asObject(
         await ask({ type: "steps", steps: request.steps, idempotency_key: request.idempotencyKey }),
       );
+      // No answer over the open request: the Gateway may have asked already.
       return typeof outcome?.state === "string" && typeof outcome.message === "string"
         ? (outcome as StepsOutcome)
-        : { state: "not_asked", message: NOT_SENT_MESSAGE };
+        : { state: "unanswered", message: UNANSWERED_MESSAGE };
     },
   };
 }
@@ -1103,7 +1172,9 @@ const RUN_DESCRIPTION =
   "alone or inside text; Magister fills it in when that step runs. The script cannot print, " +
   "test or branch on such a value, and a call that runs at once cannot take it: either stops " +
   "the script there, the person is asked for the steps so far, and you do the rest with the " +
-  "real values afterwards. No network, no secrets; the workspace is read-only.";
+  "real values afterwards. The script reaches the package registries and the brand's own " +
+  "sites; any other host answers 403 until the person approves it (request_network_access, " +
+  "queued like any step). No secrets; the workspace is read-only.";
 
 export function createRunCodeTool(params: {
   context: OpenClawPluginToolContext;

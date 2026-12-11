@@ -28,6 +28,8 @@ import {
   runScript,
   searchActions,
   type StepsRequest,
+  STEPS_UNANSWERED,
+  stepsKey,
   stepsOutcomeFromEnvelope,
 } from "./run-code.js";
 
@@ -360,9 +362,9 @@ describe("the tools socket", () => {
     const { calls, runner } = recording({ send_email: QUEUED });
     const grant = grantForTest(runner);
     for (let i = 0; i < 25; i += 1) {
-      expect((await call("/v1/call/send_email", { grant, body: {} })).status).toBe(200);
+      expect((await call("/v1/call/send_email", { grant, body: { n: i } })).status).toBe(200);
     }
-    const over = await call("/v1/call/send_email", { grant, body: {} });
+    const over = await call("/v1/call/send_email", { grant, body: { n: 25 } });
     expect(over.status).toBe(429);
     expect(await over.json()).toMatchObject({
       message: "One run asks the person to approve at most 25 steps.",
@@ -371,6 +373,63 @@ describe("the tools socket", () => {
     expect(grantRecordForTest(grant)?.steps).toHaveLength(25);
     // Calls that ask nobody still run.
     expect((await call("/v1/call/get_marketing_plan", { grant, body: {} })).status).toBe(200);
+  });
+
+  it("makes the same call made again the step it already is", async () => {
+    const call = await bridge();
+    const { calls, runner } = recording({ send_email: QUEUED });
+    const grant = grantForTest(runner);
+    const body = { to: "a@b.test", idempotency_key: "welcome-0001" };
+    const first = await call("/v1/call/send_email", { grant, body });
+    // The same arguments in another order: still the same call.
+    const again = await call("/v1/call/send_email", {
+      grant,
+      body: { idempotency_key: "welcome-0001", to: "a@b.test" },
+    });
+    const other = await call("/v1/call/send_email", {
+      grant,
+      body: { to: "a@b.test", idempotency_key: "welcome-0002" },
+    });
+    expect(await first.json()).toMatchObject({ approval: { queued: true, step: 1 } });
+    expect(await again.json()).toMatchObject({ approval: { queued: true, step: 1 } });
+    expect(await other.json()).toMatchObject({ approval: { queued: true, step: 2 } });
+    expect(calls).toHaveLength(3);
+    // One approval for it, as the call made twice outside a script is one.
+    expect(grantRecordForTest(grant)?.steps).toEqual([
+      { action: "send_email", arguments: { ...body, sent: true } },
+      {
+        action: "send_email",
+        arguments: { to: "a@b.test", idempotency_key: "welcome-0002", sent: true },
+      },
+    ]);
+  });
+
+  it("holds the cap for a tool that is first seen asking on the step past it", async () => {
+    // Over MCP nothing says a tool asks until it has: 25 steps from one tool,
+    // then a 26th from another, must not put 26 on a card the Gateway refuses whole.
+    const call = await bridge();
+    const runner = bareRunner(async (name, args) => ({
+      status: 200,
+      answer: {
+        ok: false,
+        approval: {
+          operation_id: null,
+          approval_url: null,
+          message: "Queued.",
+          queued: { action: name, arguments: args },
+        },
+      },
+    }));
+    const grant = grantForTest(runner);
+    for (let i = 0; i < 25; i += 1) {
+      expect((await call("/v1/call/send_email", { grant, body: { n: i } })).status).toBe(200);
+    }
+    const over = await call("/v1/call/publish_content", { grant, body: { n: 26 } });
+    expect(over.status).toBe(429);
+    expect(await over.json()).toMatchObject({
+      message: "One run asks the person to approve at most 25 steps.",
+    });
+    expect(grantRecordForTest(grant)?.steps).toHaveLength(25);
   });
 
   it("caps an unknown backend's approvals by the tools that asked", async () => {
@@ -676,6 +735,39 @@ describe("one approval for a run's steps", () => {
     expect(link.message).toContain("come back after deciding");
   });
 
+  it("never says nobody was asked about a request that was sent and went unanswered", () => {
+    const outcome = stepsOutcomeFromEnvelope(STEPS_UNANSWERED);
+    expect(outcome.state).toBe("unanswered");
+    expect(outcome.message).toContain("may have been asked");
+    expect(outcome.message).toContain("Run the same script again, unchanged");
+    expect(outcome.message).not.toContain("Nobody was asked");
+  });
+
+  it("asks for the same steps under the same key, whatever order their arguments are in", () => {
+    const steps = [
+      { action: "send_email", arguments: { to: "a@b.test", idempotency_key: "k-1" } },
+      { action: "publish_content", arguments: { ref: "draft-1", idempotency_key: "k-2" } },
+    ];
+    const key = stepsKey(steps);
+    expect(key).toMatch(/^run-code-steps-[0-9a-f]{40}$/);
+    // The script run again: the same card, never a second one.
+    expect(
+      stepsKey([
+        { action: "send_email", arguments: { idempotency_key: "k-1", to: "a@b.test" } },
+        { arguments: { idempotency_key: "k-2", ref: "draft-1" }, action: "publish_content" },
+      ]),
+    ).toBe(key);
+    // Anything different is a different card.
+    expect(stepsKey([...steps].reverse())).not.toBe(key);
+    expect(stepsKey([steps[0]])).not.toBe(key);
+    expect(
+      stepsKey([
+        { action: "send_email", arguments: { to: "a@b.test", idempotency_key: "k-9" } },
+        steps[1],
+      ]),
+    ).not.toBe(key);
+  });
+
   it("says nobody was asked when the request could not be made or was refused", () => {
     expect(stepsOutcomeFromEnvelope(null)).toMatchObject({ state: "not_asked" });
     expect(
@@ -721,13 +813,13 @@ process.exit(${exit});
   it("asks once, when the script ends, for the steps it queued in order", async () => {
     const port = await bridgePort();
     const { asked, runner } = recording(
-      { send_email: QUEUED },
+      { send_email: QUEUED, create_ad_campaign: QUEUED },
       decided("succeeded", { steps: STEPS, completed: 2, total: 2 }),
     );
     const updates: unknown[] = [];
     const held = activeGrantCountForTest();
     const result = await runScript({
-      launcher: fakeLauncher(port, ["send_email", "get_marketing_plan", "send_email"], 0),
+      launcher: fakeLauncher(port, ["send_email", "get_marketing_plan", "create_ad_campaign"], 0),
       workspace: "/w",
       runner,
       language: "python",
@@ -743,9 +835,10 @@ process.exit(${exit});
     expect(asked).toHaveLength(1);
     expect(asked[0].steps).toEqual([
       { action: "send_email", arguments: { n: "send_email", sent: true } },
-      { action: "send_email", arguments: { n: "send_email", sent: true } },
+      { action: "create_ad_campaign", arguments: { n: "create_ad_campaign", sent: true } },
     ]);
-    expect(asked[0].idempotencyKey).toMatch(/^run-code-steps-[0-9a-f-]{36}$/);
+    // Keyed by the steps themselves: the same script run again asks for the same card.
+    expect(asked[0].idempotencyKey).toBe(stepsKey(asked[0].steps));
     expect(asked[0].onUpdate).toBeTypeOf("function");
     expect(result.approval).toMatchObject({ state: "approved", steps: STEPS });
     expect(result.approvals_pending).toBeUndefined();
@@ -777,11 +870,11 @@ process.exit(${exit});
   it("asks for the steps queued so far when the script stopped to wait for one of them", async () => {
     const port = await bridgePort();
     const { asked, runner } = recording(
-      { send_email: QUEUED },
+      { send_email: QUEUED, create_ad_campaign: QUEUED },
       decided("succeeded", { steps: STEPS, completed: 2, total: 2 }),
     );
     const result = await runScript({
-      launcher: fakeLauncher(port, ["send_email", "send_email"], PENDING_EXIT),
+      launcher: fakeLauncher(port, ["send_email", "create_ad_campaign"], PENDING_EXIT),
       workspace: "/w",
       runner,
       language: "python",
@@ -894,9 +987,9 @@ describe("an outside agent's run", () => {
       steps: [{ action: "send_email", arguments: {} }],
       idempotency_key: "k-1",
     });
-    // An answer that is not an outcome means nobody was asked.
+    // No answer over the open request: the Gateway may have asked already.
     const silent = outsideRunner(async () => null);
-    expect((await silent.askForSteps({ steps: [], idempotencyKey: "k" })).state).toBe("not_asked");
+    expect((await silent.askForSteps({ steps: [], idempotencyKey: "k" })).state).toBe("unanswered");
     expect(await silent.search("x", 1)).toEqual([]);
   });
 

@@ -23,6 +23,7 @@ import {
   parseActionEnvelope,
   requestStepsApproval,
 } from "./index.js";
+import { STEPS_UNANSWERED } from "./run-code.js";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const action = nativeActionContract.actions.find((row) => row.action === "get_brand");
@@ -1918,41 +1919,27 @@ describe("a script's calls and its one approval", () => {
     });
   }, 15_000);
 
-  it("answers null when the request could not be made, so nothing is said to be asked", async () => {
+  it("tells a request that was never sent from one that went unanswered", async () => {
     process.env.GATEWAY_TOKEN = "secret-machine-token";
     const request = {
       steps: [{ action: "send_email", arguments: SENT }],
       idempotencyKey: "run-code-steps-3",
     };
+    const answered = (response: () => Response | Promise<Response>) =>
+      requestStepsApproval(api(), {}, request, async () => response());
+    // Sent, and no usable answer came back: the person may have been asked.
+    expect(await answered(() => new Response("no", { status: 502 }))).toBe(STEPS_UNANSWERED);
+    expect(await answered(() => new Response("{}", { status: 200 }))).toBe(STEPS_UNANSWERED);
     expect(
-      await requestStepsApproval(
-        api(),
-        {},
-        request,
-        async () => new Response("no", { status: 502 }),
-      ),
-    ).toBeNull();
-    expect(
-      await requestStepsApproval(
-        api(),
-        {},
-        request,
-        async () => new Response("{}", { status: 200 }),
-      ),
-    ).toBeNull();
-    expect(
-      await requestStepsApproval(api(), {}, request, async () => {
+      await answered(() => {
         throw new Error("network");
       }),
-    ).toBeNull();
+    ).toBe(STEPS_UNANSWERED);
+    // Turned away before the steps were read: nobody was asked.
+    expect(await answered(() => new Response('{"detail":"bad"}', { status: 422 }))).toBeNull();
+    expect(await answered(() => new Response("", { status: 401 }))).toBeNull();
+    // Never sent at all.
     delete process.env.GATEWAY_TOKEN;
-    expect(
-      await requestStepsApproval(
-        api(),
-        {},
-        request,
-        async () => new Response("{}", { status: 200 }),
-      ),
-    ).toBeNull();
+    expect(await answered(() => new Response("{}", { status: 200 }))).toBeNull();
   });
 });
