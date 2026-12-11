@@ -10,6 +10,7 @@ import {
   answerFromToolPayload,
   type CodeAction,
   createBridgeHandler,
+  createOutsideRunHandlers,
   createRunCodeTool,
   GRANT_HEADER,
   grantForTest,
@@ -18,8 +19,10 @@ import {
   latestStepUsed,
   launcherArgs,
   needsApproval,
+  outsideRunner,
   PENDING_EXIT,
   plainToolDenyList,
+  type RunEvent,
   runCodeArgv,
   type Runner,
   runScript,
@@ -822,5 +825,212 @@ process.exit(${exit});
     expect(result.ok).toBe(true);
     expect(asked).toEqual([]);
     expect(result.approval).toBeUndefined();
+  });
+});
+
+describe("an outside agent's run", () => {
+  it("asks the Gateway for every call and queues what it deferred", async () => {
+    const asked: RunEvent[] = [];
+    const runner = outsideRunner(async (event) => {
+      asked.push(event);
+      if (event.type === "search") {
+        return { actions: [{ name: "send_email" }] };
+      }
+      if (event.type === "steps") {
+        return {
+          state: "pending",
+          message: "Show the person the approval.",
+          approval_url: "https://m.test/a/1",
+        };
+      }
+      return event.tool === "send_email"
+        ? {
+            error: "needs_approval",
+            deferred: true,
+            message: "This step needs the person's approval.",
+          }
+        : event.tool === "publish_content"
+          ? { error: "needs_approval", approval_url: "https://m.test/a/2", message: "Approve it." }
+          : event.tool === "nope"
+            ? { error: "unsupported_operation", message: "Not one of this connection's tools." }
+            : { items: [1, 2] };
+    });
+    // A tool's payload comes back as the script reads it.
+    expect(await runner.call("list_trackers", { project_id: "p1" })).toEqual({
+      status: 200,
+      answer: { ok: true, result: { items: [1, 2] } },
+    });
+    // Deferred by the Gateway: queued for the run's one approval, with what was asked.
+    expect((await runner.call("send_email", { to: "a@b.test" })).answer.approval).toEqual({
+      queued: { action: "send_email", arguments: { to: "a@b.test" } },
+      operation_id: null,
+      approval_url: null,
+      message: "This step needs the person's approval.",
+    });
+    // Asked for by itself (a Gateway that does not queue): listed alone, never queued.
+    expect((await runner.call("publish_content", {})).answer.approval?.queued).toBeUndefined();
+    expect((await runner.call("nope", {})).answer.error?.code).toBe("unsupported_operation");
+    expect(await runner.search("email", 3)).toEqual([{ name: "send_email" }]);
+    expect(
+      await runner.askForSteps({
+        steps: [{ action: "send_email", arguments: {} }],
+        idempotencyKey: "k-1",
+      }),
+    ).toEqual({
+      state: "pending",
+      message: "Show the person the approval.",
+      approval_url: "https://m.test/a/1",
+    });
+    expect(asked.map((event) => event.type)).toEqual([
+      "call",
+      "call",
+      "call",
+      "call",
+      "search",
+      "steps",
+    ]);
+    expect(asked.at(-1)).toEqual({
+      type: "steps",
+      steps: [{ action: "send_email", arguments: {} }],
+      idempotency_key: "k-1",
+    });
+    // An answer that is not an outcome means nobody was asked.
+    const silent = outsideRunner(async () => null);
+    expect((await silent.askForSteps({ steps: [], idempotencyKey: "k" })).state).toBe("not_asked");
+    expect(await silent.search("x", 1)).toEqual([]);
+  });
+
+  /** The two routes on one port, with a launcher that makes `calls` through the bridge. */
+  async function outsideRun(calls: string[], exit = 0) {
+    const bridge = await bridgePort();
+    const folder = mkdtempSync(join(tmpdir(), "outside-run-"));
+    folders.push(folder);
+    const launcher = join(folder, "launcher.mjs");
+    writeFileSync(
+      launcher,
+      `#!/usr/bin/env node
+for (const name of ${JSON.stringify(calls)}) {
+  const res = await fetch("http://127.0.0.1:${bridge}/v1/call/" + name, {
+    method: "POST",
+    headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+    body: JSON.stringify({ arguments: { n: name } }),
+  });
+  console.log(JSON.stringify(await res.json()));
+}
+process.exit(${exit});
+`,
+    );
+    chmodSync(launcher, 0o755);
+    const handlers = createOutsideRunHandlers({
+      workspace: () => "/w",
+      bridge: async () => true,
+      launcher,
+    });
+    const server = http.createServer((req, res) => {
+      void (req.url === "/v1/code-run/answer" ? handlers.answer(req, res) : handlers.run(req, res));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const post = (path: string, body: unknown) =>
+      fetch(base + path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    return { post };
+  }
+
+  /** Read a run's lines, answering each thing it asks with `answer(event)`. */
+  async function follow(
+    response: Response,
+    post: (path: string, body: unknown) => Promise<Response>,
+    answer: (event: Record<string, unknown>) => unknown,
+  ) {
+    const events: Array<Record<string, unknown>> = [];
+    let run = "";
+    let buffer = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let end: number;
+      while ((end = buffer.indexOf("\n")) >= 0) {
+        const event = JSON.parse(buffer.slice(0, end)) as Record<string, unknown>;
+        buffer = buffer.slice(end + 1);
+        events.push(event);
+        if (event.type === "run") {
+          run = event.run as string;
+        } else if (event.type !== "result") {
+          const sent = await post("/v1/code-run/answer", {
+            run,
+            id: event.id,
+            answer: answer(event),
+          });
+          expect(sent.status).toBe(200);
+        }
+      }
+    }
+    return { events, run };
+  }
+
+  it("runs the script over one open request: each call out as a line, each answer posted back", async () => {
+    const { post } = await outsideRun(["list_trackers", "send_email"]);
+    const started = await post("/v1/code-run", { language: "python", code: "print(1)" });
+    expect(started.status).toBe(200);
+    const { events, run } = await follow(started, post, (event) =>
+      event.type === "steps"
+        ? { state: "pending", message: "Show the person the approval." }
+        : event.tool === "send_email"
+          ? { error: "needs_approval", deferred: true, message: "Queued." }
+          : { items: [] },
+    );
+    expect(events.map((event) => event.type)).toEqual(["run", "call", "call", "steps", "result"]);
+    expect(events[1]).toMatchObject({ tool: "list_trackers", arguments: { n: "list_trackers" } });
+    expect(events[3]).toMatchObject({
+      steps: [{ action: "send_email", arguments: { n: "send_email" } }],
+    });
+    const result = events[4].result as { ok: boolean; stdout: string; approval: unknown };
+    expect(result.ok).toBe(true);
+    expect(result.stdout.trim().split("\n")).toEqual([
+      '{"ok":true,"result":{"items":[]}}',
+      '{"ok":false,"approval":{"queued":true,"step":1,"message":"Queued."}}',
+    ]);
+    expect(result.approval).toEqual({ state: "pending", message: "Show the person the approval." });
+    // The run is over: its id answers nothing any more.
+    const late = await post("/v1/code-run/answer", { run, id: events[1].id, answer: {} });
+    expect(late.status).toBe(404);
+  });
+
+  it("refuses a body that is not a script, an answer nobody waits for, and a machine with no sandbox", async () => {
+    const { post } = await outsideRun([]);
+    for (const body of [
+      {},
+      { language: "ruby", code: "x" },
+      { language: "python", code: "" },
+      { language: "python", code: "x", timeout_seconds: 1 },
+    ]) {
+      expect((await post("/v1/code-run", body)).status).toBe(400);
+    }
+    expect(
+      (await post("/v1/code-run/answer", { run: "nope", id: "nope", answer: {} })).status,
+    ).toBe(404);
+    const none = createOutsideRunHandlers({
+      workspace: () => "/w",
+      bridge: async () => false,
+      launcher: "/x",
+    });
+    const server = http.createServer((req, res) => void none.run(req, res));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const unavailable = await fetch(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/code-run`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ language: "python", code: "print(1)" }),
+      },
+    );
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ code: "not_available" });
   });
 });

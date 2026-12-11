@@ -8,8 +8,13 @@
 //   agent would call itself (same Gateway checks, envelope, activity log and
 //   per-chat availability), never one the machine's tool policy denies;
 // - an outside agent's magister_run (Claude Code, Codex, Claude, ChatGPT over
-//   MCP): each call goes to the Gateway under that connection's own grant, so
-//   its scopes and client rules apply inside the script exactly as outside it.
+//   MCP): the Gateway opens one request to this machine for the script and
+//   keeps it open. Each call the script makes is written to that response as
+//   a line; the Gateway makes it inside the MCP request that asked for the
+//   run, so that connection's scopes and client rules apply inside the script
+//   exactly as outside it, and posts the answer back. This machine never
+//   holds that connection's identity, and the Gateway accepts nothing for a
+//   run from anywhere but its own open request.
 //
 // Code may call what the agent may call, under the same rules. An action the
 // brand's settings allow runs inside the script, as it does in a chat. One
@@ -510,13 +515,13 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
   res.end(raw);
 }
 
-function readBody(req: http.IncomingMessage): Promise<unknown> {
+function readBody(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         reject(new Error("too large"));
         req.destroy();
         return;
@@ -861,6 +866,9 @@ export async function runScript(params: {
           maxBuffer: 8 * MAX_OUTPUT_BYTES,
           timeout: (timeout + 15) * 1000,
           killSignal: "SIGKILL",
+          // The script stops when what asked for it does (a stopped turn, a
+          // closed request): nothing is left running for nobody.
+          signal: params.signal,
         },
         (error, stdout, stderr) => {
           const code =
@@ -913,6 +921,171 @@ export async function runScript(params: {
       : notAsked(record.steps.length);
   }
   return result;
+}
+
+/** What an outside run asks the Gateway for over its open request. */
+export type RunEvent =
+  | { type: "call"; tool: string; arguments: Record<string, unknown> }
+  | { type: "search"; query: string; limit: number }
+  | { type: "steps"; steps: QueuedStep[]; idempotency_key: string };
+
+/**
+ * An outside agent's run: every call, search and the run's one approval is
+ * asked of the Gateway (`ask`), which answers as the connection that asked
+ * for the run. A tool's answer is the MCP tool's payload.
+ */
+export function outsideRunner(ask: (event: RunEvent) => Promise<unknown>): Runner {
+  return {
+    async call(name, args) {
+      const payload = await ask({ type: "call", tool: name, arguments: args });
+      const answer = answerFromToolPayload(payload);
+      if (answer.approval && asObject(payload)?.deferred === true) {
+        answer.approval.queued = { action: name, arguments: args };
+      }
+      return { status: 200, answer };
+    },
+    async search(query, limit) {
+      const found = asObject(await ask({ type: "search", query, limit }))?.actions;
+      return Array.isArray(found) ? found : [];
+    },
+    async askForSteps(request) {
+      const outcome = asObject(
+        await ask({ type: "steps", steps: request.steps, idempotency_key: request.idempotencyKey }),
+      );
+      return typeof outcome?.state === "string" && typeof outcome.message === "string"
+        ? (outcome as StepsOutcome)
+        : { state: "not_asked", message: NOT_SENT_MESSAGE };
+    },
+  };
+}
+
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+const CONNECTION_CLOSED = {
+  error: "upstream_failed",
+  message: "The connection that asked for this run closed.",
+};
+
+/**
+ * The two routes an outside run uses, both reachable only with the machine's
+ * gateway token. `run` takes the script and answers with lines: first the
+ * run's id, then one line per thing the script asks of the Gateway (each with
+ * an id), last the result. `answer` takes the Gateway's answer to one of
+ * those lines. A run's id is known only to the request that started it.
+ */
+export function createOutsideRunHandlers(params: {
+  workspace: () => string;
+  /** Serve (or find) the bridge; false when this machine has none. */
+  bridge: () => Promise<boolean>;
+  launcher?: string;
+}) {
+  const open = new Map<string, Map<string, (answer: unknown) => void>>();
+  const reply = (res: http.ServerResponse, status: number, body: unknown) => {
+    send(res, status, body);
+    return true;
+  };
+  // A body that is too large, not JSON or not an object reads as null.
+  async function readObject(
+    req: http.IncomingMessage,
+    limit?: number,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      return asObject(await readBody(req, limit));
+    } catch {
+      return null;
+    }
+  }
+
+  async function run(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+    if (req.method !== "POST") {
+      return reply(res, 405, { code: "validation_error", message: "Use POST." });
+    }
+    const body = await readObject(req);
+    const language = body?.language;
+    const code = body?.code;
+    const seconds = body?.timeout_seconds;
+    if (
+      (language !== "python" && language !== "node") ||
+      typeof code !== "string" ||
+      !code ||
+      (seconds !== undefined &&
+        !(typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 5))
+    ) {
+      return reply(res, 400, {
+        code: "validation_error",
+        message: "Send {language: python|node, code, timeout_seconds?}.",
+      });
+    }
+    // Only the machine's own sandbox launcher runs a script (a test passes its own).
+    const launcher =
+      params.launcher ??
+      (process.env.MAGISTER_TOOL_SANDBOX_LAUNCHER === SANDBOX_LAUNCHER ? SANDBOX_LAUNCHER : null);
+    if (!launcher || !(await params.bridge())) {
+      return reply(res, 503, {
+        code: "not_available",
+        message: "This machine cannot run code yet.",
+      });
+    }
+    const runId = randomUUID();
+    const pending = new Map<string, (answer: unknown) => void>();
+    open.set(runId, pending);
+    const gone = new AbortController();
+    const line = (event: Record<string, unknown>) => res.write(`${JSON.stringify(event)}\n`);
+    res.on("close", () => {
+      // Nobody is left to answer or to read the result: stop the script.
+      gone.abort();
+      for (const resolve of pending.values()) {
+        resolve(CONNECTION_CLOSED);
+      }
+      pending.clear();
+    });
+    res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
+    line({ type: "run", run: runId });
+    try {
+      const result = await runScript({
+        launcher,
+        workspace: params.workspace(),
+        runner: outsideRunner(
+          (event) =>
+            new Promise((resolve) => {
+              if (gone.signal.aborted) {
+                resolve(CONNECTION_CLOSED);
+                return;
+              }
+              const id = randomUUID();
+              pending.set(id, resolve);
+              line({ ...event, id });
+            }),
+        ),
+        language,
+        code,
+        timeoutSeconds: seconds as number | undefined,
+        signal: gone.signal,
+      });
+      line({ type: "result", result });
+    } finally {
+      open.delete(runId);
+      res.end();
+    }
+    return true;
+  }
+
+  async function answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+    if (req.method !== "POST") {
+      return reply(res, 405, { code: "validation_error", message: "Use POST." });
+    }
+    const body = await readObject(req, MAX_ANSWER_BYTES);
+    const id = body?.id;
+    const pending = typeof body?.run === "string" ? open.get(body.run) : undefined;
+    const resolve = typeof id === "string" ? pending?.get(id) : undefined;
+    if (!pending || typeof id !== "string" || !resolve) {
+      return reply(res, 404, { code: "not_found", message: "No run is waiting for that answer." });
+    }
+    pending.delete(id);
+    resolve(body?.answer);
+    return reply(res, 200, { ok: true });
+  }
+
+  return { run, answer };
 }
 
 const RUN_DESCRIPTION =

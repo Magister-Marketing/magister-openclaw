@@ -36,6 +36,7 @@ import {
 } from "./repo-checkout.js";
 import {
   type CodeAction,
+  createOutsideRunHandlers,
   createRunCodeTool,
   ensureToolsBridge,
   hostedRunner,
@@ -1569,6 +1570,31 @@ export default definePluginEntry({
       gatewayRuntimeScopeSurface: "write-default",
       handler: handleRepoInstall,
     });
+    // The socket a script's calls arrive on, served from the first run on.
+    const toolsBridge = () =>
+      process.env.MAGISTER_TOOLS_SOCKET
+        ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET)
+        : Promise.resolve(false);
+    // A script an outside agent asked the Gateway to run here (magister_run):
+    // the Gateway holds the first request open and answers on the second.
+    const outsideRun = createOutsideRunHandlers({
+      workspace: () => resolveConfig(api).workspaceDir,
+      bridge: toolsBridge,
+    });
+    api.registerHttpRoute({
+      path: "/v1/code-run",
+      auth: "gateway",
+      match: "exact",
+      gatewayRuntimeScopeSurface: "write-default",
+      handler: outsideRun.run,
+    });
+    api.registerHttpRoute({
+      path: "/v1/code-run/answer",
+      auth: "gateway",
+      match: "exact",
+      gatewayRuntimeScopeSurface: "write-default",
+      handler: outsideRun.answer,
+    });
     // Checkouts expire on their own schedule, not only when another one is
     // requested — a machine that never checks out again must still not hold a
     // repository on its volume indefinitely.
@@ -1617,10 +1643,7 @@ export default definePluginEntry({
             (request) => requestStepsApproval(api, context, request),
           ),
           policyPlain: () => plainToolDenyList(api.config) !== null,
-          bridge: () =>
-            process.env.MAGISTER_TOOLS_SOCKET
-              ? ensureToolsBridge(process.env.MAGISTER_TOOLS_SOCKET)
-              : Promise.resolve(false),
+          bridge: toolsBridge,
         });
       },
       { name: RUN_CODE_TOOL_NAME },
