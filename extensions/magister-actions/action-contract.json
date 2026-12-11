@@ -1872,6 +1872,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -1984,6 +1985,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -2176,6 +2178,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -2462,6 +2465,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -4309,7 +4313,7 @@
       "action": "list_ads",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Lists the selected project's paid ads as campaigns with their ad sets and ads on Meta Ads, TikTok Ads, LinkedIn Ads, Pinterest Ads, X Ads, Reddit Ads, ChatGPT Ads, and Google Ads, with each one's spend and results for a date range, each ad's text, image and link tags, and whether it is spending now.",
+      "description": "Lists the selected project's paid ads as campaigns with their ad sets and ads on Meta Ads, TikTok Ads, LinkedIn Ads, Pinterest Ads, X Ads, Reddit Ads, ChatGPT Ads, and Google Ads, with each one's spend and results for a date range, each ad's text, image and link tags, whether it is spending now, and, where Google Analytics is connected, the site visits, key events and revenue its tagged clicks led to.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
@@ -7160,6 +7164,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "9239b59ef6a3efd3a814466e813cc2a9b4940d9774263fdef1eed0936fdc8bd5",
+  "registry_revision": "48e0105cb8bcc696366b10c3327438ccc18166119b8d31844c3754a3c34f7c7d",
   "schema_version": 1
 }
