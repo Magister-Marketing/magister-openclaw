@@ -614,8 +614,8 @@ export function latestStepUsed(value: unknown): number {
 
 /**
  * Refuses a call or a search past the run's caps, and says so; false when it
- * may go on. A search counts as a call: the Gateway ranks every tool for each
- * one, and nothing else bounds how many a script makes.
+ * may go on. A search counts as a call: over MCP the Gateway ranks every tool
+ * for each one.
  */
 function refusedOverCap(grant: Grant, res: http.ServerResponse): boolean {
   if (grant.admitted < MAX_CALLS_PER_RUN && grant.inFlight < MAX_CONCURRENT_CALLS) {
@@ -645,10 +645,10 @@ export function createBridgeHandler(now: () => number = Date.now) {
       if (refusedOverCap(grant, res)) {
         return;
       }
+      const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
       grant.admitted += 1;
       grant.inFlight += 1;
       try {
-        const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
         send(res, 200, {
           actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
         });
