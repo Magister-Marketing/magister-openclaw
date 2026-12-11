@@ -26,6 +26,7 @@ import {
   runCodeArgv,
   type Runner,
   runScript,
+  SearchRefused,
   searchActions,
   type StepsRequest,
   STEPS_UNANSWERED,
@@ -1027,7 +1028,33 @@ describe("an outside agent's run", () => {
     // No answer over the open request: the Gateway may have asked already.
     const silent = outsideRunner(async () => null);
     expect((await silent.askForSteps({ steps: [], idempotencyKey: "k" })).state).toBe("unanswered");
-    expect(await silent.search("x", 1)).toEqual([]);
+    // A search that did not answer, or that the Gateway turned away (the
+    // connection's rate limit), is that failure, never "no tools".
+    await expect(silent.search("x", 1)).rejects.toBeInstanceOf(SearchRefused);
+    const limited = outsideRunner(async () => ({
+      error: "rate_limited",
+      message: "Too many calls.",
+    }));
+    await expect(limited.search("x", 1)).rejects.toMatchObject({
+      code: "rate_limited",
+      message: "Too many calls.",
+    });
+  });
+
+  it("answers a refused search with its error, as a refused call is answered", async () => {
+    const call = await bridge();
+    const runner = bareRunner(async () => ({ status: 200, answer: { ok: true, result: {} } }));
+    runner.search = async () => {
+      throw new SearchRefused("rate_limited", "Too many calls.");
+    };
+    const grant = grantForTest(runner);
+    const refused = await call("/v1/search?q=post", { grant });
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({ code: "rate_limited", message: "Too many calls." });
+    runner.search = async () => {
+      throw new SearchRefused("upstream_failed", "The search failed.");
+    };
+    expect((await call("/v1/search?q=post", { grant })).status).toBe(502);
   });
 
   /** The two routes on one port, with a launcher that makes `calls` through the bridge. */

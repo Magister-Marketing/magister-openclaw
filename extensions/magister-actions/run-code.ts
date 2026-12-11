@@ -614,6 +614,20 @@ export function latestStepUsed(value: unknown): number {
 }
 
 /**
+ * A search that did not answer, or that the Gateway turned away (the
+ * connection's rate limit): the script reads it as that error, as a refused
+ * call's, never as "no tools".
+ */
+export class SearchRefused extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
  * Refuses a call or a search past the run's caps, and says so; false when it
  * may go on. A search counts as a call: over MCP the Gateway ranks every tool
  * for each one.
@@ -652,6 +666,14 @@ export function createBridgeHandler(now: () => number = Date.now) {
       try {
         send(res, 200, {
           actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
+        });
+      } catch (error) {
+        if (!(error instanceof SearchRefused)) {
+          throw error;
+        }
+        send(res, error.code === "rate_limited" ? 429 : 502, {
+          code: error.code,
+          message: error.message,
         });
       } finally {
         grant.inFlight -= 1;
@@ -1045,8 +1067,14 @@ export function outsideRunner(ask: (event: RunEvent) => Promise<unknown>): Runne
       return { status: 200, answer };
     },
     async search(query, limit) {
-      const found = asObject(await ask({ type: "search", query, limit }))?.actions;
-      return Array.isArray(found) ? found : [];
+      const answer = asObject(await ask({ type: "search", query, limit }));
+      if (Array.isArray(answer?.actions)) {
+        return answer.actions;
+      }
+      throw new SearchRefused(
+        typeof answer?.error === "string" ? answer.error : "upstream_failed",
+        typeof answer?.message === "string" ? answer.message : "The search got no answer.",
+      );
     },
     async askForSteps(request) {
       const outcome = asObject(
