@@ -6,7 +6,7 @@
       "delegation_safe_tools": [],
       "hosted_agent_tools": [],
       "mcp_tool_actions": ["llm"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": "Core model traffic is host-owned and is not a model-visible tool.",
       "rollout_service": null,
@@ -28,7 +28,7 @@
         }
       ],
       "mcp_tool_actions": ["web_search"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -50,7 +50,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:resend"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["resend"],
       "remediation": null,
       "rollout_service": null,
@@ -69,16 +69,23 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_integration_read"
+        },
+        {
+          "action": "competitor_paid_search",
+          "approval_policy": "none",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "none",
+          "tool_name": "magister_competitor_paid_search"
         }
       ],
-      "mcp_tool_actions": ["dataforseo"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "mcp_tool_actions": ["dataforseo", "competitor_paid_search"],
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["dataforseo"],
       "remediation": null,
       "rollout_service": null,
       "skill_name": "magister-dataforseo",
       "status": "typed",
-      "transport_modes": ["json_v1"]
+      "transport_modes": ["json_v1", "native_json"]
     },
     {
       "capability_id": "zernio_linkedin",
@@ -196,7 +203,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -320,7 +327,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -452,7 +459,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -576,7 +583,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -700,7 +707,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -824,7 +831,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -948,7 +955,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1040,7 +1047,7 @@
         "delete_social_post",
         "get_social_analytics"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1164,7 +1171,7 @@
         "reply_in_social_inbox",
         "moderate_social_comment"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1256,7 +1263,7 @@
         "delete_social_post",
         "get_social_analytics"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1372,7 +1379,7 @@
         "get_social_thread",
         "reply_in_social_inbox"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1464,7 +1471,7 @@
         "delete_social_post",
         "get_social_analytics"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1520,7 +1527,7 @@
         "update_blog_post",
         "publish_content"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -1556,7 +1563,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:wix"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["wix"],
       "remediation": null,
       "rollout_service": null,
@@ -1618,7 +1625,7 @@
         "update_blog_post",
         "publish_content"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["wordpress"],
       "remediation": null,
       "rollout_service": null,
@@ -1654,7 +1661,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:shopify"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["shopify"],
       "remediation": null,
       "rollout_service": null,
@@ -1690,7 +1697,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:posthog"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["posthog"],
       "remediation": null,
       "rollout_service": null,
@@ -1726,7 +1733,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:google_analytics"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["ga4", "ga4_admin"],
       "remediation": null,
       "rollout_service": null,
@@ -1748,7 +1755,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:google_search_console"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["search_console"],
       "remediation": null,
       "rollout_service": null,
@@ -1770,7 +1777,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:fathom"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["fathom"],
       "remediation": null,
       "rollout_service": null,
@@ -1806,7 +1813,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:mixpanel"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["mixpanel"],
       "remediation": null,
       "rollout_service": null,
@@ -1828,7 +1835,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:hotjar"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["hotjar"],
       "remediation": null,
       "rollout_service": null,
@@ -1850,7 +1857,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:ahrefs"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["ahrefs"],
       "remediation": null,
       "rollout_service": null,
@@ -1936,7 +1943,7 @@
         "open_pull_request",
         "merge_pull_request"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["github"],
       "remediation": null,
       "rollout_service": null,
@@ -1972,7 +1979,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:vercel"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["vercel"],
       "remediation": null,
       "rollout_service": null,
@@ -1986,7 +1993,7 @@
       "delegation_safe_tools": [],
       "hosted_agent_tools": [],
       "mcp_tool_actions": ["proxy:slack"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": "A purpose-built Hosted Agent action is not available yet.",
       "rollout_service": null,
@@ -2078,7 +2085,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["google_ads"],
       "remediation": null,
       "rollout_service": null,
@@ -2164,7 +2171,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2250,7 +2257,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2336,7 +2343,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2422,7 +2429,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2508,7 +2515,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2594,7 +2601,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2680,7 +2687,7 @@
         "activate_ad_campaign",
         "pause_ad_campaign"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2716,7 +2723,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:hubspot"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["hubspot"],
       "remediation": null,
       "rollout_service": null,
@@ -2752,7 +2759,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:apollo"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["apollo"],
       "remediation": null,
       "rollout_service": null,
@@ -2788,7 +2795,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:intercom"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["intercom"],
       "remediation": null,
       "rollout_service": null,
@@ -2824,7 +2831,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:instantly"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["instantly"],
       "remediation": null,
       "rollout_service": null,
@@ -2860,7 +2867,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:google_workspace"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [
         "google_drive",
         "google_sheets",
@@ -2895,7 +2902,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:gmail", "send_email", "create_gmail_draft"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -2931,7 +2938,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:notion"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["notion"],
       "remediation": null,
       "rollout_service": null,
@@ -2953,7 +2960,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:stripe"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["stripe"],
       "remediation": null,
       "rollout_service": null,
@@ -2989,7 +2996,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:zapier"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["zapier"],
       "remediation": null,
       "rollout_service": null,
@@ -3025,7 +3032,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:buffer"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["buffer"],
       "remediation": null,
       "rollout_service": null,
@@ -3061,7 +3068,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:typefully"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["typefully"],
       "remediation": null,
       "rollout_service": null,
@@ -3097,7 +3104,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:postbridge"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["postbridge"],
       "remediation": null,
       "rollout_service": null,
@@ -3133,7 +3140,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:kit"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["kit"],
       "remediation": null,
       "rollout_service": null,
@@ -3169,13 +3176,93 @@
         }
       ],
       "mcp_tool_actions": ["proxy:activecampaign"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["activecampaign"],
       "remediation": null,
       "rollout_service": null,
       "skill_name": "magister-activecampaign",
       "status": "typed",
       "transport_modes": ["json_v1"]
+    },
+    {
+      "capability_id": "ad_inspiration",
+      "connection_slug": null,
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "search_ad_examples",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_search_ad_examples"
+        },
+        {
+          "action": "get_ad_example",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_ad_example"
+        },
+        {
+          "action": "find_similar_ads",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_find_similar_ads"
+        },
+        {
+          "action": "list_ad_collections",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_ad_collections"
+        },
+        {
+          "action": "get_ad_collection",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_ad_collection"
+        },
+        {
+          "action": "analyze_ad",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_analyze_ad"
+        },
+        {
+          "action": "create_ad_from_reference",
+          "approval_policy": "exact_payload",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "spend",
+          "tool_name": "magister_create_ad_from_reference"
+        },
+        {
+          "action": "save_page_as_reference",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "internal_write",
+          "tool_name": "magister_save_page_as_reference"
+        }
+      ],
+      "mcp_tool_actions": [
+        "search_ad_examples",
+        "get_ad_example",
+        "find_similar_ads",
+        "list_ad_collections",
+        "get_ad_collection",
+        "analyze_ad",
+        "create_ad_from_reference",
+        "save_page_as_reference"
+      ],
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
+      "proxy_services": [],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-ad-inspiration",
+      "status": "typed",
+      "transport_modes": ["native_json"]
     },
     {
       "capability_id": "agent_email",
@@ -3191,7 +3278,7 @@
         }
       ],
       "mcp_tool_actions": ["route:email", "send_agent_email"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3213,7 +3300,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:apify"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["apify"],
       "remediation": null,
       "rollout_service": null,
@@ -3249,7 +3336,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:attentive"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["attentive"],
       "remediation": null,
       "rollout_service": null,
@@ -3285,7 +3372,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:attio"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["attio"],
       "remediation": null,
       "rollout_service": null,
@@ -3321,7 +3408,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:beehiiv"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["beehiiv"],
       "remediation": null,
       "rollout_service": null,
@@ -3357,7 +3444,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:blotato"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["blotato"],
       "remediation": null,
       "rollout_service": null,
@@ -3416,7 +3503,7 @@
         "suggest_ai_visibility_prompts",
         "create_ai_visibility_set"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3452,7 +3539,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:builderio"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["builderio"],
       "remediation": null,
       "rollout_service": null,
@@ -3481,7 +3568,7 @@
         }
       ],
       "mcp_tool_actions": ["list_mcp_tools", "call_mcp_tool"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3503,7 +3590,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:contact_finder", "call_integration_api"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["contact_finder"],
       "remediation": null,
       "rollout_service": null,
@@ -3539,7 +3626,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:creatify"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["creatify"],
       "remediation": null,
       "rollout_service": null,
@@ -3575,7 +3662,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:customerio"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["customerio", "customerio_app"],
       "remediation": null,
       "rollout_service": null,
@@ -3597,7 +3684,7 @@
         }
       ],
       "mcp_tool_actions": ["route:voice_proxy", "generate_elevenlabs_voice"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "elevenlabs",
@@ -3619,7 +3706,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:exa"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["exa"],
       "remediation": null,
       "rollout_service": null,
@@ -3648,7 +3735,7 @@
         }
       ],
       "mcp_tool_actions": ["route:fal_proxy", "submit_fal_generation", "get_fal_generation"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "fal",
@@ -3670,7 +3757,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:firecrawl", "call_integration_api"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["firecrawl"],
       "remediation": null,
       "rollout_service": null,
@@ -3692,7 +3779,7 @@
         }
       ],
       "mcp_tool_actions": ["route:firehose", "list_firehose_matches"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": null,
@@ -3728,7 +3815,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:folk"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["folk"],
       "remediation": null,
       "rollout_service": null,
@@ -3750,7 +3837,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:formspree"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["formspree"],
       "remediation": null,
       "rollout_service": null,
@@ -3779,7 +3866,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:framer"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["framer"],
       "remediation": null,
       "rollout_service": null,
@@ -3801,7 +3888,7 @@
         }
       ],
       "mcp_tool_actions": ["route:gemini_proxy", "generate_gemini_image"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "gemini",
@@ -3871,7 +3958,7 @@
         "push_repo_branch",
         "install_repo_dependencies"
       ],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["gitlab"],
       "remediation": null,
       "rollout_service": null,
@@ -3893,7 +3980,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:hunter"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["hunter"],
       "remediation": null,
       "rollout_service": null,
@@ -3915,7 +4002,7 @@
         }
       ],
       "mcp_tool_actions": ["route:image_proxy", "generate_ideogram_image"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "ideogram",
@@ -3951,7 +4038,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:klaviyo"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["klaviyo"],
       "remediation": null,
       "rollout_service": null,
@@ -3987,7 +4074,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:loops"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["loops"],
       "remediation": null,
       "rollout_service": null,
@@ -4016,7 +4103,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:magento"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["magento"],
       "remediation": null,
       "rollout_service": null,
@@ -4052,7 +4139,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:mailchimp"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["mailchimp"],
       "remediation": null,
       "rollout_service": null,
@@ -4088,7 +4175,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:monid"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["monid"],
       "remediation": null,
       "rollout_service": null,
@@ -4124,7 +4211,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:pipedrive"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["pipedrive"],
       "remediation": null,
       "rollout_service": null,
@@ -4146,7 +4233,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:plausible"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["plausible"],
       "remediation": null,
       "rollout_service": null,
@@ -4182,7 +4269,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:postscript"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["postscript"],
       "remediation": null,
       "rollout_service": null,
@@ -4204,7 +4291,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:public_research"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["public_research"],
       "remediation": null,
       "rollout_service": null,
@@ -4223,16 +4310,106 @@
           "idempotency_policy": "safe_retry",
           "side_effect": "none",
           "tool_name": "magister_integration_read"
+        },
+        {
+          "action": "search_ad_library",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_search_ad_library"
+        },
+        {
+          "action": "top_competitor_ads",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_top_competitor_ads"
+        },
+        {
+          "action": "track_advertiser",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "internal_write",
+          "tool_name": "magister_track_advertiser"
+        },
+        {
+          "action": "list_tracked_advertisers",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_tracked_advertisers"
+        },
+        {
+          "action": "get_new_advertiser_ads",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "internal_write",
+          "tool_name": "magister_get_new_advertiser_ads"
+        },
+        {
+          "action": "save_ad",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "internal_write",
+          "tool_name": "magister_save_ad"
+        },
+        {
+          "action": "list_boards",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_boards"
+        },
+        {
+          "action": "get_board",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_board"
+        },
+        {
+          "action": "update_board",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "internal_write",
+          "tool_name": "magister_update_board"
+        },
+        {
+          "action": "top_social_posts",
+          "approval_policy": "none",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "none",
+          "tool_name": "magister_top_social_posts"
+        },
+        {
+          "action": "customer_language",
+          "approval_policy": "none",
+          "idempotency_policy": "idempotency_key",
+          "side_effect": "none",
+          "tool_name": "magister_customer_language"
         }
       ],
-      "mcp_tool_actions": ["proxy:scrapecreators"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "mcp_tool_actions": [
+        "proxy:scrapecreators",
+        "search_ad_library",
+        "top_competitor_ads",
+        "track_advertiser",
+        "list_tracked_advertisers",
+        "get_new_advertiser_ads",
+        "save_ad",
+        "list_boards",
+        "get_board",
+        "update_board",
+        "top_social_posts",
+        "customer_language"
+      ],
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["scrapecreators"],
       "remediation": null,
       "rollout_service": null,
       "skill_name": "magister-social-research",
       "status": "typed",
-      "transport_modes": ["json_v1"]
+      "transport_modes": ["json_v1", "native_json"]
     },
     {
       "capability_id": "screenshot",
@@ -4248,7 +4425,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:screenshot"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["screenshot"],
       "remediation": null,
       "rollout_service": null,
@@ -4284,7 +4461,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:strapi"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["strapi"],
       "remediation": null,
       "rollout_service": null,
@@ -4306,7 +4483,7 @@
         }
       ],
       "mcp_tool_actions": ["route:tabstack_proxy", "signed_out_browser_task"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": [],
       "remediation": null,
       "rollout_service": "tabstack",
@@ -4328,7 +4505,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:treg", "call_integration_api"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["treg"],
       "remediation": null,
       "rollout_service": null,
@@ -4350,7 +4527,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:truelist"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["truelist"],
       "remediation": null,
       "rollout_service": null,
@@ -4372,7 +4549,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:pagespeed", "proxy:crux"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["pagespeed", "crux"],
       "remediation": null,
       "rollout_service": null,
@@ -4394,7 +4571,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:youtube"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["youtube"],
       "remediation": null,
       "rollout_service": null,
@@ -4430,7 +4607,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:zoho_crm"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["zoho_crm"],
       "remediation": null,
       "rollout_service": null,
@@ -4466,7 +4643,7 @@
         }
       ],
       "mcp_tool_actions": ["proxy:zoho_marketing_automation"],
-      "minimum_native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
+      "minimum_native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
       "proxy_services": ["zoho_marketing_automation"],
       "remediation": null,
       "rollout_service": null,
@@ -4536,6 +4713,13 @@
       "tool_name": "magister_add_suppression"
     },
     {
+      "action": "analyze_ad",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_analyze_ad"
+    },
+    {
       "action": "call_mcp_tool",
       "approval_policy": "exact_payload",
       "idempotency_policy": "idempotency_key",
@@ -4557,11 +4741,25 @@
       "tool_name": "magister_checkout_repo"
     },
     {
+      "action": "competitor_paid_search",
+      "approval_policy": "none",
+      "idempotency_policy": "idempotency_key",
+      "side_effect": "none",
+      "tool_name": "magister_competitor_paid_search"
+    },
+    {
       "action": "create_ad_campaign",
       "approval_policy": "none",
       "idempotency_policy": "idempotency_key",
       "side_effect": "draft",
       "tool_name": "magister_create_ad_campaign"
+    },
+    {
+      "action": "create_ad_from_reference",
+      "approval_policy": "exact_payload",
+      "idempotency_policy": "idempotency_key",
+      "side_effect": "spend",
+      "tool_name": "magister_create_ad_from_reference"
     },
     {
       "action": "create_ai_visibility_set",
@@ -4641,6 +4839,13 @@
       "tool_name": "magister_create_workflow"
     },
     {
+      "action": "customer_language",
+      "approval_policy": "none",
+      "idempotency_policy": "idempotency_key",
+      "side_effect": "none",
+      "tool_name": "magister_customer_language"
+    },
+    {
       "action": "delete_analytics_view",
       "approval_policy": "none",
       "idempotency_policy": "safe_retry",
@@ -4688,6 +4893,13 @@
       "idempotency_policy": "safe_retry",
       "side_effect": "internal_write",
       "tool_name": "magister_fetch_integration_data"
+    },
+    {
+      "action": "find_similar_ads",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_find_similar_ads"
     },
     {
       "action": "fork_workflow_template",
@@ -4739,6 +4951,20 @@
       "tool_name": "magister_get_ad_breakdown"
     },
     {
+      "action": "get_ad_collection",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_get_ad_collection"
+    },
+    {
+      "action": "get_ad_example",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_get_ad_example"
+    },
+    {
       "action": "get_aeo_audit",
       "approval_policy": "none",
       "idempotency_policy": "safe_retry",
@@ -4779,6 +5005,13 @@
       "idempotency_policy": "safe_retry",
       "side_effect": "none",
       "tool_name": "magister_get_audit_health"
+    },
+    {
+      "action": "get_board",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_get_board"
     },
     {
       "action": "get_brand",
@@ -4835,6 +5068,13 @@
       "idempotency_policy": "safe_retry",
       "side_effect": "none",
       "tool_name": "magister_get_marketing_plan"
+    },
+    {
+      "action": "get_new_advertiser_ads",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "internal_write",
+      "tool_name": "magister_get_new_advertiser_ads"
     },
     {
       "action": "get_skill",
@@ -4928,6 +5168,13 @@
       "tool_name": "magister_list_ad_campaigns"
     },
     {
+      "action": "list_ad_collections",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_list_ad_collections"
+    },
+    {
       "action": "list_ads",
       "approval_policy": "none",
       "idempotency_policy": "safe_retry",
@@ -4982,6 +5229,13 @@
       "idempotency_policy": "safe_retry",
       "side_effect": "none",
       "tool_name": "magister_list_assets"
+    },
+    {
+      "action": "list_boards",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_list_boards"
     },
     {
       "action": "list_campaigns",
@@ -5094,6 +5348,13 @@
       "idempotency_policy": "safe_retry",
       "side_effect": "none",
       "tool_name": "magister_list_touches"
+    },
+    {
+      "action": "list_tracked_advertisers",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_list_tracked_advertisers"
     },
     {
       "action": "list_trackers",
@@ -5327,6 +5588,20 @@
       "tool_name": "magister_run_workflow"
     },
     {
+      "action": "save_ad",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "internal_write",
+      "tool_name": "magister_save_ad"
+    },
+    {
+      "action": "save_page_as_reference",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "internal_write",
+      "tool_name": "magister_save_page_as_reference"
+    },
+    {
       "action": "save_prospects",
       "approval_policy": "none",
       "idempotency_policy": "safe_retry",
@@ -5346,6 +5621,20 @@
       "idempotency_policy": "idempotency_key",
       "side_effect": "internal_write",
       "tool_name": "magister_schedule_workflow"
+    },
+    {
+      "action": "search_ad_examples",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_search_ad_examples"
+    },
+    {
+      "action": "search_ad_library",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_search_ad_library"
     },
     {
       "action": "send_agent_email",
@@ -5411,6 +5700,27 @@
       "tool_name": "magister_sync_library"
     },
     {
+      "action": "top_competitor_ads",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "none",
+      "tool_name": "magister_top_competitor_ads"
+    },
+    {
+      "action": "top_social_posts",
+      "approval_policy": "none",
+      "idempotency_policy": "idempotency_key",
+      "side_effect": "none",
+      "tool_name": "magister_top_social_posts"
+    },
+    {
+      "action": "track_advertiser",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "internal_write",
+      "tool_name": "magister_track_advertiser"
+    },
+    {
       "action": "unschedule_social_post",
       "approval_policy": "exact_payload",
       "idempotency_policy": "idempotency_key",
@@ -5444,6 +5754,13 @@
       "idempotency_policy": "idempotency_key",
       "side_effect": "draft",
       "tool_name": "magister_update_blog_post"
+    },
+    {
+      "action": "update_board",
+      "approval_policy": "none",
+      "idempotency_policy": "safe_retry",
+      "side_effect": "internal_write",
+      "tool_name": "magister_update_board"
     },
     {
       "action": "update_data_sync",
@@ -5502,7 +5819,7 @@
       "tool_name": "web_search"
     }
   ],
-  "native_action_registry_revision": "54af8cee76ac51aeef2b36bc9b05fa2eff6107d0b434ef3737c10277340aae4e",
-  "registry_revision": "241d7fbee2c3482a842a4d181fef8fb407c0c0382b6c7a7b7abf16962d4dc897",
+  "native_action_registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
+  "registry_revision": "71dcf6d17f40b0a85f2f90f955a322ce0bd2c8321e3eb5b5dba4e5840c927aaf",
   "schema_version": 1
 }
