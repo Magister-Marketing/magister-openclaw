@@ -5484,8 +5484,8 @@
           },
           "limit": {
             "default": 10,
-            "description": "Campaigns a page, biggest spenders first; with campaign_id, that campaign's ad sets a page.",
-            "maximum": 25,
+            "description": "Campaigns a page (at most 25), biggest spenders first; with campaign_id, that campaign's ad sets a page (at most 100), in a fixed order when they take more than one.",
+            "maximum": 100,
             "minimum": 1,
             "type": "integer"
           },
@@ -8305,6 +8305,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "c5ebf60783f3b1a28d4abc00f6549e8e7e9a93ea530d103d0e051e0d6e5bd1f0",
+  "registry_revision": "bd181ed874798d2a0f9faf40bef076ea96431a472cb4029e8140657024610677",
   "schema_version": 1
 }
