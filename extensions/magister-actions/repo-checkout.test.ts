@@ -2897,6 +2897,37 @@ describe("installing dependencies", () => {
     await awaitRepositoryIdle("github", "acme/site");
   });
 
+  it("keeps npm's reason when a usage error ends in its help text", async () => {
+    // MAGISTER-GATEWAY-C3, 2026-12-13: `npm ci` refused an out-of-sync
+    // lockfile. npm prints that reason first and then ~2 KB of `npm ci`
+    // help, so the end of the output held only help text and the agent
+    // retried three times without knowing why.
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), "{}");
+    const why =
+      "npm error code EUSAGE\nnpm error\nnpm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.\nnpm error\nnpm error Missing: left-pad@1.3.0 from lock file\n";
+    const help = "npm error Clean install a project\nnpm error\nnpm error Usage:\n".repeat(60);
+    fakeLauncher(root, {
+      fetchExit: 1,
+      fetchOutput: `${why}${help}npm error Run "npm help ci" for more info\n`,
+    });
+
+    expect((await installRepoDependencies(install())).status).toBe("installing");
+    await settled(
+      () => Promise.resolve((readMarkerFile(repoDir).deps as { state: string } | undefined)?.state),
+      (state) => state === "failed",
+    );
+    const refused = installRepoDependencies(install());
+    await expect(refused).rejects.toMatchObject({
+      statusCode: 422,
+      userAction: expect.stringContaining("Missing: left-pad@1.3.0 from lock file"),
+    });
+    await expect(refused).rejects.toMatchObject({
+      userAction: expect.stringMatching(/npm help ci" for more info$/),
+    });
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
   it("refuses a checkout with no lockfile rather than resolving unpinned dependencies", async () => {
     const { root } = upstreamAndCheckout();
     fakeLauncher(root);
