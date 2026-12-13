@@ -4244,12 +4244,18 @@
       "action": "find_similar_ads",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Find ad examples like this brand (its brand profile), like one example, or like a public picture or page (those two draw credits at cost).",
+      "description": "Find similar ads from a brand or example (free), or match a Library asset, competitor ad, public photo or page (metered).",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "asset_id": {
+            "description": "Match an image in this brand's Library (metered).",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
           "example_id": {
             "description": "Ads like this library example.",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -4292,6 +4298,11 @@
           "kind": {
             "description": "Only this kind; default ads when matching a brand or page.",
             "enum": ["ad", "email", "landing_page", "popup", "other"],
+            "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board. Metered.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
           },
           "limit": {
@@ -4394,10 +4405,38 @@
       "action": "analyze_ad",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Break an ad down (hook, angle, offer, layout, hierarchy, CTA, what to borrow) and judge its landing page's message match. Draws credits at model cost.",
+      "description": "Inspect an ad or photo and its landing page, or compare 2-4 pictures together with compare_to for visible differences, edits and a test plan. Draws credits at model cost.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
+        "$defs": {
+          "ComparisonPicture": {
+            "additionalProperties": false,
+            "description": "One picture, identified by exactly one field.",
+            "properties": {
+              "asset_id": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              "example_id": {
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              "image_url": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "library_ad_id": {
+                "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
           "ad_url": {
@@ -4409,6 +4448,15 @@
             "description": "An uploaded or Library asset id.",
             "maxLength": 300,
             "type": "string"
+          },
+          "compare_to": {
+            "description": "Compare the main picture (A) with B to D in order, one source per picture. Omit landing_url.",
+            "items": {
+              "$ref": "#/$defs/ComparisonPicture"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
           },
           "example_id": {
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -4428,6 +4476,11 @@
             "description": "The page the ad sends people to, to judge message match.",
             "maxLength": 2000,
             "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
           }
         },
         "type": "object"
@@ -4442,7 +4495,7 @@
       "action": "create_ad_from_reference",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request exact approval to make 1-4 on-brand ad images modelled on a reference's structure (never its brand, product, people or text), saved to the Library. Each image draws credits at cost.",
+      "description": "Request exact approval to create 1-4 ads or product photos using a brand product and/or a reference layout. Can vary one feature per test. Saved to the Library and billed per image.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -4471,6 +4524,12 @@
             "minimum": 1,
             "type": "integer"
           },
+          "creative_kind": {
+            "default": "ad",
+            "description": "product_photo requires a product and adds no overlays.",
+            "enum": ["ad", "product_photo"],
+            "type": "string"
+          },
           "example_id": {
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
@@ -4485,6 +4544,33 @@
           "image_url": {
             "description": "A public picture of the reference ad.",
             "maxLength": 2000,
+            "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "product_asset_id": {
+            "description": "This brand's own product picture to preserve. A separate layout is optional.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "test_values": {
+            "description": "One distinct value per image, A to D, with test_variable.",
+            "items": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "type": "array"
+          },
+          "test_variable": {
+            "description": "The one intended difference between variants.",
+            "enum": ["headline", "background", "framing", "lighting"],
             "type": "string"
           }
         },
@@ -8184,6 +8270,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "548a620dd849df8ebc608ee9e9493af7ab16d0d6b301faca420d08dfd11d3111",
+  "registry_revision": "c2340c622f756a02f464d72ca9122146cb32c9bb9d09c5ebc703a600d54941b8",
   "schema_version": 1
 }
