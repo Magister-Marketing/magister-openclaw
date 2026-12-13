@@ -3020,9 +3020,10 @@ function outputTail(value: string, limit: number): string {
 // help, so the reason is not in the tail.
 const INSTALL_ERROR_CODE = /npm (?:error|ERR!) code \S+|ERR_PNPM_[A-Z_]+/;
 
-/** Why an install failed: the end of its output, and also the package
- *  manager's own error code and reason when that came earlier and the tail
- *  would drop it (MAGISTER-GATEWAY-C3). */
+/** Why an install or its lifecycle scripts failed: the end of the output,
+ *  and also the package manager's own error code and reason (for a script,
+ *  the package that failed) when that came earlier and the tail would drop
+ *  it (MAGISTER-GATEWAY-C3). */
 function installFailure(value: string, limit: number): string {
   const collapsed = value.replace(/\s+/g, " ").trim();
   const at = collapsed.search(INSTALL_ERROR_CODE);
@@ -4527,7 +4528,7 @@ async function runInstall(
       rebuild = { ran: true, exit_code: rebuilt.code };
       if (rebuilt.code !== 0) {
         warnings.push(
-          `Lifecycle scripts exited ${rebuilt.code}. A package that downloads during install cannot here, because the sandbox has no network: ${outputTail(rebuilt.output, 300)}`,
+          `Lifecycle scripts exited ${rebuilt.code}. A package that downloads during install cannot here, because the sandbox has no network: ${installFailure(rebuilt.output, 300)}`,
         );
       }
     }

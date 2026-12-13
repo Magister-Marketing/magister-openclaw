@@ -2501,7 +2501,13 @@ describe("prepare with an unusable base", () => {
  *  the sandbox's writes look like from the host. */
 function fakeLauncher(
   root: string,
-  options: { fetchExit?: number; fetchOutput?: string; rootOwnedWork?: boolean } = {},
+  options: {
+    fetchExit?: number;
+    fetchOutput?: string;
+    rebuildExit?: number;
+    rebuildOutput?: string;
+    rootOwnedWork?: boolean;
+  } = {},
 ): string {
   const dir = scratch("magister-launcher-");
   const log = path.join(dir, "launcher.log");
@@ -2530,7 +2536,7 @@ function fakeLauncher(
       'REL="${C#$ROOT/}"; LAYER="$ROOT/.work/$REL"',
       'case "$P" in',
       `  fetcher) ${options.fetchOutput ? `printf '%s' '${options.fetchOutput}';` : ""} mkdir -p "$LAYER/upper/\${PROJ}node_modules"; echo x > "$LAYER/upper/\${PROJ}node_modules/.installed"; exit ${options.fetchExit ?? 0};;`,
-      `  tool) mkdir -p "$LAYER"; ${record}; exit 0;;`,
+      `  tool) mkdir -p "$LAYER"; ${record}; ${options.rebuildExit ? `case "$*" in *rebuild*) printf '%s' '${options.rebuildOutput ?? ""}'; exit ${options.rebuildExit};; esac;` : ""} exit 0;;`,
       // The real supervisor is root; this stand-in runs as the test user, so
       // it lifts the read-only owner directory a root-owned one stands for.
       `  maintenance) ${options.rootOwnedWork ? 'chmod u+w "$(dirname "$LAYER")";' : ""} if [ "$1" = "remove-work-layer" ]; then rm -rf "$LAYER"; else rm -rf "$LAYER/upper" "$LAYER/work"; mkdir -p "$LAYER/upper"; fi; exit 0;;`,
@@ -2925,6 +2931,52 @@ describe("installing dependencies", () => {
     await expect(refused).rejects.toMatchObject({
       userAction: expect.stringMatching(/npm help ci" for more info$/),
     });
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("keeps pnpm's error code too, ahead of its progress noise", async () => {
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    const why =
+      " ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with frozen-lockfile because pnpm-lock.yaml is not up to date with package.json\n";
+    fakeLauncher(root, {
+      fetchExit: 1,
+      fetchOutput: `${why}${"Progress: resolved 1, reused 0, downloaded 0, added 0\n".repeat(40)}`,
+    });
+
+    expect((await installRepoDependencies(install())).status).toBe("installing");
+    await settled(
+      () => Promise.resolve((readMarkerFile(repoDir).deps as { state: string } | undefined)?.state),
+      (state) => state === "failed",
+    );
+    await expect(installRepoDependencies(install())).rejects.toMatchObject({
+      statusCode: 422,
+      userAction: expect.stringContaining(
+        "ERR_PNPM_OUTDATED_LOCKFILE Cannot install with frozen-lockfile",
+      ),
+    });
+    await awaitRepositoryIdle("github", "acme/site");
+  });
+
+  it("names the package whose lifecycle script failed, ahead of its build output", async () => {
+    // npm prints which package failed first, then the script's own output:
+    // a native build's compiler log pushed it out of the 300-character tail.
+    const { repoDir, root } = upstreamAndCheckout();
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), "{}");
+    fakeLauncher(root, {
+      rebuildExit: 1,
+      rebuildOutput: `npm error code 1\nnpm error path /work/node_modules/sharp\nnpm error command failed\n${"gyp info spawn args -I include/node\n".repeat(40)}npm error A complete log of this run can be found in: /tmp/npm.log\n`,
+    });
+
+    expect((await installRepoDependencies(install())).status).toBe("installing");
+    await settled(
+      () => Promise.resolve((readMarkerFile(repoDir).deps as { state: string } | undefined)?.state),
+      (state) => state === "installed",
+    );
+    const done = await installRepoDependencies(install());
+    const warning = done.warnings.find((w) => w.startsWith("Lifecycle scripts exited 1"));
+    expect(warning).toContain("npm error path /work/node_modules/sharp");
+    expect(warning).toMatch(/can be found in: \/tmp\/npm\.log$/);
     await awaitRepositoryIdle("github", "acme/site");
   });
 
