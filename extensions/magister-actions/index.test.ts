@@ -1106,6 +1106,39 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("keeps free example searches retryable on an older Gateway's photo deadline", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const failed = envelope({
+      ok: false,
+      status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+      error: {
+        code: "upstream_failed",
+        message: "The photo review timed out. A new request may use additional credits.",
+        retryable: false,
+        retry_after_seconds: null,
+        user_action: "Check credit usage first.",
+      },
+    });
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response(JSON.stringify(failed), { status: 200 }),
+    );
+    const id = "00000000-0000-4000-8000-000000000001";
+    const url = "https://mcp.magistermarketing.com/api/ad-examples/media/" + id;
+    for (const params of [{}, { example_id: id }, { image_url: url }]) {
+      const result = resultJson(await tool.execute("lookup", params));
+      expect(result.error).toMatchObject({ retryable: true, user_action: null });
+      expect(result.error.message).not.toMatch(/credits/i);
+    }
+    const paid = resultJson(await tool.execute("lookup", { asset_id: "uploaded:image" }));
+    expect(paid.error).toMatchObject({
+      retryable: false,
+      user_action: expect.stringContaining("credits"),
+    });
+  });
+
   it("keeps the Gateway's download diagnosis before vision processing", async () => {
     process.env.GATEWAY_TOKEN = "token";
     for (const name of ["analyze_ad", "find_similar_ads"]) {

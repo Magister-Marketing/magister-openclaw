@@ -1322,6 +1322,23 @@ export function createMagisterActionTool(
             }),
           );
         }
+        // A previous Gateway used the metered deadline message for every
+        // lookup, even when it was just reading existing example records.
+        if (
+          !paidPhotoRead &&
+          action.action === "find_similar_ads" &&
+          !envelope.ok &&
+          envelope.error?.code === "upstream_failed" &&
+          envelope.error.message ===
+            "The photo review timed out. A new request may use additional credits."
+        ) {
+          envelope.error = {
+            ...envelope.error,
+            message: "The example search timed out. Try again.",
+            retryable: true,
+            user_action: null,
+          };
+        }
         // A successful HTTP exchange can still contain a billed failure.
         // Older Gateways may suggest retrying even a non-retryable read.
         if (
