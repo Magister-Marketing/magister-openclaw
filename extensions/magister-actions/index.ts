@@ -76,6 +76,12 @@ const RESEARCH_ACTIONS = new Set([
 // instruction identifies an input download failure before the vision call.
 const PHOTO_DOWNLOAD_FAILED =
   "Check the picture source. The download failed before vision processing.";
+// A captured ad URL or a separately scraped landing page can be billed
+// even when a subsequent download or the vision connection failed.
+const PRIOR_PAGE_WARNINGS = new Set([
+  "The page screenshot may already have used credits. Check usage before another request.",
+  "The landing page lookup may already have used credits. Check usage before another request.",
+]);
 const PHOTO_READ_UNCERTAIN =
   "This read may already have used credits. Check the result and cost before making another request.";
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
@@ -1346,6 +1352,9 @@ export function createMagisterActionTool(
           !envelope.ok &&
           envelope.error?.code === "upstream_failed" &&
           envelope.error.user_action !== PHOTO_DOWNLOAD_FAILED &&
+          !(
+            !envelope.error.retryable && PRIOR_PAGE_WARNINGS.has(envelope.error.user_action ?? "")
+          ) &&
           // The registry returns this exact failure before dispatch when no
           // handler is installed. Its user_action identifies the missing route.
           envelope.error.message !== "This action is not configured on the gateway."

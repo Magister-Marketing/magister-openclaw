@@ -1142,6 +1142,42 @@ describe("typed gateway execution", () => {
     });
   });
 
+  it("keeps evidence of separately charged input steps when vision fails", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const action = nativeActionContract.actions.find((row) => row.action === "analyze_ad")!;
+    for (const [warning, diagnosis, params] of [
+      [
+        "The page screenshot may already have used credits. Check usage before another request.",
+        "The picture could not be downloaded (timeout).",
+        { ad_url: "https://example.org/a", compare_to: [{ image_url: "https://example.org/b" }] },
+      ],
+      [
+        "The landing page lookup may already have used credits. Check usage before another request.",
+        "The model provider could not be reached.",
+        { asset_id: "uploaded:a", landing_url: "https://example.org/offer" },
+      ],
+    ] as const) {
+      const error = {
+        code: "upstream_failed",
+        message: diagnosis + " " + warning,
+        retryable: false,
+        retry_after_seconds: null,
+        user_action: warning,
+      };
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error,
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        action,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      expect(resultJson(await tool.execute("prior", params)).error).toEqual(error);
+    }
+  });
+
   it("keeps the Gateway's download diagnosis before vision processing", async () => {
     process.env.GATEWAY_TOKEN = "token";
     for (const name of ["analyze_ad", "find_similar_ads"]) {
