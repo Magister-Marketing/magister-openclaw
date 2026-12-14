@@ -1178,6 +1178,38 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("preserves a known connection failure before sending the vision request", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["find_similar_ads", "analyze_ad"]) {
+      const action = nativeActionContract.actions.find((row) => row.action === name)!;
+      const error = {
+        code: "upstream_failed",
+        message: "The model provider could not be reached.",
+        retryable: true,
+        retry_after_seconds: null,
+        user_action: null,
+      };
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error,
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        action,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      const request = { asset_id: "uploaded:photo" };
+      expect(resultJson(await tool.execute("connect", request)).error).toEqual(error);
+      error.message = "The model reply was lost.";
+      error.retryable = false;
+      expect(resultJson(await tool.execute("lost", request)).error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+  });
+
   it("keeps the Gateway's download diagnosis before vision processing", async () => {
     process.env.GATEWAY_TOKEN = "token";
     for (const name of ["analyze_ad", "find_similar_ads"]) {

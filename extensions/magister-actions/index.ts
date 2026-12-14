@@ -1352,6 +1352,12 @@ export function createMagisterActionTool(
           !envelope.ok &&
           envelope.error?.code === "upstream_failed" &&
           envelope.error.user_action !== PHOTO_DOWNLOAD_FAILED &&
+          // Only transport failures before sending use this wording. An
+          // earlier paid page step adds a cost notice and disables retry.
+          !(
+            envelope.error.retryable &&
+            envelope.error.message === "The model provider could not be reached."
+          ) &&
           !(
             !envelope.error.retryable && PRIOR_PAGE_WARNINGS.has(envelope.error.user_action ?? "")
           ) &&
