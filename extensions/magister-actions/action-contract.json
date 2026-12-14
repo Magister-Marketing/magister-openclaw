@@ -4541,6 +4541,11 @@
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
           },
+          "headline_color": {
+            "description": "Use the requested dark or light lettering for a headline test. Omit for automatic contrast.",
+            "enum": ["dark", "light"],
+            "type": "string"
+          },
           "idempotency_key": {
             "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
             "maxLength": 256,
@@ -8282,6 +8287,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "cad169258d9c1f4bb6985902ae0a6521f4c2aa1e1d5ccc2f0ee18ccd50d6d6dc",
+  "registry_revision": "e83428b8f3bdbdb823d4b8fd7c2e935d84e72b73429ebe32e62c40e55c7e86d6",
   "schema_version": 1
 }
