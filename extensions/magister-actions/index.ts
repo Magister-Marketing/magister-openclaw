@@ -1254,7 +1254,10 @@ export function createMagisterActionTool(
                 response.status === 429 ||
                 (serverFailure && action.side_effect === "none" && !paidPhotoRead),
               retryAfterSeconds:
-                retryAfter !== null && Number.isFinite(retryAfter) && retryAfter >= 0
+                !(serverFailure && paidPhotoRead) &&
+                retryAfter !== null &&
+                Number.isFinite(retryAfter) &&
+                retryAfter >= 0
                   ? retryAfter
                   : null,
               userAction: serverFailure
@@ -1291,12 +1294,20 @@ export function createMagisterActionTool(
         }
         // A successful HTTP exchange can still contain a billed failure.
         // Older Gateways may suggest retrying even a non-retryable read.
-        if (paidPhotoRead && !envelope.ok && envelope.error?.code === "upstream_failed") {
+        if (
+          paidPhotoRead &&
+          !envelope.ok &&
+          envelope.error?.code === "upstream_failed" &&
+          // The registry returns this exact failure before dispatch when no
+          // handler is installed. Its user_action identifies the missing route.
+          envelope.error.message !== "This action is not configured on the gateway."
+        ) {
           envelope.error = {
             ...envelope.error,
-            message: /\b(?:retry|try again)\b/i.test(envelope.error.message)
-              ? "The photo request failed."
-              : envelope.error.message,
+            // A provider can phrase another paid attempt in many different ways.
+            message: rawParams.page_url
+              ? "The reference page lookup failed."
+              : "The photo request failed.",
             retryable: false,
             retry_after_seconds: null,
             user_action: PHOTO_READ_UNCERTAIN,

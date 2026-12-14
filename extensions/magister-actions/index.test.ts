@@ -1037,6 +1037,66 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("keeps preflight diagnoses and removes old billed page retry instructions", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const failure = async (message: string, suggestion: string, retryable: boolean) => {
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error: {
+          code: "upstream_failed",
+          message,
+          retryable,
+          retry_after_seconds: retryable ? 1 : null,
+          user_action: suggestion,
+        },
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        lookup,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      return resultJson(await tool.execute("read", { page_url: "https://example.org/" })).error;
+    };
+    const preflight = "This action is not configured on the gateway.";
+    const unavailable = "The ad inspiration library is not configured.";
+    expect(await failure(preflight, unavailable, false)).toMatchObject({
+      message: preflight,
+      user_action: unavailable,
+      retryable: false,
+    });
+    const empty = await failure(
+      "That page could not be read; try its main address.",
+      "Retry",
+      true,
+    );
+    expect(empty).toMatchObject({
+      retryable: false,
+      retry_after_seconds: null,
+      user_action: expect.stringContaining("credits"),
+    });
+    expect(JSON.stringify(empty)).not.toMatch(/try its main address|retry"/i);
+  });
+
+  it("clears a 503 retry timer only when it suppresses the paid read retry", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response("", { status: 503, headers: { "Retry-After": "1" } }),
+    );
+    expect(resultJson(await tool.execute("paid", { asset_id: "a" })).error).toMatchObject({
+      retryable: false,
+      retry_after_seconds: null,
+    });
+    expect(resultJson(await tool.execute("free", {})).error).toMatchObject({
+      retryable: true,
+      retry_after_seconds: 1,
+    });
+  });
+
   it("protects a billed typed failure even when an older Gateway suggests retrying", async () => {
     process.env.GATEWAY_TOKEN = "token";
     for (const name of ["analyze_ad", "find_similar_ads"]) {
