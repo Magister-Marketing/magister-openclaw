@@ -4481,6 +4481,11 @@
             "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
+          },
+          "objective": {
+            "description": "The user's stated outcome for the photo test. Omit when unspecified.",
+            "enum": ["purchases", "leads", "traffic"],
+            "type": "string"
           }
         },
         "type": "object"
@@ -8275,6 +8280,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "cc55081eab51bb14b238fbb2f602eb1651fbe180d457ee50ea4141381bfe61ff",
+  "registry_revision": "1a3c892b94bb56736034921f45b1c5a6c70a1c270be74f7c474de22d36128d58",
   "schema_version": 1
 }
