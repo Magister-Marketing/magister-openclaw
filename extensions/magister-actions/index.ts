@@ -70,7 +70,7 @@ const RESEARCH_ACTIONS = new Set([
   "find_similar_ads",
 ]);
 const PHOTO_READ_UNCERTAIN =
-  "This read may already have used credits. Check the result and cost before deciding whether to try again.";
+  "This read may already have used credits. Check the result and cost before making another request.";
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_WORKSPACE_DIR = "/data/.openclaw/workspace";
 const MAX_COMPLETION_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -1282,6 +1282,19 @@ export function createMagisterActionTool(
               userAction: "Do not infer success; report the typed-tool contract failure.",
             }),
           );
+        }
+        // A successful HTTP exchange can still contain a billed failure.
+        // Older Gateways may suggest retrying even a non-retryable read.
+        if (paidPhotoRead && !envelope.ok && envelope.error?.code === "upstream_failed") {
+          envelope.error = {
+            ...envelope.error,
+            message: /\b(?:retry|try again)\b/i.test(envelope.error.message)
+              ? "The photo request failed."
+              : envelope.error.message,
+            retryable: false,
+            retry_after_seconds: null,
+            user_action: PHOTO_READ_UNCERTAIN,
+          };
         }
         if (action.approval_policy === "exact_payload") {
           // A held tool does not produce its ordinary result event until the

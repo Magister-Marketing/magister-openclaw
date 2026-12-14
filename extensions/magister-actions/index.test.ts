@@ -1037,6 +1037,41 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("protects a billed typed failure even when an older Gateway suggests retrying", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["analyze_ad", "find_similar_ads"]) {
+      const photo = nativeActionContract.actions.find((row) => row.action === name)!;
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error: {
+          code: "upstream_failed",
+          message: "The model's answer could not be read; try again.",
+          retryable: name === "find_similar_ads",
+          retry_after_seconds: 5,
+          user_action: "Try again",
+        },
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        photo,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      const output = resultJson(await tool.execute("read", { asset_id: "picture" }));
+      expect(output).toMatchObject({
+        ok: false,
+        operation_id: "op_12345678",
+        error: {
+          code: "upstream_failed",
+          retryable: false,
+          retry_after_seconds: null,
+          user_action: expect.stringContaining("credits"),
+        },
+      });
+      expect(JSON.stringify(output.error)).not.toMatch(/try again/i);
+    }
+  });
+
   it("bounds gateway response bytes", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const tool = createMagisterActionTool(
