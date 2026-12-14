@@ -4501,7 +4501,7 @@
       "action": "create_ad_from_reference",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per generated visual. Short headline tests can share one. Check shared_visual on each asset. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
+      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per generated visual. Short headline tests can share one. Check shared_visual on each asset. A separate layout analysis can use credits even if generation fails. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -8282,6 +8282,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "fa57f5d1286ec4956b17f3da2b3f5e06e4113dead41474b90a4e55113a1f432d",
+  "registry_revision": "cad169258d9c1f4bb6985902ae0a6521f4c2aa1e1d5ccc2f0ee18ccd50d6d6dc",
   "schema_version": 1
 }
