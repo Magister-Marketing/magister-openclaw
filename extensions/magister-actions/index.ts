@@ -62,6 +62,9 @@ const INTEGRATION_ACTIONS = new Set([
  *  default it gave up first, the read finished unobserved, and the retry the
  *  timeout invited paid again. */
 const RESEARCH_CALL_TIMEOUT_MS = 330_000;
+// Automatic approvals wait for the saved images. Allow for the broker's
+// 480s generation timeout and stay inside the Gateway's 540s claim.
+const AD_CREATION_TIMEOUT_MS = 495_000;
 const RESEARCH_ACTIONS = new Set([
   "top_social_posts",
   "competitor_paid_search",
@@ -391,6 +394,9 @@ function trustedRuntimeSessionKey(context: OpenClawPluginToolContext): string | 
 export function actionTimeoutMs(action: string, configuredTimeoutMs: number): number {
   if (action === "promote_artifact") {
     return Math.max(configuredTimeoutMs, ARTIFACT_PROMOTION_TIMEOUT_MS);
+  }
+  if (action === "create_ad_from_reference") {
+    return Math.max(configuredTimeoutMs, AD_CREATION_TIMEOUT_MS);
   }
   if (action === "create_social_draft") {
     return Math.max(configuredTimeoutMs, SOCIAL_MEDIA_UPLOAD_TIMEOUT_MS);

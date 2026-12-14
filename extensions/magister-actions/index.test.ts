@@ -1072,6 +1072,42 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("waits for automatic ad generation and does not retry a lost paid batch", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const action = nativeActionContract.actions.find(
+      (row) => row.action === "create_ad_from_reference",
+    )!;
+    const params = { product_asset_id: "can", idempotency_key: "batch-1" };
+    vi.useFakeTimers();
+    try {
+      const delayed = (delay: number) =>
+        createMagisterActionTool(api(), action, async (_url, init) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          init?.signal?.throwIfAborted();
+          const saved = envelope({
+            side_effect: "spend",
+            idempotency_key: "batch-1",
+            receipt: { assets: [{ asset_id: "saved" }] },
+          });
+          return new Response(JSON.stringify(saved), { status: 200 });
+        });
+      const result = delayed(121_000).execute("slow", params);
+      await vi.advanceTimersByTimeAsync(121_001);
+      expect(resultJson(await result)).toMatchObject({
+        ok: true,
+        receipt: { assets: [{ asset_id: "saved" }] },
+      });
+      const lost = delayed(496_000).execute("lost", params);
+      await vi.advanceTimersByTimeAsync(496_001);
+      expect(resultJson(await lost).error).toMatchObject({
+        retryable: false,
+        user_action: expect.any(String),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("bounds gateway response bytes", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const tool = createMagisterActionTool(
