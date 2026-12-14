@@ -1129,8 +1129,11 @@ describe("typed gateway execution", () => {
     const url = "https://mcp.magistermarketing.com/api/ad-examples/media/" + id;
     for (const params of [{}, { example_id: id }, { image_url: url }]) {
       const result = resultJson(await tool.execute("lookup", params));
-      expect(result.error).toMatchObject({ retryable: true, user_action: null });
-      expect(result.error.message).not.toMatch(/credits/i);
+      expect(result.error).toMatchObject({
+        message: "The example search timed out. Try again.",
+        retryable: true,
+        user_action: null,
+      });
     }
     const paid = resultJson(await tool.execute("lookup", { asset_id: "uploaded:image" }));
     expect(paid.error).toMatchObject({
