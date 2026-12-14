@@ -4501,7 +4501,7 @@
       "action": "create_ad_from_reference",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per generated visual. Short headline tests can share one. Check shared_visual on each asset. A separate layout analysis can use credits even if generation fails. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
+      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per generated visual. Short headline tests can share one. Check shared_visual on each asset. A separate layout analysis can use credits even if generation fails. For a transparent product PNG on flat colors, background_color keeps the cutout without an image model. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -4581,8 +4581,8 @@
             "type": "array"
           },
           "test_variable": {
-            "description": "The one intended difference between variants.",
-            "enum": ["headline", "background", "framing", "lighting"],
+            "description": "The one intended difference. For exact solid colors without an image model, preserve the cutout at original size and pad to fit. For background_color use product_photo, a transparent PNG product_asset_id and two to four distinct #RRGGBB colors in test_values. Omit brief and layout inputs.",
+            "enum": ["headline", "background", "background_color", "framing", "lighting"],
             "type": "string"
           },
           "wait_for_approval": {
@@ -8287,6 +8287,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "e83428b8f3bdbdb823d4b8fd7c2e935d84e72b73429ebe32e62c40e55c7e86d6",
+  "registry_revision": "071e427fe4f91421a63584fce1b1c788f724d70354e10e2ec57cc8423d4c2f1a",
   "schema_version": 1
 }
