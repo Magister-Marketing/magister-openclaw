@@ -1106,6 +1106,36 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("keeps the Gateway's download diagnosis before vision processing", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["analyze_ad", "find_similar_ads"]) {
+      const action = nativeActionContract.actions.find((row) => row.action === name)!;
+      for (const retryable of [true, false]) {
+        const error = {
+          code: "upstream_failed",
+          message: retryable
+            ? "The picture could not be downloaded (timeout)."
+            : "The picture could not be downloaded (http_status).",
+          retryable,
+          retry_after_seconds: null,
+          user_action: "Check the picture source. The download failed before vision processing.",
+        };
+        const failed = envelope({
+          ok: false,
+          status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+          error,
+        });
+        const tool = createMagisterActionTool(
+          api(),
+          action,
+          async () => new Response(JSON.stringify(failed), { status: 200 }),
+        );
+        const result = await tool.execute("download", { image_url: "https://example.org/photo" });
+        expect(resultJson(result).error).toEqual(error);
+      }
+    }
+  });
+
   it("keeps preflight diagnoses and removes old billed page retry instructions", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;

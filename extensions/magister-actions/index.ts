@@ -72,6 +72,10 @@ const RESEARCH_ACTIONS = new Set([
   "analyze_ad",
   "find_similar_ads",
 ]);
+// The action error contract is closed. This precise Gateway-owned recovery
+// instruction identifies an input download failure before the vision call.
+const PHOTO_DOWNLOAD_FAILED =
+  "Check the picture source. The download failed before vision processing.";
 const PHOTO_READ_UNCERTAIN =
   "This read may already have used credits. Check the result and cost before making another request.";
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
@@ -1324,6 +1328,7 @@ export function createMagisterActionTool(
           paidPhotoRead &&
           !envelope.ok &&
           envelope.error?.code === "upstream_failed" &&
+          envelope.error.user_action !== PHOTO_DOWNLOAD_FAILED &&
           // The registry returns this exact failure before dispatch when no
           // handler is installed. Its user_action identifies the missing route.
           envelope.error.message !== "This action is not configured on the gateway."
