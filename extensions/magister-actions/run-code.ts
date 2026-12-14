@@ -44,8 +44,8 @@
 // one-time grant that dies when the run ends; it never rides on a command line
 // (the launcher sends it to the supervisor, which leaves it in an owner-only
 // file for the SDK). Tool-call hooks see the run, not each call inside it: the
-// turn budget counts a run as one call, which its own bounds (600 s, 200 calls,
-// 4 at a time, 25 steps for the person to approve) cap.
+// turn budget counts a run as one call, which its own bounds (600 s, 1,000
+// calls, 4 at a time, 25 steps for the person to approve) cap.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
@@ -60,8 +60,11 @@ export const GRANT_HEADER = "x-magister-run-grant";
 const MAX_CODE_BYTES = 64 * 1024;
 const MAX_OUTPUT_BYTES = 32 * 1024;
 const MAX_BODY_BYTES = 1024 * 1024;
-const MAX_CALLS_PER_RUN = 200;
+const MAX_CALLS_PER_RUN = 1000;
+/** Calls a run makes at once; the next waits its turn rather than being refused. */
 const MAX_CONCURRENT_CALLS = 4;
+/** A run's calls its result lists one by one; past this, its failures and the counts. */
+const CALLS_SHOWN = 50;
 /** The most one approval asks for (Gateway: code_steps.MAX_STEPS). */
 const MAX_STEPS_PER_RUN = 25;
 /** An earlier step's result inside a later call (Gateway: code_steps.MARKER_RE). */
@@ -176,6 +179,8 @@ type Grant = {
   /** Calls admitted so far: counted before any await, with those still running. */
   admitted: number;
   inFlight: number;
+  /** Calls waiting for one of the run's MAX_CONCURRENT_CALLS: each call that ends wakes them all. */
+  waiting: Array<() => void>;
 };
 
 const grants = new Map<string, Grant>();
@@ -628,19 +633,73 @@ export class SearchRefused extends Error {
 }
 
 /**
- * Refuses a call or a search past the run's caps, and says so; false when it
+ * Waits until the run has a call free of its MAX_CONCURRENT_CALLS, or has
+ * made all its calls; false when the run ended meanwhile, which is said. A
+ * script that works through items in parallel is paced, not refused. Nothing
+ * awaits between the return and the caller's reservation, so calls woken
+ * together cannot all take the one free call.
+ */
+async function waitForTurn(
+  grant: Grant,
+  live: () => boolean,
+  res: http.ServerResponse,
+): Promise<boolean> {
+  while (grant.inFlight >= MAX_CONCURRENT_CALLS && grant.admitted < MAX_CALLS_PER_RUN) {
+    await new Promise<void>((resolve) => grant.waiting.push(resolve));
+    if (!live()) {
+      send(res, 401, {
+        code: "not_authorized",
+        message: "The run ended before this call's turn came.",
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Ends one admitted call and wakes every call waiting for its turn: each looks again. */
+function endCall(grant: Grant): void {
+  grant.inFlight -= 1;
+  for (const wake of grant.waiting.splice(0)) {
+    wake();
+  }
+}
+
+/**
+ * Refuses a call or a search past the run's calls, and says so; false when it
  * may go on. A search counts as a call: over MCP the Gateway ranks every tool
  * for each one.
  */
 function refusedOverCap(grant: Grant, res: http.ServerResponse): boolean {
-  if (grant.admitted < MAX_CALLS_PER_RUN && grant.inFlight < MAX_CONCURRENT_CALLS) {
+  if (grant.admitted < MAX_CALLS_PER_RUN) {
     return false;
   }
   send(res, 429, {
     code: "rate_limited",
-    message: `One run makes at most ${MAX_CALLS_PER_RUN} calls and searches, ${MAX_CONCURRENT_CALLS} at a time.`,
+    message: `One run makes at most ${MAX_CALLS_PER_RUN} calls and searches.`,
   });
   return true;
+}
+
+/**
+ * What a run's result says of its calls: each one, or past CALLS_SHOWN, how
+ * many were made and failed and the failed ones (the first CALLS_SHOWN), so a
+ * script over many items does not fill the agent's context.
+ */
+export function reportedCalls(calls: Grant["calls"]): {
+  calls: Grant["calls"];
+  calls_made?: number;
+  calls_failed?: number;
+} {
+  if (calls.length <= CALLS_SHOWN) {
+    return { calls };
+  }
+  const failed = calls.filter((entry) => !entry.ok);
+  return {
+    calls: failed.slice(0, CALLS_SHOWN),
+    calls_made: calls.length,
+    calls_failed: failed.length,
+  };
 }
 
 /** The host side of the socket: answers a run's calls, refuses everything else. */
@@ -655,9 +714,10 @@ export function createBridgeHandler(now: () => number = Date.now) {
       });
       return;
     }
+    const live = () => grants.get(token as string) === grant && grant.expiresAt > now();
     const url = new URL(req.url ?? "/", "http://magister");
     if (req.method === "GET" && url.pathname === "/v1/search") {
-      if (refusedOverCap(grant, res)) {
+      if (!(await waitForTurn(grant, live, res)) || refusedOverCap(grant, res)) {
         return;
       }
       const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
@@ -676,7 +736,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
           message: error.message,
         });
       } finally {
-        grant.inFlight -= 1;
+        endCall(grant);
       }
       return;
     }
@@ -689,7 +749,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
       return;
     }
     const name = match[1];
-    if (refusedOverCap(grant, res)) {
+    if (!(await waitForTurn(grant, live, res)) || refusedOverCap(grant, res)) {
       return;
     }
     const asks = grant.runner.needsApproval?.(name) ?? grant.approvalTools.has(name);
@@ -792,7 +852,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
       }
       send(res, status, answer.error ?? { code: "upstream_failed", message: "The call failed." });
     } finally {
-      grant.inFlight -= 1;
+      endCall(grant);
       grant.asking -= asks ? 1 : 0;
     }
   };
@@ -954,6 +1014,7 @@ export async function runScript(params: {
     asking: 0,
     admitted: 0,
     inFlight: 0,
+    waiting: [],
   };
   grants.set(grant, record);
   let result: RunResult;
@@ -1020,7 +1081,7 @@ export async function runScript(params: {
       timed_out: outcome.killed,
       stdout: tail(outcome.stdout),
       stderr: tail(outcome.stderr),
-      calls: record.calls,
+      ...reportedCalls(record.calls),
       ...(paused ? { paused: true as const } : {}),
       ...(record.approvals.length ? { approvals_pending: record.approvals } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
@@ -1310,6 +1371,7 @@ export function grantForTest(runner: Runner, ttlMs = 60_000): string {
     asking: 0,
     admitted: 0,
     inFlight: 0,
+    waiting: [],
   });
   return grant;
 }

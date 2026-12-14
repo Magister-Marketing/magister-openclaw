@@ -22,6 +22,7 @@ import {
   outsideRunner,
   PENDING_EXIT,
   plainToolDenyList,
+  reportedCalls,
   type RunEvent,
   runCodeArgv,
   type Runner,
@@ -541,7 +542,7 @@ describe("the machine's tool policy", () => {
 });
 
 describe("the call cap", () => {
-  it("admits at most four calls at once, counted before any of them awaits", async () => {
+  it("makes four calls at once and the rest wait their turn, none refused", async () => {
     const call = await bridge();
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -563,13 +564,39 @@ describe("the call cap", () => {
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
     ]);
     expect(settled).toBeNull();
+    expect(running).toBe(4);
     release();
-    const statuses = (await Promise.all(pending)).map((r) => r.status).toSorted();
-    expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
+    const statuses = (await Promise.all(pending)).map((r) => r.status);
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(running).toBe(6);
+  });
+
+  it("does not make a call whose turn comes after its run ended", async () => {
+    const call = await bridge();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let running = 0;
+    const grant = grantForTest(
+      bareRunner(async () => {
+        running += 1;
+        await gate;
+        return { status: 200, answer: { ok: true, result: {} } };
+      }),
+      200,
+    );
+    const pending = Array.from({ length: 5 }, () =>
+      call("/v1/call/get_marketing_plan", { grant, body: { arguments: { project_id: "p1" } } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    const statuses = (await Promise.all(pending)).map((r) => r.status);
+    expect(statuses).toEqual([200, 200, 200, 200, 401]);
     expect(running).toBe(4);
   });
 
-  it("counts a search as a call: at most four at once, and within the run's calls", async () => {
+  it("counts a search as a call: four at once, the rest in turn, within the run's calls", async () => {
     const call = await bridge();
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -589,18 +616,37 @@ describe("the call cap", () => {
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
     ]);
     expect(settled).toBeNull();
-    release();
-    const statuses = (await Promise.all(pending)).map((r) => r.status).toSorted();
-    expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
     expect(searching).toBe(4);
+    release();
+    const statuses = (await Promise.all(pending)).map((r) => r.status);
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(searching).toBe(6);
 
-    // Four searches so far; calls and searches share the run's 200.
-    for (let i = 0; i < 196; i += 1) {
+    // Six searches so far; calls and searches share the run's 1,000.
+    for (let i = 0; i < 994; i += 1) {
       expect((await call("/v1/search?q=post", { grant })).status).toBe(200);
     }
     expect((await call("/v1/search?q=post", { grant })).status).toBe(429);
     const body = { arguments: { project_id: "p1" } };
     expect((await call("/v1/call/get_marketing_plan", { grant, body })).status).toBe(429);
+  });
+
+  it("lists a long run's failed calls and counts the rest, not every call", () => {
+    const ok = { action: "get_brand", ok: true, error_code: null };
+    const failed = { action: "update_post", ok: false, error_code: "validation_error" };
+    expect(reportedCalls([ok, failed])).toEqual({ calls: [ok, failed] });
+    const many = [
+      ...Array.from({ length: 70 }, () => ok),
+      failed,
+      ...Array.from({ length: 9 }, () => ok),
+    ];
+    expect(reportedCalls(many)).toEqual({ calls: [failed], calls_made: 80, calls_failed: 1 });
+    const allFailed = Array.from({ length: 60 }, () => failed);
+    expect(reportedCalls(allFailed)).toEqual({
+      calls: allFailed.slice(0, 50),
+      calls_made: 60,
+      calls_failed: 60,
+    });
   });
 });
 
