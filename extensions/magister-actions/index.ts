@@ -66,7 +66,11 @@ const RESEARCH_ACTIONS = new Set([
   "top_social_posts",
   "competitor_paid_search",
   "customer_language",
+  "analyze_ad",
+  "find_similar_ads",
 ]);
+const PHOTO_READ_UNCERTAIN =
+  "This read may already have used credits. Check the result and cost before deciding whether to try again.";
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_WORKSPACE_DIR = "/data/.openclaw/workspace";
 const MAX_COMPLETION_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -1175,6 +1179,17 @@ export function createMagisterActionTool(
 
       const controller = new AbortController();
       const selectedTimeoutMs = actionTimeoutMs(action.action, config.timeoutMs);
+      // Unlike a free brand or example lookup, the vision request may have
+      // incurred a charge even if the broker could not deliver the result.
+      const paidPhotoRead =
+        action.action === "analyze_ad" ||
+        (action.action === "find_similar_ads" &&
+          Boolean(
+            rawParams.asset_id ||
+            rawParams.library_ad_id ||
+            rawParams.image_url ||
+            rawParams.page_url,
+          ));
       const timeout = setTimeout(() => controller.abort(), selectedTimeoutMs);
       const runtimeSessionId = context.sessionId?.trim();
       // The Gateway serves a repository action by calling this host back
@@ -1230,12 +1245,17 @@ export function createMagisterActionTool(
                       : "validation_error",
               message: `Magister action request failed with HTTP ${response.status}.`,
               retryable:
-                response.status === 429 || (serverFailure && action.side_effect === "none"),
+                response.status === 429 ||
+                (serverFailure && action.side_effect === "none" && !paidPhotoRead),
               retryAfterSeconds:
                 retryAfter !== null && Number.isFinite(retryAfter) && retryAfter >= 0
                   ? retryAfter
                   : null,
-              userAction: serverFailure ? ambiguousWriteUserAction(action.side_effect) : null,
+              userAction: serverFailure
+                ? paidPhotoRead
+                  ? PHOTO_READ_UNCERTAIN
+                  : ambiguousWriteUserAction(action.side_effect)
+                : null,
             }),
           );
         }
@@ -1372,10 +1392,12 @@ export function createMagisterActionTool(
                   : tooLarge
                     ? "Magister action response exceeded the configured size limit."
                     : "Magister action transport failed.",
-            retryable: timedOut && action.side_effect === "none",
+            retryable: timedOut && action.side_effect === "none" && !paidPhotoRead,
             userAction: mediaInvalid
               ? "Use the exact generated image or video file from generated media or workspace resources."
-              : ambiguousWriteUserAction(action.side_effect),
+              : paidPhotoRead
+                ? PHOTO_READ_UNCERTAIN
+                : ambiguousWriteUserAction(action.side_effect),
           }),
         );
       } finally {

@@ -977,6 +977,50 @@ describe("typed gateway execution", () => {
     expect((output.error as { code: string }).code).toBe("transport_unavailable");
   });
 
+  it("lets a four-photo read finish after 45s and avoids a second paid read after a lost result", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const photo = nativeActionContract.actions.find((row) => row.action === "analyze_ad")!;
+    const params = { asset_id: "a", compare_to: ["b", "c", "d"].map((asset_id) => ({ asset_id })) };
+    vi.useFakeTimers();
+    try {
+      const delayed = (delay: number) =>
+        createMagisterActionTool(api(), photo, async (_url, init) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          init?.signal?.throwIfAborted();
+          return new Response(JSON.stringify(envelope()), { status: 200 });
+        });
+      const read = delayed(48_000).execute("slow", params);
+      await vi.advanceTimersByTimeAsync(48_001);
+      expect(resultJson(await read).ok).toBe(true);
+      const lost = delayed(331_000).execute("lost", params);
+      await vi.advanceTimersByTimeAsync(331_001);
+      expect(resultJson(await lost).error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not encourage repeating a metered photo read after a proxy failure", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["analyze_ad", "find_similar_ads"]) {
+      const photo = nativeActionContract.actions.find((row) => row.action === name)!;
+      expect(actionTimeoutMs(name, 45_000)).toBe(330_000);
+      const tool = createMagisterActionTool(
+        api(),
+        photo,
+        async () => new Response("", { status: 502 }),
+      );
+      const result = resultJson(await tool.execute("read", { asset_id: "a" }));
+      expect(result.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+  });
+
   it("bounds gateway response bytes", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const tool = createMagisterActionTool(
