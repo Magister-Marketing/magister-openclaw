@@ -571,6 +571,36 @@ describe("the call cap", () => {
     expect(running).toBe(6);
   });
 
+  it("never has more than four calls running, however many wait and however they end", async () => {
+    const call = await bridge();
+    const gates: Array<() => void> = [];
+    let running = 0;
+    let peak = 0;
+    const grant = grantForTest(
+      bareRunner(async () => {
+        running += 1;
+        peak = Math.max(peak, running);
+        await new Promise<void>((resolve) => gates.push(resolve));
+        running -= 1;
+        return { status: 200, answer: { ok: true, result: {} } };
+      }),
+    );
+    const pending = Array.from({ length: 12 }, () =>
+      call("/v1/call/get_marketing_plan", { grant, body: { arguments: { project_id: "p1" } } }),
+    );
+    // End the calls one at a time; each end wakes every call still waiting.
+    for (let ended = 0; ended < 12; ended += 1) {
+      while (gates.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      gates.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const statuses = (await Promise.all(pending)).map((r) => r.status);
+    expect(statuses).toEqual(Array.from({ length: 12 }, () => 200));
+    expect(peak).toBe(4);
+  });
+
   it("does not make a call whose turn comes after its run ended", async () => {
     const call = await bridge();
     let release: () => void = () => {};

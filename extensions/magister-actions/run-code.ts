@@ -174,9 +174,9 @@ type Grant = {
   approvals: Array<{ action: string } & Omit<NonNullable<CallAnswer["approval"]>, "queued">>;
   /** Tools that asked for approval in this run, for a runner that cannot say before calling. */
   approvalTools: Set<string>;
-  /** Calls that may ask and have not answered yet: counted with the steps, before any await. */
+  /** Calls that may ask and have not answered yet: counted with the steps once admitted. */
   asking: number;
-  /** Calls admitted so far: counted before any await, with those still running. */
+  /** Calls admitted so far, with those still running. */
   admitted: number;
   inFlight: number;
   /** Calls waiting for one of the run's MAX_CONCURRENT_CALLS: each call that ends wakes them all. */
@@ -633,17 +633,21 @@ export class SearchRefused extends Error {
 }
 
 /**
- * Waits until the run has a call free of its MAX_CONCURRENT_CALLS, or has
- * made all its calls; false when the run ended meanwhile, which is said. A
- * script that works through items in parallel is paced, not refused. Nothing
- * awaits between the return and the caller's reservation, so calls woken
- * together cannot all take the one free call.
+ * Admits one search, or one call of `action`, and reserves it: answers
+ * whether the call may ask the person, or null having said why not. A call
+ * past the run's MAX_CONCURRENT_CALLS waits for one to end, so a script that
+ * works through items in parallel is paced, not refused. Nothing awaits
+ * between the last wait and the reservation (for a call that may ask, its
+ * place among the steps too), so calls woken together cannot all take the
+ * one free call or step. A search counts as a call: over MCP the Gateway
+ * ranks every tool for each one.
  */
-async function waitForTurn(
+async function admit(
   grant: Grant,
   live: () => boolean,
   res: http.ServerResponse,
-): Promise<boolean> {
+  action?: string,
+): Promise<boolean | null> {
   while (grant.inFlight >= MAX_CONCURRENT_CALLS && grant.admitted < MAX_CALLS_PER_RUN) {
     await new Promise<void>((resolve) => grant.waiting.push(resolve));
     if (!live()) {
@@ -651,10 +655,30 @@ async function waitForTurn(
         code: "not_authorized",
         message: "The run ended before this call's turn came.",
       });
-      return false;
+      return null;
     }
   }
-  return true;
+  if (grant.admitted >= MAX_CALLS_PER_RUN) {
+    send(res, 429, {
+      code: "rate_limited",
+      message: `One run makes at most ${MAX_CALLS_PER_RUN} calls and searches.`,
+    });
+    return null;
+  }
+  const asking =
+    action !== undefined &&
+    (grant.runner.needsApproval?.(action) ?? grant.approvalTools.has(action));
+  if (asking && grant.steps.length + grant.approvals.length + grant.asking >= MAX_STEPS_PER_RUN) {
+    send(res, 429, {
+      code: "rate_limited",
+      message: `One run asks the person to approve at most ${MAX_STEPS_PER_RUN} steps.`,
+    });
+    return null;
+  }
+  grant.admitted += 1;
+  grant.inFlight += 1;
+  grant.asking += asking ? 1 : 0;
+  return asking;
 }
 
 /** Ends one admitted call and wakes every call waiting for its turn: each looks again. */
@@ -663,22 +687,6 @@ function endCall(grant: Grant): void {
   for (const wake of grant.waiting.splice(0)) {
     wake();
   }
-}
-
-/**
- * Refuses a call or a search past the run's calls, and says so; false when it
- * may go on. A search counts as a call: over MCP the Gateway ranks every tool
- * for each one.
- */
-function refusedOverCap(grant: Grant, res: http.ServerResponse): boolean {
-  if (grant.admitted < MAX_CALLS_PER_RUN) {
-    return false;
-  }
-  send(res, 429, {
-    code: "rate_limited",
-    message: `One run makes at most ${MAX_CALLS_PER_RUN} calls and searches.`,
-  });
-  return true;
 }
 
 /**
@@ -717,12 +725,10 @@ export function createBridgeHandler(now: () => number = Date.now) {
     const live = () => grants.get(token as string) === grant && grant.expiresAt > now();
     const url = new URL(req.url ?? "/", "http://magister");
     if (req.method === "GET" && url.pathname === "/v1/search") {
-      if (!(await waitForTurn(grant, live, res)) || refusedOverCap(grant, res)) {
+      if ((await admit(grant, live, res)) === null) {
         return;
       }
       const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
-      grant.admitted += 1;
-      grant.inFlight += 1;
       try {
         send(res, 200, {
           actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
@@ -749,21 +755,10 @@ export function createBridgeHandler(now: () => number = Date.now) {
       return;
     }
     const name = match[1];
-    if (!(await waitForTurn(grant, live, res)) || refusedOverCap(grant, res)) {
+    const asks = await admit(grant, live, res, name);
+    if (asks === null) {
       return;
     }
-    const asks = grant.runner.needsApproval?.(name) ?? grant.approvalTools.has(name);
-    if (asks && grant.steps.length + grant.approvals.length + grant.asking >= MAX_STEPS_PER_RUN) {
-      send(res, 429, {
-        code: "rate_limited",
-        message: `One run asks the person to approve at most ${MAX_STEPS_PER_RUN} steps.`,
-      });
-      return;
-    }
-    // Reserved before the first await, so parallel requests cannot pass a cap together.
-    grant.admitted += 1;
-    grant.inFlight += 1;
-    grant.asking += asks ? 1 : 0;
     try {
       let body: unknown;
       try {
