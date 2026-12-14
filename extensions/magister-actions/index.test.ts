@@ -1072,14 +1072,28 @@ describe("typed gateway execution", () => {
     const id = "00000000-0000-4000-8000-000000000001";
     const path = `/api/ad-examples/media/${id}`;
     const issuer = "https://mcp.magistermarketing.com";
-    for (const base of [issuer, "https://mm-lane-creative-gw.fly.dev"]) {
-      const output = resultJson(await tool.execute("example", { image_url: base + path }));
+    for (const url of [
+      issuer + path,
+      issuer.toUpperCase() + path,
+      `${issuer}${path}#preview`,
+      `${issuer}${path}?`,
+      `${issuer}${path}?#preview?size=small`,
+      `https://mm-lane-creative-gw.fly.dev${path}`,
+      `https://magister-gateway-canary.fly.dev${path}`,
+    ]) {
+      const output = resultJson(await tool.execute("example", { image_url: url }));
       expect(output.error).toMatchObject({ retryable: true, user_action: null });
     }
     for (const url of [
       `https://example.com${path}`,
       `${issuer}/api/ad-library/media/${id}/image`,
       `${issuer}${path}?size=small`,
+      `${issuer}${path}?size=small#preview`,
+      `${issuer}${path.toUpperCase()}`,
+      `${issuer}/private/..${path}`,
+      `${issuer}:443${path}`,
+      `http://mcp.magistermarketing.com${path}`,
+      `${issuer}@example.net${path}`,
       `${issuer}:8443${path}`,
       `${issuer}${path}/`,
       `${issuer}.example.com${path}`,

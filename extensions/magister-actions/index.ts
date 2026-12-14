@@ -482,11 +482,17 @@ function freeAdExamplePicture(value: unknown): boolean {
   if (typeof value !== "string") {
     return false;
   }
+  // Match AdStudio.own_media's urlsplit semantics. Fragments and an empty
+  // query do not change the picture. Keep the raw path case-sensitive and
+  // avoid URL normalization of dot segments, backslashes and explicit ports.
   const match =
-    /^https:\/\/([^/]+)\/api\/ad-examples\/media\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.exec(
+    /^([a-zA-Z]+):\/\/([^/?#]+)\/api\/ad-examples\/media\/([0-9a-fA-F-]{36})\??(?:#[\s\S]*)?$/.exec(
       value.trim(),
     );
-  const host = match?.[1]?.toLowerCase();
+  if (match?.[1]?.toLowerCase() !== "https" || match[3]?.replaceAll("-", "").length !== 32) {
+    return false;
+  }
+  const host = match[2]?.toLowerCase();
   return (
     host === "mcp.magistermarketing.com" ||
     host === "magister-gateway-canary.fly.dev" ||
