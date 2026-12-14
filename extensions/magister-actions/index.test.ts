@@ -1021,6 +1021,22 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("keeps brand and example lookups safely retryable without a credit warning", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response("", { status: 502 }),
+    );
+    for (const params of [{}, { example_id: "00000000-0000-4000-8000-000000000001" }]) {
+      expect(resultJson(await tool.execute("lookup", params)).error).toMatchObject({
+        retryable: true,
+        user_action: null,
+      });
+    }
+  });
+
   it("bounds gateway response bytes", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const tool = createMagisterActionTool(
