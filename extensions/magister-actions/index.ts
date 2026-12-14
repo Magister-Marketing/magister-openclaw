@@ -82,6 +82,9 @@ const PRIOR_PAGE_WARNINGS = new Set([
   "The page screenshot may already have used credits. Check usage before another request.",
   "The landing page lookup may already have used credits. Check usage before another request.",
 ]);
+const FREE_EXAMPLE_TIMEOUT = "The example search timed out. Try again.";
+const PICTURE_LINK_UNCERTAIN =
+  "An example from this Gateway is free to look up by example_id. Other picture links may have used credits. Check usage before another request.";
 const PHOTO_READ_UNCERTAIN =
   "This read may already have used credits. Check the result and cost before making another request.";
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
@@ -483,31 +486,6 @@ function emitActionTransportFailure(
     errorCategory: `magister_action_${failureKind}`,
     errorCode,
   });
-}
-
-// The broker endpoint is internal. Match only the stable HTTPS picture links
-// Magister emits. These hosts are never eligible for an external image fetch:
-// the Gateway resolves its own example by ID or refuses the link before spend.
-function freeAdExamplePicture(value: unknown): boolean {
-  if (typeof value !== "string") {
-    return false;
-  }
-  // Match AdStudio.own_media's urlsplit semantics. Fragments and an empty
-  // query do not change the picture. Keep the raw path case-sensitive and
-  // avoid URL normalization of dot segments, backslashes and explicit ports.
-  const match =
-    /^([a-zA-Z]+):\/\/([^/?#]+)\/api\/ad-examples\/media\/([0-9a-fA-F-]{36})\??(?:#[\s\S]*)?$/.exec(
-      value.trim(),
-    );
-  if (match?.[1]?.toLowerCase() !== "https" || match[3]?.replaceAll("-", "").length !== 32) {
-    return false;
-  }
-  const host = match[2]?.toLowerCase();
-  return (
-    host === "mcp.magistermarketing.com" ||
-    host === "magister-gateway-canary.fly.dev" ||
-    /^mm-lane-[a-z0-9-]+-gw\.fly\.dev$/.test(host ?? "")
-  );
 }
 
 function ambiguousWriteUserAction(sideEffect: string): string | null {
@@ -1223,15 +1201,16 @@ export function createMagisterActionTool(
       const selectedTimeoutMs = actionTimeoutMs(action.action, config.timeoutMs);
       // Unlike a free brand or example lookup, the vision request may have
       // incurred a charge even if the broker could not deliver the result.
+      // Only the Gateway knows its public issuer behind the local broker.
+      // A link to a different deployment is a potentially metered public image.
+      const pictureLookup = action.action === "find_similar_ads" && Boolean(rawParams.image_url);
       const paidPhotoRead =
         action.action === "analyze_ad" ||
         (action.action === "find_similar_ads" &&
           Boolean(
-            rawParams.asset_id ||
-            rawParams.library_ad_id ||
-            (rawParams.image_url && !freeAdExamplePicture(rawParams.image_url)) ||
-            rawParams.page_url,
+            rawParams.asset_id || rawParams.library_ad_id || pictureLookup || rawParams.page_url,
           ));
+      const lostPhotoAction = pictureLookup ? PICTURE_LINK_UNCERTAIN : PHOTO_READ_UNCERTAIN;
       const timeout = setTimeout(() => controller.abort(), selectedTimeoutMs);
       const runtimeSessionId = context.sessionId?.trim();
       // The Gateway serves a repository action by calling this host back
@@ -1298,7 +1277,7 @@ export function createMagisterActionTool(
                   : null,
               userAction: serverFailure
                 ? paidPhotoRead
-                  ? PHOTO_READ_UNCERTAIN
+                  ? lostPhotoAction
                   : ambiguousWriteUserAction(action.side_effect)
                 : null,
             }),
@@ -1340,7 +1319,7 @@ export function createMagisterActionTool(
         ) {
           envelope.error = {
             ...envelope.error,
-            message: "The example search timed out. Try again.",
+            message: FREE_EXAMPLE_TIMEOUT,
             retryable: true,
             user_action: null,
           };
@@ -1352,6 +1331,13 @@ export function createMagisterActionTool(
           !envelope.ok &&
           envelope.error?.code === "upstream_failed" &&
           envelope.error.user_action !== PHOTO_DOWNLOAD_FAILED &&
+          // This reply follows own_media normalization on the Gateway. Never
+          // infer it from a hostname or override a potentially paid deadline.
+          !(
+            pictureLookup &&
+            envelope.error.retryable &&
+            envelope.error.message === FREE_EXAMPLE_TIMEOUT
+          ) &&
           // Only transport failures before sending use this wording. An
           // earlier paid page step adds a cost notice and disables retry.
           !(
@@ -1489,7 +1475,7 @@ export function createMagisterActionTool(
             userAction: mediaInvalid
               ? "Use the exact generated image or video file from generated media or workspace resources."
               : paidPhotoRead
-                ? PHOTO_READ_UNCERTAIN
+                ? lostPhotoAction
                 : ambiguousWriteUserAction(action.side_effect),
           }),
         );

@@ -1061,7 +1061,7 @@ describe("typed gateway execution", () => {
     }
   });
 
-  it("classifies only canonical Magister example pictures as free lookups", async () => {
+  it("cannot certify the issuer of a picture link after losing the Gateway response", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
     const tool = createMagisterActionTool(
@@ -1082,7 +1082,10 @@ describe("typed gateway execution", () => {
       `https://magister-gateway-canary.fly.dev${path}`,
     ]) {
       const output = resultJson(await tool.execute("example", { image_url: url }));
-      expect(output.error).toMatchObject({ retryable: true, user_action: null });
+      expect(output.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("example_id"),
+      });
     }
     for (const url of [
       `https://example.com${path}`,
@@ -1127,7 +1130,7 @@ describe("typed gateway execution", () => {
     );
     const id = "00000000-0000-4000-8000-000000000001";
     const url = "https://mcp.magistermarketing.com/api/ad-examples/media/" + id;
-    for (const params of [{}, { example_id: id }, { image_url: url }]) {
+    for (const params of [{}, { example_id: id }]) {
       const result = resultJson(await tool.execute("lookup", params));
       expect(result.error).toMatchObject({
         message: "The example search timed out. Try again.",
@@ -1135,6 +1138,35 @@ describe("typed gateway execution", () => {
         user_action: null,
       });
     }
+    // The broker hides the active issuer. A production URL on a test lane
+    // or a link from another lane is a public image and can incur charges.
+    for (const image_url of [
+      url,
+      url.replace("mcp.magistermarketing.com", "mm-lane-other-gw.fly.dev"),
+    ]) {
+      const foreign = resultJson(await tool.execute("lookup", { image_url }));
+      expect(foreign.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+    const own = {
+      ...failed,
+      error: {
+        code: "upstream_failed",
+        retry_after_seconds: null,
+        message: "The example search timed out. Try again.",
+        retryable: true,
+        user_action: null,
+      },
+    };
+    const localTool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response(JSON.stringify(own), { status: 200 }),
+    );
+    const local = resultJson(await localTool.execute("lookup", { image_url: url }));
+    expect(local.error).toEqual(own.error);
     const paid = resultJson(await tool.execute("lookup", { asset_id: "uploaded:image" }));
     expect(paid.error).toMatchObject({
       retryable: false,
