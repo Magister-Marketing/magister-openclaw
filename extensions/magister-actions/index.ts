@@ -208,13 +208,14 @@ const contract = contractJson as Contract;
  * or view edit, stored series after `fetch_integration_data`, Firehose rules and
  * matches after a rule change, the audit list after `run_aeo_audit`, the audit
  * score after a rescore, and connection readiness after a refresh or connect.
+ * Ad analytics also depend on the current ad account selection. Only the
+ * Gateway can recheck that access, even for identical requests in one chat.
  */
 const READ_CACHE_POLICIES: Readonly<Record<string, ReadCachePolicy>> = {
   keyword_research: { provenance: "seo", ttlSeconds: 1800 },
   get_aeo_audit: { provenance: "seo", ttlSeconds: 1800 },
   get_influencer_discovery: { provenance: "research", ttlSeconds: 900 },
   get_social_analytics: { provenance: "analytics", ttlSeconds: 300 },
-  get_ad_analytics: { provenance: "analytics", ttlSeconds: 300 },
   list_skills: { provenance: "integration_discovery", ttlSeconds: 300 },
   get_skill: { provenance: "integration_discovery", ttlSeconds: 300 },
 };

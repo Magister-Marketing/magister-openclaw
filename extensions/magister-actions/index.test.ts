@@ -699,6 +699,30 @@ describe("typed gateway execution", () => {
     });
   });
 
+  it("rechecks ad account access on every read, including in the same chat", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const workspace = mkdtempSync(join(tmpdir(), "magister-ads-cache-"));
+    temporaryDirectories.push(workspace);
+    process.env.OPENCLAW_WORKSPACE_DIR = workspace;
+    process.env.FLY_APP_NAME = "project-app-ads";
+    const analytics = nativeActionContract.actions.find(
+      (row) => row.action === "get_ad_analytics",
+    )!;
+    let selected = true;
+    const fetcher = vi.fn(async () => {
+      const receipt = selected ? { creatives: [{ id: "ad-1" }] } : { creatives: [] };
+      return new Response(JSON.stringify(envelope({ receipt })), { status: 200 });
+    });
+    const tool = createMagisterActionTool(api(), analytics, fetcher);
+    const params = { ad_id: "campaign-1" };
+    const first = resultJson(await tool.execute("before", params));
+    expect(first.receipt).toMatchObject({ creatives: [{ id: "ad-1" }] });
+    selected = false;
+    const after = resultJson(await tool.execute("after", params));
+    expect(after.receipt).toEqual({ creatives: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("reads the audit afresh every time, since a channel rescore rewrites it", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const workspace = mkdtempSync(join(tmpdir(), "magister-audit-cache-"));
