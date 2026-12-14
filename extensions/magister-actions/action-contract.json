@@ -4252,7 +4252,7 @@
         "properties": {
           "asset_id": {
             "description": "Match an image in this brand's Library (metered).",
-            "maxLength": 300,
+            "maxLength": 2048,
             "minLength": 1,
             "type": "string"
           },
@@ -4415,7 +4415,7 @@
             "description": "One picture, identified by exactly one field.",
             "properties": {
               "asset_id": {
-                "maxLength": 300,
+                "maxLength": 2048,
                 "minLength": 1,
                 "type": "string"
               },
@@ -4446,7 +4446,8 @@
           },
           "asset_id": {
             "description": "An uploaded or Library asset id.",
-            "maxLength": 300,
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           },
           "compare_to": {
@@ -4514,7 +4515,8 @@
           },
           "asset_id": {
             "description": "An uploaded or Library asset id.",
-            "maxLength": 300,
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           },
           "brief": {
@@ -4558,7 +4560,7 @@
           },
           "product_asset_id": {
             "description": "This brand's own product picture to preserve. A separate layout is optional.",
-            "maxLength": 300,
+            "maxLength": 2048,
             "minLength": 1,
             "type": "string"
           },
@@ -8280,6 +8282,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "d887d756a82bc6df8b4f9d5f74a4c0b5c2439374838274761c7d4cf47aa60693",
+  "registry_revision": "fa57f5d1286ec4956b17f3da2b3f5e06e4113dead41474b90a4e55113a1f432d",
   "schema_version": 1
 }
