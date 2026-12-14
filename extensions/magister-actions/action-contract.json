@@ -4463,8 +4463,8 @@
             "type": "string"
           },
           "focus": {
-            "description": "What to look at especially.",
-            "maxLength": 300,
+            "description": "Specific visual checks. Keep this concise and use objective for the business outcome.",
+            "maxLength": 1000,
             "type": "string"
           },
           "image_url": {
@@ -8280,6 +8280,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "0cfccd04b4b47f4d83686e6a7b78a8d726394e094081291258d9492b5f93ff41",
+  "registry_revision": "edc706e098a87eb25793b53cf81dba2cb7cebfb22444745b850ee12c5f066e6a",
   "schema_version": 1
 }
