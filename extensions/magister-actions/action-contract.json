@@ -4251,7 +4251,7 @@
         "additionalProperties": false,
         "properties": {
           "asset_id": {
-            "description": "Match an image in this brand's Library (metered). For asset_id, copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "description": "Match an image in this brand's Library (metered). Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
             "maxLength": 2048,
             "minLength": 1,
             "type": "string"
@@ -4415,7 +4415,7 @@
             "description": "One picture, identified by exactly one field.",
             "properties": {
               "asset_id": {
-                "description": "For asset_id, copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+                "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
                 "maxLength": 2048,
                 "minLength": 1,
                 "type": "string"
@@ -4446,7 +4446,7 @@
             "type": "string"
           },
           "asset_id": {
-            "description": "For asset_id, copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
             "maxLength": 2048,
             "minLength": 1,
             "type": "string"
@@ -4515,7 +4515,7 @@
             "type": "string"
           },
           "asset_id": {
-            "description": "For asset_id, copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
             "maxLength": 2048,
             "minLength": 1,
             "type": "string"
@@ -4565,7 +4565,7 @@
             "type": "string"
           },
           "product_asset_id": {
-            "description": "This brand's own product picture to preserve. A separate layout is optional. For asset_id, copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "description": "This brand's own product picture to preserve. A separate layout is optional. Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
             "maxLength": 2048,
             "minLength": 1,
             "type": "string"
@@ -8288,6 +8288,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "f8451e77388f7a9ba1f284b5be1c7e01d336644c150a997afe93a0283a56906b",
+  "registry_revision": "39a0e80694326c2b9e454ae801952af322cc28c23f1edf2c7684741ac71e479b",
   "schema_version": 1
 }
