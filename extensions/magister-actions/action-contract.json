@@ -4483,8 +4483,8 @@
             "type": "string"
           },
           "objective": {
-            "description": "The user's stated outcome for the photo test. Omit when unspecified.",
-            "enum": ["purchases", "leads", "traffic"],
+            "description": "Use purchases for paid ads or store_purchases for a storefront photo test per visitor. Omit when unspecified.",
+            "enum": ["purchases", "store_purchases", "leads", "traffic"],
             "type": "string"
           }
         },
@@ -8280,6 +8280,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "edc706e098a87eb25793b53cf81dba2cb7cebfb22444745b850ee12c5f066e6a",
+  "registry_revision": "d887d756a82bc6df8b4f9d5f74a4c0b5c2439374838274761c7d4cf47aa60693",
   "schema_version": 1
 }
