@@ -1220,8 +1220,9 @@ describe("typed gateway execution", () => {
           });
           return new Response(JSON.stringify(saved), { status: 200 });
         });
-      const result = delayed(121_000).execute("slow", params);
-      await vi.advanceTimersByTimeAsync(121_001);
+      // A generation may complete just inside the broker's 480-second limit.
+      const result = delayed(479_000).execute("slow", params);
+      await vi.advanceTimersByTimeAsync(479_001);
       expect(resultJson(await result)).toMatchObject({
         ok: true,
         receipt: { assets: [{ asset_id: "saved" }] },
