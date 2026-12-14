@@ -1077,7 +1077,7 @@ describe("typed gateway execution", () => {
     const action = nativeActionContract.actions.find(
       (row) => row.action === "create_ad_from_reference",
     )!;
-    const params = { product_asset_id: "can", idempotency_key: "batch-1" };
+    const params = { product_asset_id: "can", idempotency_key: "batch-01" };
     vi.useFakeTimers();
     try {
       const delayed = (delay: number) =>
@@ -1086,7 +1086,7 @@ describe("typed gateway execution", () => {
           init?.signal?.throwIfAborted();
           const saved = envelope({
             side_effect: "spend",
-            idempotency_key: "batch-1",
+            idempotency_key: "batch-01",
             receipt: { assets: [{ asset_id: "saved" }] },
           });
           return new Response(JSON.stringify(saved), { status: 200 });
