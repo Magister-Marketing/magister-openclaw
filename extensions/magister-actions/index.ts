@@ -474,6 +474,25 @@ function emitActionTransportFailure(
   });
 }
 
+// The broker endpoint is internal. Match only the stable HTTPS picture links
+// Magister emits. These hosts are never eligible for an external image fetch:
+// the Gateway resolves its own example by ID or refuses the link before spend.
+function freeAdExamplePicture(value: unknown): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const match =
+    /^https:\/\/([^/]+)\/api\/ad-examples\/media\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.exec(
+      value.trim(),
+    );
+  const host = match?.[1]?.toLowerCase();
+  return (
+    host === "mcp.magistermarketing.com" ||
+    host === "magister-gateway-canary.fly.dev" ||
+    /^mm-lane-[a-z0-9-]+-gw\.fly\.dev$/.test(host ?? "")
+  );
+}
+
 function ambiguousWriteUserAction(sideEffect: string): string | null {
   return sideEffect === "none"
     ? null
@@ -1193,7 +1212,7 @@ export function createMagisterActionTool(
           Boolean(
             rawParams.asset_id ||
             rawParams.library_ad_id ||
-            rawParams.image_url ||
+            (rawParams.image_url && !freeAdExamplePicture(rawParams.image_url)) ||
             rawParams.page_url,
           ));
       const timeout = setTimeout(() => controller.abort(), selectedTimeoutMs);

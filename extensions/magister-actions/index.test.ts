@@ -1037,6 +1037,37 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it("classifies only canonical Magister example pictures as free lookups", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response("", { status: 502 }),
+    );
+    const id = "00000000-0000-4000-8000-000000000001";
+    const path = `/api/ad-examples/media/${id}`;
+    const issuer = "https://mcp.magistermarketing.com";
+    for (const base of [issuer, "https://mm-lane-creative-gw.fly.dev"]) {
+      const output = resultJson(await tool.execute("example", { image_url: base + path }));
+      expect(output.error).toMatchObject({ retryable: true, user_action: null });
+    }
+    for (const url of [
+      `https://example.com${path}`,
+      `${issuer}/api/ad-library/media/${id}/image`,
+      `${issuer}${path}?size=small`,
+      `${issuer}:8443${path}`,
+      `${issuer}${path}/`,
+      `${issuer}.example.com${path}`,
+    ]) {
+      const output = resultJson(await tool.execute("picture", { image_url: url }));
+      expect(output.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+  });
+
   it("keeps preflight diagnoses and removes old billed page retry instructions", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
