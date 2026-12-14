@@ -4495,7 +4495,7 @@
       "action": "create_ad_from_reference",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request exact approval to create 1-4 ads or product photos using a brand product and/or a reference layout. Can vary one feature per test. Saved to the Library and billed per image.",
+      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per image. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -4572,6 +4572,11 @@
             "description": "The one intended difference between variants.",
             "enum": ["headline", "background", "framing", "lighting"],
             "type": "string"
+          },
+          "wait_for_approval": {
+            "default": false,
+            "description": "Set true when asked to wait, show a proposal or get approval before making images. Requires a person's approval even if media normally runs automatically.",
+            "type": "boolean"
           }
         },
         "required": ["idempotency_key"],
@@ -8270,6 +8275,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "c2340c622f756a02f464d72ca9122146cb32c9bb9d09c5ebc703a600d54941b8",
+  "registry_revision": "cc55081eab51bb14b238fbb2f602eb1651fbe180d457ee50ea4141381bfe61ff",
   "schema_version": 1
 }
