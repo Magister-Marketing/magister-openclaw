@@ -1013,12 +1013,23 @@ export function runCodeArgv(params: {
   language: "python" | "node";
   code: string;
   nodePath: string;
+  pauseId: string;
 }): string[] {
+  // A non-secret correlation ID, unrelated to the run grant. The SDK
+  // removes it from the environment before handing control to the script.
+  const env = ["/usr/bin/env", `MAGISTER_PAUSE_ID=${params.pauseId}`];
   if (params.language === "python") {
-    return ["/usr/bin/env", `PYTHONPATH=${SDK_DIR}`, "python3", "-c", params.code];
+    return [
+      ...env,
+      `PYTHONPATH=${SDK_DIR}`,
+      "python3",
+      "-c",
+      "__import__('magister')._run()",
+      params.code,
+    ];
   }
   const prelude = `import magister from ${JSON.stringify(`${SDK_DIR}/magister.mjs`)};\n`;
-  return [params.nodePath, "--input-type=module", "-e", prelude + params.code];
+  return [...env, params.nodePath, "--input-type=module", "-e", prelude + params.code];
 }
 
 /** The launcher's arguments: the grant comes from its environment (`--run-grant-from-env`). */
@@ -1142,7 +1153,9 @@ export async function runScript(params: {
   grants.set(grant, record);
   let result: RunResult;
   try {
+    const pauseId = randomUUID();
     const argv = runCodeArgv({
+      pauseId,
       language: params.language,
       code: params.code,
       nodePath: process.execPath,
@@ -1214,8 +1227,11 @@ export async function runScript(params: {
         if (gated || !record.runner.meteredReads?.has(name)) mayAddStep = true;
       }
     }
-    const paused =
-      outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0 && !mayAddStep;
+    // EX_TEMPFAIL is a normal script exit too. A caught SDK error, or
+    // output from an earlier run, must not offer a partial group for approval.
+    const marker = `\n[magister-pause:${pauseId}]\n`;
+    const stopped = outcome.exit === PENDING_EXIT && outcome.stderr.endsWith(marker);
+    const paused = stopped && !outcome.killed && record.steps.length > 0 && !mayAddStep;
     const notes = [
       ...(reads.length
         ? [
@@ -1235,7 +1251,7 @@ export async function runScript(params: {
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: outcome.stdout,
-      stderr: outcome.stderr,
+      stderr: stopped ? outcome.stderr.slice(0, -marker.length) : outcome.stderr,
       ...reportedCalls(record.calls.slice()),
       ...(paused ? { paused: true as const } : {}),
       ...(record.approvals.length ? { approvals_pending: record.approvals.slice() } : {}),
