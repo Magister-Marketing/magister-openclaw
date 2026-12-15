@@ -116,8 +116,8 @@ export type StepsOutcome = {
   /**
    * approved: the person approved and every step ran. stopped: they approved
    * and a step did not succeed (the steps after it did not run). denied: they
-   * said no. pending: they have not decided; nothing has happened. not_asked:
-   * nobody was asked and nothing happened. unanswered: the request to ask was
+   * said no. pending: the queued steps await a decision. not_asked:
+   * nobody was asked for these steps. unanswered: the request to ask was
    * sent and no answer came back, so the person may have been asked. failed:
    * the approval ended without running the steps (it expired, or could not
    * be read). asked_before: an outside connection's run whose exact steps
@@ -357,9 +357,8 @@ function asObject(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-const NOT_SENT_MESSAGE =
-  "The queued steps could not be sent for approval. Nobody was asked and nothing happened; " +
-  "run the script again.";
+const CHECK_OTHER_CALLS = "Other calls may have taken effect. Check their results before retrying.";
+const NOT_SENT_MESSAGE = `Nobody was asked for these steps. ${CHECK_OTHER_CALLS}`;
 
 /**
  * A steps request that was sent and got no usable answer (it timed out, the
@@ -371,7 +370,7 @@ export const STEPS_UNANSWERED = Object.freeze({ unanswered: true });
 
 const UNANSWERED_MESSAGE =
   "The request to ask the person for these steps got no answer, so they may have been asked " +
-  "anyway. Nothing has run. Before running the script again, check what the person is already " +
+  "anyway. Other calls may have taken effect. Before retrying, check what the person is already " +
   "being asked: a call made with its own idempotency_key reaches the approval it is already on, " +
   "and one made without a key is asked for a second time.";
 
@@ -416,7 +415,7 @@ function pendingMessage(receipt: Record<string, unknown>): string {
     receipt.permission_continuation === "automatic"
       ? "Magister resumes this chat with each step's outcome once they decide."
       : "Ask them to come back after deciding.";
-  return `Nothing has happened yet. ${where} ${next} Say briefly what is waiting and end this turn.`;
+  return `These steps are waiting for approval. ${where} ${next} Say briefly what is waiting and end this turn.`;
 }
 
 /** The approval envelope a steps request ends with, as a StepsOutcome. */
@@ -465,7 +464,7 @@ export function stepsOutcomeFromEnvelope(envelope: unknown): StepsOutcome {
   if (error?.code === "validation_error") {
     return {
       state: "not_asked",
-      message: `${text(error.message) ?? "A step could not be asked for."} Nobody was asked and nothing happened.`,
+      message: `${text(error.message) ?? "A step could not be asked for."} ${NOT_SENT_MESSAGE}`,
     };
   }
   return {
@@ -1011,10 +1010,10 @@ export function launcherArgs(params: {
 
 /** Drain the launcher continuously. Keep only the last 32 KiB per stream
  * so printing a long result neither kills the script nor grows host memory. */
-function captureTail(stream: NodeJS.ReadableStream): () => string {
+function captureTail(stream: NodeJS.ReadableStream | null): () => string {
   const tail = Buffer.alloc(MAX_OUTPUT_BYTES);
   let bytes = 0;
-  stream.on("data", (chunk: Buffer) => {
+  stream?.on("data", (chunk: Buffer) => {
     bytes += chunk.length;
     const kept = chunk.subarray(-tail.length);
     const start = (bytes - kept.length) % tail.length;
@@ -1072,7 +1071,7 @@ function notAsked(steps: number): StepsOutcome {
     state: "not_asked",
     message:
       `The script stopped before it could request approval for ${steps} queued step${steps === 1 ? "" : "s"}. ` +
-      "Other calls may have taken effect. Check their results before retrying.",
+      CHECK_OTHER_CALLS,
   };
 }
 
@@ -1132,8 +1131,9 @@ export async function runScript(params: {
           env: {
             PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
             MAGISTER_RUN_GRANT: grant,
+            MAGISTER_RUN_STATUS_FD: "3",
           },
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["ignore", "pipe", "pipe", "pipe"],
           timeout: (timeout + 15) * 1000,
           killSignal: "SIGKILL",
           // The script stops when what asked for it does (a stopped turn, a
@@ -1141,6 +1141,12 @@ export async function runScript(params: {
           signal: params.signal,
         },
       );
+      // Only the launcher can write to this pipe. Exit code 124 by itself
+      // is ambiguous because the user's script can return it too.
+      let supervisorTimeout = false;
+      child.stdio[3]?.on("data", () => {
+        supervisorTimeout = true;
+      });
       const stdout = captureTail(child.stdout);
       const stderr = captureTail(child.stderr);
       let failed = false;
@@ -1154,7 +1160,7 @@ export async function runScript(params: {
           stdout: stdout(),
           stderr:
             stderr() || (failed && !params.signal?.aborted ? "The sandbox launcher failed." : ""),
-          killed: child.killed && !params.signal?.aborted,
+          killed: (supervisorTimeout || child.killed) && !params.signal?.aborted,
         });
       });
     });
@@ -1379,10 +1385,10 @@ const RUN_DESCRIPTION =
   "`approval` says what they decided and how each step went; a script that fails asks " +
   "for nothing. A later call that also needs approval may use a queued step's result before " +
   "it exists: read it as you would the real one (`post['receipt']['url']`) and pass it in, " +
-  "alone or inside text; Magister fills it in when that step runs. The script cannot print, " +
-  "test or branch on such a value, and a call that runs at once cannot take it: either stops " +
-  "the script there, the person is asked for the steps so far, and you do the rest with the " +
-  "real values afterwards. The script reaches the package registries and the brand's own " +
+  "alone or inside text. Magister fills it in when that step runs. Do not print, compare or " +
+  "branch on it. Printing can show a placeholder and a JavaScript condition can treat it as true. " +
+  "A call that runs at once cannot take it. If the script pauses, wait for approval and continue " +
+  "with the real values. The script reaches the package registries and the brand's own " +
   "sites; any other host answers 403 until the person approves it (request_network_access, " +
   "queued like any step). No secrets; the workspace is read-only, /tmp is not. Python starts " +
   "with `import magister` and installs a package with `uv pip install --target /tmp/p <name>` " +

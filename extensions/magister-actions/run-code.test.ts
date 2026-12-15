@@ -864,6 +864,17 @@ describe("a run", () => {
     expect(args.slice(9)).toEqual(["--", ...python]);
   });
 
+  it("warns that a queued field can print or take a branch before approval", () => {
+    const tool = createRunCodeTool({
+      context: { workspaceDir: "/w" },
+      runner: recording().runner,
+      bridge: async () => true,
+    });
+    expect(tool.description).toContain("Printing can show a placeholder");
+    expect(tool.description).toContain("a JavaScript condition can treat it as true");
+    expect(tool.description).not.toContain("cannot print");
+  });
+
   it("is unavailable without the sandbox, the bridge or a plain policy, and holds no grant afterwards", async () => {
     const base = { context: { workspaceDir: "/w" }, runner: recording().runner };
     const held = activeGrantCountForTest();
@@ -982,7 +993,7 @@ describe("one approval for a run's steps", () => {
       pending({ approval_presentation: "inline_web", permission_continuation: "automatic" }),
     );
     expect(inline.state).toBe("pending");
-    expect(inline.message).toMatch(/^Nothing has happened yet\./);
+    expect(inline.message).toMatch(/^These steps are waiting for approval\./);
     expect(inline.message).toContain("already in the conversation");
     expect(inline.message).toContain("resumes this chat");
     expect(inline.approval_url).toBe("https://magister.test/a");
@@ -1000,6 +1011,7 @@ describe("one approval for a run's steps", () => {
     expect(outcome.message).toContain("check what the person is already being asked");
     expect(outcome.message).toContain("without a key is asked for a second time");
     expect(outcome.message).not.toContain("Nobody was asked");
+    expect(outcome.message).toContain("Other calls may have taken effect");
   });
 
   it("asks for the same steps under the same key, whatever order their arguments are in", () => {
@@ -1028,7 +1040,10 @@ describe("one approval for a run's steps", () => {
   });
 
   it("says nobody was asked when the request could not be made or was refused", () => {
-    expect(stepsOutcomeFromEnvelope(null)).toMatchObject({ state: "not_asked" });
+    const refused = stepsOutcomeFromEnvelope(null);
+    expect(refused.state).toBe("not_asked");
+    expect(refused.message).toContain("Other calls may have taken effect");
+    expect(refused.message).not.toContain("run the script again");
     expect(
       stepsOutcomeFromEnvelope({
         ok: false,
@@ -1042,7 +1057,7 @@ describe("one approval for a run's steps", () => {
     ).toEqual({
       state: "not_asked",
       message:
-        "Step 2 (send_email) cannot be asked for: no recipient. Nobody was asked and nothing happened.",
+        "Step 2 (send_email) cannot be asked for: no recipient. Nobody was asked for these steps. Other calls may have taken effect. Check their results before retrying.",
     });
   });
 
@@ -1144,6 +1159,36 @@ process.exit(${exit});
     expect(activeGrantCountForTest()).toBe(held);
     expect(asked).toEqual([]);
   });
+
+  it.each([false, true])(
+    "only treats exit 124 as a supervisor timeout with its signal (%s)",
+    async (timedOut) => {
+      const launcher = fakeLauncher(0, [], 124);
+      writeFileSync(
+        launcher,
+        `#!/usr/bin/env node
+import { writeSync } from "node:fs";
+process.stderr.write("timeout");
+if (${timedOut} && process.env.MAGISTER_RUN_STATUS_FD === "3") writeSync(3, "timeout");
+process.exit(124);
+`,
+      );
+      const { runner } = recording({}, decided("succeeded", {}));
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "python",
+        code: "pass",
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        exit_code: 124,
+        timed_out: timedOut,
+        stderr: "timeout",
+      });
+    },
+  );
 
   it("keeps the real end of each output without interrupting the script or losing its card", async () => {
     const port = await bridgePort();
