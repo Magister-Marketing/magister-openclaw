@@ -31,6 +31,14 @@ function parseJsonObject(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
+ * Tools that publish Magister's own closed envelopes: the typed actions, and
+ * run_code, which publishes the envelope of the one approval its script's
+ * queued steps are asked for with. A script cannot shape that update: only
+ * the tool's host code sends it, and the Gateway re-verifies the ids.
+ */
+const ENVELOPE_TOOL = /^(?:magister_[a-z0-9_]+|run_code)$/;
+
+/**
  * Extract the only successful-tool detail allowed onto the web-chat wire.
  * Ordinary successful bodies stay private; a closed Magister approval
  * envelope contributes three opaque identifiers and nothing else. Held
@@ -47,7 +55,7 @@ export function extractMagisterApprovalEvent(params: {
     (params.phase !== "result" && params.phase !== "update") ||
     params.isError === true ||
     typeof params.name !== "string" ||
-    !/^magister_[a-z0-9_]+$/.test(params.name)
+    !ENVELOPE_TOOL.test(params.name)
   ) {
     return undefined;
   }
