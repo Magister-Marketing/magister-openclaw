@@ -1258,7 +1258,7 @@ process.exit(${exit});
       launcher,
       `#!/usr/bin/env node
 import { existsSync, writeSync } from "node:fs";
-void fetch("http://127.0.0.1:${port}/v1/call/get_marketing_plan", {
+void fetch("http://127.0.0.1:${port}/v1/call/list_ads", {
   method: "POST",
   headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
   body: JSON.stringify({ arguments: { profile: "private account" } }),
@@ -1273,6 +1273,11 @@ setInterval(() => {
 `,
     );
     const { runner, asked } = recording();
+    runner.reads = hostedRunner(
+      contract.actions,
+      () => null,
+      async () => ({}),
+    ).reads;
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
@@ -1292,8 +1297,11 @@ setInterval(() => {
         code: "",
       });
       expect(result).toMatchObject({ ok: false, timed_out: true, calls: [] });
-      expect(result.note).toContain("get_marketing_plan");
+      expect(result.note).toContain("list_ads");
       expect(result.note).toContain("No result");
+      expect(result.note).toContain("Wait at least 330 seconds");
+      expect(result.note).toContain("search allowance");
+      expect(result.note).not.toContain("Request only the missing reads");
       expect(result.note).not.toContain("Do not repeat");
       expect(result.note).not.toContain("private account");
       finish();
