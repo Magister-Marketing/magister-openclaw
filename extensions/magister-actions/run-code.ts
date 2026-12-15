@@ -162,8 +162,10 @@ export type Runner = {
     args: Record<string, unknown>,
   ) => Promise<{ status: number; answer: CallAnswer }>;
   search: (query: string, limit: number) => Promise<unknown[]>;
-  /** Names known to be plain reads from the machine's action contract. */
+  /** Unmetered reads whose contract explicitly permits retries. */
   reads?: ReadonlySet<string>;
+  /** Reads that cannot add a step, but may consume credits or provider quota. */
+  meteredReads?: ReadonlySet<string>;
   /** Whether a call asks the person, when the runner knows before calling. */
   needsApproval?: (name: string) => boolean | undefined;
   /** Ask the person once for the steps a run queued, and wait as an approval-gated call does. */
@@ -299,25 +301,24 @@ export function needsApproval(action: CodeAction): boolean {
   return action.approval_policy === "exact_payload";
 }
 
-function readNames(actions: CodeAction[], hosted: boolean): Set<string> {
-  const names = new Set<string>();
+function readNames(actions: CodeAction[], hosted: boolean) {
+  const reads = new Set<string>();
+  const meteredReads = new Set<string>();
   for (const action of actions) {
-    // The registry marks paid reads, including photo analysis. A generic
-    // integration_read can also reach a metered provider (e.g. Firecrawl).
-    // Only give retry guidance when the contract explicitly permits it.
-    if (
-      action.side_effect === "none" &&
-      action.approval_policy === "none" &&
+    if (action.side_effect !== "none" || action.approval_policy !== "none") continue;
+    // A paid read cannot add to the card. Its cost still matters if a
+    // result was lost. integration_read can reach metered providers too.
+    const metered = action.spend_limited === true || action.action === "integration_read";
+    const retryable =
       action.spend_limited === false &&
       action.idempotency_policy === "safe_retry" &&
-      action.retry_policy === "backoff" &&
-      action.action !== "integration_read"
-    ) {
-      names.add(action.action);
-      if (hosted) names.add(action.tool_name);
-    }
+      action.retry_policy === "backoff";
+    if (!metered && !retryable) continue;
+    const names = metered ? meteredReads : reads;
+    names.add(action.action);
+    if (hosted) names.add(action.tool_name);
   }
-  return names;
+  return { reads, meteredReads };
 }
 
 function text(value: unknown): string | null {
@@ -524,7 +525,7 @@ export function hostedRunner(
     byName.set(action.tool_name, action);
   }
   return {
-    reads: readNames(actions, true),
+    ...readNames(actions, true),
     async call(name, args) {
       const action = byName.get(name);
       if (!action) {
@@ -1199,28 +1200,31 @@ export async function runScript(params: {
         });
       });
     });
-    // Only an intentional pause may ask while a plain read is outstanding.
-    // An unknown call could still queue a step. Never split that approval.
+    // Only an intentional pause may ask with a read outstanding. A call
+    // that might queue another step must never split the approval.
     const reads: string[] = [];
-    const uncertain: string[] = [];
+    const verify: string[] = [];
+    let mayAddStep = false;
     for (const name of record.dispatched.values()) {
-      if (record.runner.reads?.has(name) && !record.approvalTools.has(name)) reads.push(name);
-      else uncertain.push(name);
+      const gated = record.approvalTools.has(name);
+      if (!gated && record.runner.reads?.has(name)) {
+        reads.push(name);
+      } else {
+        verify.push(name);
+        if (gated || !record.runner.meteredReads?.has(name)) mayAddStep = true;
+      }
     }
     const paused =
-      outcome.exit === PENDING_EXIT &&
-      !outcome.killed &&
-      record.steps.length > 0 &&
-      !uncertain.length;
+      outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0 && !mayAddStep;
     const notes = [
       ...(reads.length
         ? [
             `No result for reads still running when the script ended: ${reads.join(", ")}. The original requests may still be running. Wait at least 330 seconds before repeating an unfinished ad report to preserve the search allowance. For future ad scripts use fewer reports or timeout_seconds of at least 360.`,
           ]
         : []),
-      ...(uncertain.length
+      ...(verify.length
         ? [
-            `Still awaiting a response when the script ended: ${uncertain.join(", ")}. Do not repeat these calls before checking their outcome and any charges.`,
+            `Still awaiting a response when the script ended: ${verify.join(", ")}. Do not repeat these calls before checking their outcome and any charges.`,
           ]
         : []),
       ...(paused && !record.firstCoveredStep ? [PAUSED_NOTE] : []),
@@ -1283,7 +1287,7 @@ export function outsideRunner(
   actions: CodeAction[] = [],
 ): Runner {
   return {
-    reads: readNames(actions, false),
+    ...readNames(actions, false),
     async call(name, args) {
       const payload = await ask({ type: "call", tool: name, arguments: args });
       const answer = answerFromToolPayload(payload);

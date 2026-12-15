@@ -1223,6 +1223,9 @@ process.exit(${exit});
     const outside = outsideRunner(async () => ({}), actions);
     for (const runner of [hosted, outside]) {
       expect(runner.reads?.has("keyword_research")).toBe(false);
+      expect(runner.meteredReads?.has("keyword_research")).toBe(true);
+      expect(runner.meteredReads?.has("integration_read")).toBe(true);
+      expect(runner.meteredReads?.has("sync_library")).toBe(false);
       expect(runner.reads?.has("integration_read")).toBe(false);
       for (const tool of actions.filter((item) => item.spend_limited)) {
         expect(runner.reads?.has(tool.action)).toBe(false);
@@ -1318,7 +1321,11 @@ setInterval(() => {
     { action: "get_marketing_plan", exit: 0, pause: false },
     { action: "send_email", exit: PENDING_EXIT, pause: false },
     { action: "add_plan_item_note", exit: PENDING_EXIT, pause: false },
-    { action: "keyword_research", exit: PENDING_EXIT, pause: false },
+    { action: "keyword_research", exit: PENDING_EXIT, pause: true },
+    { action: "keyword_research", exit: 0, pause: false },
+    { action: "magister_keyword_research", exit: PENDING_EXIT, pause: true },
+    { action: "integration_read", exit: PENDING_EXIT, pause: true },
+    { action: "sync_library", exit: PENDING_EXIT, pause: false },
     { action: "unknown", exit: PENDING_EXIT, pause: false },
   ])("handles $action still running at exit $exit", async ({ action, exit, pause }) => {
     const port = await bridgePort();
@@ -1339,11 +1346,13 @@ setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${e
       ),
     );
     const { runner, asked } = recording({ send_email: QUEUED });
-    runner.reads = hostedRunner(
+    const hosted = hostedRunner(
       contract.actions,
       () => null,
       async () => ({}),
-    ).reads;
+    );
+    runner.reads = hosted.reads;
+    runner.meteredReads = hosted.meteredReads;
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
@@ -1369,6 +1378,10 @@ setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${e
       expect(result.note).toContain(action);
       expect(result.note).not.toContain("second call");
       if (action !== "get_marketing_plan") expect(result.note).toContain("Do not repeat");
+      if (pause && action !== "get_marketing_plan") {
+        expect(result.note).toContain("charges");
+        expect(result.note).not.toContain("before repeating");
+      }
       expect(asked).toHaveLength(pause ? 1 : 0);
       if (pause) expect(asked[0].steps).toHaveLength(1);
       else expect(result.approval?.state).toBe("not_asked");
