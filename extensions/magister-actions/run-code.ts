@@ -1215,7 +1215,7 @@ export async function runScript(params: {
     const notes = [
       ...(reads.length
         ? [
-            `No result for reads still running when the script ended: ${reads.join(", ")}. Request only the missing reads separately if needed. For large ad reports, use fewer reports or timeout_seconds of at least 360.`,
+            `No result for reads still running when the script ended: ${reads.join(", ")}. The original requests may still be running. Wait at least 330 seconds before repeating an unfinished ad report to preserve the search allowance. For future ad scripts use fewer reports or timeout_seconds of at least 360.`,
           ]
         : []),
       ...(uncertain.length
