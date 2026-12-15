@@ -124,6 +124,31 @@ describe("Magister action manifest contract", () => {
     expect(manifest.contracts.tools).toEqual(tools);
   });
 
+  it("accepts both generations of signed fal receipts at the native tool boundary", () => {
+    const action = nativeActionContract.actions.find((row) => row.action === "get_fal_generation")!;
+    const tool = {
+      name: action.tool_name,
+      description: "",
+      parameters: action.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    const check = (job_handle: string) =>
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "poll-job",
+        name: action.tool_name,
+        arguments: { model_id: "fal-ai/flux/schnell", job_handle },
+      });
+    const id = "r".repeat(128);
+    const signature = "a".repeat(64);
+    for (const epoch of ["", ".0", ".1", ".9223372036854775807"]) {
+      const handle = id + epoch + "." + signature;
+      expect(check(handle)).toMatchObject({ job_handle: handle });
+    }
+    for (const epoch of ["-1", "1.5", "00", "x", "1".repeat(20)]) {
+      expect(() => check(id + "." + epoch + "." + signature)).toThrow();
+    }
+  });
+
   it("uses strict schemas and never exposes project_id", () => {
     for (const row of nativeActionContract.actions) {
       expect(row.input_schema.additionalProperties).toBe(false);
