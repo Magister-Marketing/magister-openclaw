@@ -83,6 +83,9 @@ export type CodeAction = {
   description: string;
   input_schema: Record<string, unknown>;
   side_effect: string;
+  spend_limited?: boolean;
+  idempotency_policy?: string;
+  retry_policy?: string;
   approval_policy: string;
 };
 
@@ -299,13 +302,16 @@ export function needsApproval(action: CodeAction): boolean {
 function readNames(actions: CodeAction[], hosted: boolean): Set<string> {
   const names = new Set<string>();
   for (const action of actions) {
-    // Image analysis can incur a charge even on a read. Treat a missing
-    // contract, an unknown policy or a possibly charged photo as uncertain.
+    // The registry marks paid reads, including photo analysis. A generic
+    // integration_read can also reach a metered provider (e.g. Firecrawl).
+    // Only give retry guidance when the contract explicitly permits it.
     if (
       action.side_effect === "none" &&
       action.approval_policy === "none" &&
-      action.action !== "analyze_ad" &&
-      action.action !== "find_similar_ads"
+      action.spend_limited === false &&
+      action.idempotency_policy === "safe_retry" &&
+      action.retry_policy === "backoff" &&
+      action.action !== "integration_read"
     ) {
       names.add(action.action);
       if (hosted) names.add(action.tool_name);
@@ -1214,7 +1220,7 @@ export async function runScript(params: {
         : []),
       ...(uncertain.length
         ? [
-            `Still awaiting a response when the script ended: ${uncertain.join(", ")}. Do not repeat these calls before checking their outcome.`,
+            `Still awaiting a response when the script ended: ${uncertain.join(", ")}. Do not repeat these calls before checking their outcome and any charges.`,
           ]
         : []),
       ...(paused && !record.firstCoveredStep ? [PAUSED_NOTE] : []),
