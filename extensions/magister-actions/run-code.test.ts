@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { type AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import contract from "./action-contract.json" with { type: "json" };
 import {
   activeGrantCountForTest,
   answerFromEnvelope,
@@ -42,6 +43,9 @@ function action(name: string, sideEffect: string, approval = "none", description
     description: description || `Does ${name.replaceAll("_", " ")}.`,
     input_schema: { type: "object", properties: { project_id: { type: "string" } } },
     side_effect: sideEffect,
+    spend_limited: false,
+    idempotency_policy: "safe_retry",
+    retry_policy: "backoff",
     approval_policy: approval,
   };
 }
@@ -872,6 +876,9 @@ describe("a run", () => {
     });
     expect(tool.description).toContain("Printing can show a placeholder");
     expect(tool.description).toContain("a JavaScript condition can treat it as true");
+    expect(tool.description).toContain("browser");
+    expect(tool.description).toContain("timeout_seconds");
+    expect(tool.description).toContain("configured browser hosts");
     expect(tool.description).not.toContain("cannot print");
   });
 
@@ -1206,6 +1213,203 @@ process.exit(${exit});
     expect(asked).toEqual([]);
   });
 
+  it("never suggests repeating a metered or variable-cost read on either surface", () => {
+    const actions = contract.actions;
+    const hosted = hostedRunner(
+      actions,
+      () => null,
+      async () => ({}),
+    );
+    const outside = outsideRunner(async () => ({}), actions);
+    for (const runner of [hosted, outside]) {
+      expect(runner.reads?.has("keyword_research")).toBe(false);
+      expect(runner.meteredReads?.has("keyword_research")).toBe(true);
+      expect(runner.meteredReads?.has("integration_read")).toBe(true);
+      expect(runner.meteredReads?.has("sync_library")).toBe(false);
+      expect(runner.reads?.has("integration_read")).toBe(false);
+      for (const tool of actions.filter((item) => item.spend_limited)) {
+        expect(runner.reads?.has(tool.action)).toBe(false);
+        expect(runner.reads?.has(tool.tool_name)).toBe(false);
+      }
+      expect(runner.reads?.has("get_marketing_plan")).toBe(true);
+    }
+    expect(hosted.reads?.has("magister_integration_read")).toBe(false);
+  });
+
+  it("uses only the Gateway's typed reads for extra names without overriding the native safety rules", () => {
+    const runner = outsideRunner(
+      async () => ({}),
+      [...contract.actions, ...ACTIONS],
+      ["query_google_ads", "run_ga4_report", "send_email", "sync_library", "add_plan_item_note"],
+    );
+    expect(runner.meteredReads?.has("query_google_ads")).toBe(true);
+    expect(runner.meteredReads?.has("run_ga4_report")).toBe(true);
+    expect(runner.reads?.has("run_ga4_report")).toBe(false);
+    for (const name of ["send_email", "sync_library", "add_plan_item_note", "unknown"]) {
+      expect(runner.meteredReads?.has(name)).toBe(false);
+    }
+  });
+
+  it("recognizes only non-mutating, unmetered action names on an outside run", () => {
+    const outside = outsideRunner(
+      async () => ({}),
+      [
+        ...ACTIONS,
+        action("list_ads", "none"),
+        { ...action("unclassified", "none"), spend_limited: undefined },
+        { ...action("no_retry", "none"), retry_policy: "none" },
+        { ...action("new_paid_tool", "none"), spend_limited: true },
+        action("gated", "none", "exact_payload"),
+      ],
+    );
+    expect([...(outside.reads ?? [])]).toEqual(["get_marketing_plan", "list_ads"]);
+    expect(outsideRunner(async () => ({})).reads?.size).toBe(0);
+  });
+
+  it("names a report still running at timeout without reporting success or late results", async () => {
+    const port = await bridgePort();
+    const launcher = fakeLauncher(port, [], 0);
+    const started = launcher + ".started";
+    writeFileSync(
+      launcher,
+      `#!/usr/bin/env node
+import { existsSync, writeSync } from "node:fs";
+void fetch("http://127.0.0.1:${port}/v1/call/get_marketing_plan", {
+  method: "POST",
+  headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+  body: JSON.stringify({ arguments: { profile: "private account" } }),
+});
+setTimeout(() => process.exit(1), 5000);
+setInterval(() => {
+  if (existsSync(${JSON.stringify(started)})) {
+    writeSync(3, "timeout");
+    process.exit(124);
+  }
+}, 10);
+`,
+    );
+    const { runner, asked } = recording();
+    runner.reads = hostedRunner(
+      contract.actions,
+      () => null,
+      async () => ({}),
+    ).reads;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const original = runner.call;
+    runner.call = async (name, args) => {
+      writeFileSync(started, "1");
+      await done;
+      return original(name, args);
+    };
+    try {
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "node",
+        code: "",
+      });
+      expect(result).toMatchObject({ ok: false, timed_out: true, calls: [] });
+      expect(result.note).toContain("get_marketing_plan");
+      expect(result.note).toContain("No result");
+      expect(result.note).toContain("original requests may still be running");
+      expect(result.note).not.toContain("ad report");
+      expect(result.note).not.toContain("Request only the missing reads");
+      expect(result.note).not.toContain("Do not repeat");
+      expect(result.note).not.toContain("private account");
+      finish();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(result.calls).toEqual([]);
+      expect(asked).toEqual([]);
+    } finally {
+      finish();
+    }
+  });
+
+  it.each([
+    { action: "get_marketing_plan", exit: PENDING_EXIT, pause: true },
+    { action: "get_marketing_plan", exit: 0, pause: false },
+    { action: "send_email", exit: PENDING_EXIT, pause: false },
+    { action: "add_plan_item_note", exit: PENDING_EXIT, pause: false },
+    { action: "keyword_research", exit: PENDING_EXIT, pause: true },
+    { action: "keyword_research", exit: 0, pause: false },
+    { action: "magister_keyword_research", exit: PENDING_EXIT, pause: true },
+    { action: "integration_read", exit: PENDING_EXIT, pause: true },
+    { action: "query_google_ads", exit: PENDING_EXIT, pause: true },
+    { action: "run_ga4_report", exit: PENDING_EXIT, pause: true },
+    { action: "run_ga4_report", exit: 0, pause: false },
+    { action: "sync_library", exit: PENDING_EXIT, pause: false },
+    { action: "unknown", exit: PENDING_EXIT, pause: false },
+  ])("handles $action still running at exit $exit", async ({ action, exit, pause }) => {
+    const port = await bridgePort();
+    const launcher = fakeLauncher(port, ["send_email"], exit);
+    const started = launcher + ".started";
+    writeFileSync(
+      launcher,
+      readFileSync(launcher, "utf8").replace(
+        `process.exit(${exit});`,
+        `import { existsSync } from "node:fs";
+void fetch("http://127.0.0.1:${port}/v1/call/${action}", {
+  method: "POST",
+  headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+  body: JSON.stringify({ arguments: { private: "second call" } }),
+});
+setTimeout(() => process.exit(1), 5000);
+setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${exit}); }, 10);`,
+      ),
+    );
+    const { runner, asked } = recording({ send_email: QUEUED });
+    const hosted = hostedRunner(
+      contract.actions,
+      () => null,
+      async () => ({}),
+    );
+    const typed = ["query_google_ads", "run_ga4_report"];
+    const policy = typed.includes(action)
+      ? outsideRunner(async () => ({}), contract.actions, typed)
+      : hosted;
+    runner.reads = policy.reads;
+    runner.meteredReads = policy.meteredReads;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const original = runner.call;
+    runner.call = async (name, args) => {
+      if (args.private) {
+        writeFileSync(started, "1");
+        await done;
+      }
+      return original(name, args);
+    };
+    try {
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "node",
+        code: "",
+      });
+      expect(result).toMatchObject({ ok: pause, exit_code: exit });
+      expect(Boolean(result.paused)).toBe(pause);
+      expect(result.note).toContain(action);
+      expect(result.note).not.toContain("second call");
+      if (action !== "get_marketing_plan") expect(result.note).toContain("Do not repeat");
+      if (pause && action !== "get_marketing_plan") {
+        expect(result.note).toContain("charges");
+        expect(result.note).not.toContain("before repeating");
+      }
+      expect(asked).toHaveLength(pause ? 1 : 0);
+      if (pause) expect(asked[0].steps).toHaveLength(1);
+      else expect(result.approval?.state).toBe("not_asked");
+    } finally {
+      finish();
+    }
+  });
+
   it.each([false, true])(
     "only treats exit 124 as a supervisor timeout with its signal (%s)",
     async (timedOut) => {
@@ -1450,6 +1654,7 @@ process.exit(${exit});
     );
     chmodSync(launcher, 0o755);
     const handlers = createOutsideRunHandlers({
+      actions: contract.actions,
       workspace: () => "/w",
       bridge: async () => true,
       launcher,
@@ -1466,8 +1671,10 @@ process.exit(${exit});
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    return { post };
+    return { post, launcher, bridge };
   }
+
+  const noAnswer = Symbol("hold bridge request open");
 
   /** Read a run's lines, answering each thing it asks with `answer(event)`. */
   async function follow(
@@ -1489,10 +1696,12 @@ process.exit(${exit});
         if (event.type === "run") {
           run = event.run as string;
         } else if (event.type !== "result") {
+          const value = answer(event);
+          if (value === noAnswer) continue;
           const sent = await post("/v1/code-run/answer", {
             run,
             id: event.id,
-            answer: answer(event),
+            answer: value,
           });
           expect(sent.status).toBe(200);
         }
@@ -1500,6 +1709,48 @@ process.exit(${exit});
     }
     return { events, run };
   }
+
+  it.each([
+    ["get_new_advertiser_ads", true, 1],
+    ["get_new_advertiser_ads", false, 0],
+    ["query_google_ads", true, 1],
+    ["sync_library", true, 0],
+  ] as const)(
+    "keeps a queued approval only during a declared outside read of %s (%s)",
+    async (name, declared, count) => {
+      const { post, launcher, bridge } = await outsideRun(["send_email"], PENDING_EXIT);
+      const started = launcher + ".started";
+      writeFileSync(
+        launcher,
+        readFileSync(launcher, "utf8").replace(
+          `process.exit(${PENDING_EXIT});`,
+          `import { existsSync } from "node:fs";
+void fetch("http://127.0.0.1:${bridge}/v1/call/${name}", {
+  method: "POST",
+  headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+  body: JSON.stringify({ arguments: {} }),
+});
+setTimeout(() => process.exit(1), 5000);
+setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${PENDING_EXIT}); }, 10);`,
+        ),
+      );
+      const response = await post("/v1/code-run", {
+        language: "node",
+        code: "test()",
+        read_tools: declared ? [null, 3, name] : undefined,
+      });
+      const { events } = await follow(response, post, (event) => {
+        if (event.type === "steps") return { state: "pending", message: "Asked." };
+        if (event.tool === "send_email")
+          return { error: "needs_approval", deferred: true, message: "Queued." };
+        expect(event.tool).toBe(name);
+        writeFileSync(started, "");
+        return noAnswer;
+      });
+      expect(events.at(-1)?.result).toMatchObject({ exit_code: PENDING_EXIT });
+      expect(events.filter((event) => event.type === "steps")).toHaveLength(count);
+    },
+  );
 
   it("runs the script over one open request: each call out as a line, each answer posted back", async () => {
     const { post } = await outsideRun(["list_trackers", "send_email"]);

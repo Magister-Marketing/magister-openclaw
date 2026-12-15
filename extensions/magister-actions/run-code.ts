@@ -83,6 +83,9 @@ export type CodeAction = {
   description: string;
   input_schema: Record<string, unknown>;
   side_effect: string;
+  spend_limited?: boolean;
+  idempotency_policy?: string;
+  retry_policy?: string;
   approval_policy: string;
 };
 
@@ -159,6 +162,10 @@ export type Runner = {
     args: Record<string, unknown>,
   ) => Promise<{ status: number; answer: CallAnswer }>;
   search: (query: string, limit: number) => Promise<unknown[]>;
+  /** Unmetered reads whose contract explicitly permits retries. */
+  reads?: ReadonlySet<string>;
+  /** Reads that cannot add a step, but may consume credits or provider quota. */
+  meteredReads?: ReadonlySet<string>;
   /** Whether a call asks the person, when the runner knows before calling. */
   needsApproval?: (name: string) => boolean | undefined;
   /** Ask the person once for the steps a run queued, and wait as an approval-gated call does. */
@@ -182,6 +189,8 @@ type Grant = {
   /** Calls admitted so far, with those still running. */
   admitted: number;
   inFlight: number;
+  /** Dispatched calls only, distinct even for two reads of the same report. */
+  dispatched: Map<http.ServerResponse, string>;
   /**
    * Calls waiting for one of the run's MAX_CONCURRENT_CALLS: each call that
    * ends wakes them all, and one whose script stops waiting takes itself out.
@@ -290,6 +299,26 @@ export function plainToolDenyList(config: unknown): Set<string> | null {
 
 export function needsApproval(action: CodeAction): boolean {
   return action.approval_policy === "exact_payload";
+}
+
+function readNames(actions: CodeAction[], hosted: boolean) {
+  const reads = new Set<string>();
+  const meteredReads = new Set<string>();
+  for (const action of actions) {
+    if (action.side_effect !== "none" || action.approval_policy !== "none") continue;
+    // A paid read cannot add to the card. Its cost still matters if a
+    // result was lost. integration_read can reach metered providers too.
+    const metered = action.spend_limited === true || action.action === "integration_read";
+    const retryable =
+      action.spend_limited === false &&
+      action.idempotency_policy === "safe_retry" &&
+      action.retry_policy === "backoff";
+    if (!metered && !retryable) continue;
+    const names = metered ? meteredReads : reads;
+    names.add(action.action);
+    if (hosted) names.add(action.tool_name);
+  }
+  return { reads, meteredReads };
 }
 
 function text(value: unknown): string | null {
@@ -496,6 +525,7 @@ export function hostedRunner(
     byName.set(action.tool_name, action);
   }
   return {
+    ...readNames(actions, true),
     async call(name, args) {
       const action = byName.get(name);
       if (!action) {
@@ -852,6 +882,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
         return;
       }
       made = true;
+      grant.dispatched.set(res, name);
       const { status, answer } = await grant.runner.call(name, args as Record<string, unknown>);
       if (status === 200) {
         if (uses && answer.error) {
@@ -914,6 +945,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
       }
       send(res, status, answer.error ?? { code: "upstream_failed", message: "The call failed." });
     } finally {
+      grant.dispatched.delete(res);
       // Every way out gives the turn back. A call whose script left before it
       // was made (its turn came first, then its body never did) also gives
       // back its place among the run's calls: only a call that was made or
@@ -1104,6 +1136,7 @@ export async function runScript(params: {
     asking: 0,
     admitted: 0,
     inFlight: 0,
+    dispatched: new Map(),
     waiting: [],
   };
   grants.set(grant, record);
@@ -1167,21 +1200,45 @@ export async function runScript(params: {
         });
       });
     });
-    // A stop the SDK made on purpose, with steps to ask for: not a failure.
-    const paused = outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0;
+    // Only an intentional pause may ask with a read outstanding. A call
+    // that might queue another step must never split the approval.
+    const reads: string[] = [];
+    const verify: string[] = [];
+    let mayAddStep = false;
+    for (const name of record.dispatched.values()) {
+      const gated = record.approvalTools.has(name);
+      if (!gated && record.runner.reads?.has(name)) {
+        reads.push(name);
+      } else {
+        verify.push(name);
+        if (gated || !record.runner.meteredReads?.has(name)) mayAddStep = true;
+      }
+    }
+    const paused =
+      outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0 && !mayAddStep;
     const notes = [
+      ...(reads.length
+        ? [
+            `No result for reads still running when the script ended: ${reads.join(", ")}. The original requests may still be running.`,
+          ]
+        : []),
+      ...(verify.length
+        ? [
+            `Still awaiting a response when the script ended: ${verify.join(", ")}. Do not repeat these calls before checking their outcome and any charges.`,
+          ]
+        : []),
       ...(paused && !record.firstCoveredStep ? [PAUSED_NOTE] : []),
       ...(record.approvals.length ? [APPROVALS_NOTE] : []),
     ];
     result = {
-      ok: outcome.exit === 0 || paused,
+      ok: paused || (outcome.exit === 0 && !record.dispatched.size),
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: outcome.stdout,
       stderr: outcome.stderr,
-      ...reportedCalls(record.calls),
+      ...reportedCalls(record.calls.slice()),
       ...(paused ? { paused: true as const } : {}),
-      ...(record.approvals.length ? { approvals_pending: record.approvals } : {}),
+      ...(record.approvals.length ? { approvals_pending: record.approvals.slice() } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
     };
   } finally {
@@ -1225,8 +1282,24 @@ export type RunEvent =
  * asked of the Gateway (`ask`), which answers as the connection that asked
  * for the run. A tool's answer is the MCP tool's payload.
  */
-export function outsideRunner(ask: (event: RunEvent) => Promise<unknown>): Runner {
+export function outsideRunner(
+  ask: (event: RunEvent) => Promise<unknown>,
+  actions: CodeAction[] = [],
+  readTools: readonly string[] = [],
+): Runner {
+  const policy = readNames(actions, false);
+  const known = new Set(actions.flatMap((action) => [action.action, action.tool_name]));
+  // Extra MCP queries come from this connection's Gateway catalog. They cannot add
+  // steps. Keep native rules authoritative and never assume a query is free to retry.
+  for (const name of readTools) {
+    // Only the hosted digest advances its cursor. MCP always passes
+    // advance=false, and must also declare the tool as a read here.
+    if (!known.has(name) || name === "get_new_advertiser_ads") {
+      policy.meteredReads.add(name);
+    }
+  }
   return {
+    ...policy,
     async call(name, args) {
       const payload = await ask({ type: "call", tool: name, arguments: args });
       const answer = answerFromToolPayload(payload);
@@ -1271,6 +1344,7 @@ const CONNECTION_CLOSED = {
  * those lines. A run's id is known only to the request that started it.
  */
 export function createOutsideRunHandlers(params: {
+  actions?: CodeAction[];
   workspace: () => string;
   /** Serve (or find) the bridge; false when this machine has none. */
   bridge: () => Promise<boolean>;
@@ -1353,6 +1427,10 @@ export function createOutsideRunHandlers(params: {
               pending.set(id, resolve);
               line({ ...event, id });
             }),
+          params.actions,
+          Array.isArray(body?.read_tools)
+            ? body.read_tools.filter((name) => typeof name === "string")
+            : [],
         ),
         language,
         code,
@@ -1401,9 +1479,9 @@ const RUN_DESCRIPTION =
   "alone or inside text. Magister fills it in when that step runs. Do not print, compare or " +
   "branch on it. Printing can show a placeholder and a JavaScript condition can treat it as true. " +
   "A call that runs at once cannot take it. If the script pauses, wait for approval and continue " +
-  "with the real values. The script reaches the package registries and the brand's own " +
-  "sites; any other host answers 403 until the person approves it (request_network_access, " +
-  "queued like any step). No secrets; the workspace is read-only, /tmp is not. Python starts " +
+  "with the real values. Set timeout_seconds for longer runs. The script reaches package registries, brand " +
+  "sites, configured browser hosts and domains a member approved. No secrets. Ask for other hosts " +
+  "with request_network_access. The workspace is read-only. Use /tmp for files. Python starts " +
   "with `import magister` and installs a package with `uv pip install --target /tmp/p <name>` " +
   "(there is no pip; then `sys.path.insert(0, '/tmp/p')`); in Node `magister` is already " +
   "defined (do not import it) and packages install with `npm install --prefix /tmp/n <name>`.";
@@ -1479,6 +1557,7 @@ export function grantForTest(runner: Runner, ttlMs = 60_000): string {
     asking: 0,
     admitted: 0,
     inFlight: 0,
+    dispatched: new Map(),
     waiting: [],
   });
   return grant;
