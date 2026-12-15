@@ -1655,6 +1655,7 @@ process.exit(${exit});
     );
     chmodSync(launcher, 0o755);
     const handlers = createOutsideRunHandlers({
+      actions: contract.actions,
       workspace: () => "/w",
       bridge: async () => true,
       launcher,
@@ -1671,8 +1672,10 @@ process.exit(${exit});
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    return { post };
+    return { post, launcher, bridge };
   }
+
+  const noAnswer = Symbol("hold bridge request open");
 
   /** Read a run's lines, answering each thing it asks with `answer(event)`. */
   async function follow(
@@ -1694,10 +1697,12 @@ process.exit(${exit});
         if (event.type === "run") {
           run = event.run as string;
         } else if (event.type !== "result") {
+          const value = answer(event);
+          if (value === noAnswer) continue;
           const sent = await post("/v1/code-run/answer", {
             run,
             id: event.id,
-            answer: answer(event),
+            answer: value,
           });
           expect(sent.status).toBe(200);
         }
@@ -1705,6 +1710,48 @@ process.exit(${exit});
     }
     return { events, run };
   }
+
+  it.each([
+    ["get_new_advertiser_ads", true, 1],
+    ["get_new_advertiser_ads", false, 0],
+    ["query_google_ads", true, 1],
+    ["sync_library", true, 0],
+  ] as const)(
+    "keeps a queued approval only during a declared outside read of %s (%s)",
+    async (name, declared, count) => {
+      const { post, launcher, bridge } = await outsideRun(["send_email"], PENDING_EXIT);
+      const started = launcher + ".started";
+      writeFileSync(
+        launcher,
+        readFileSync(launcher, "utf8").replace(
+          `process.exit(${PENDING_EXIT});`,
+          `import { existsSync } from "node:fs";
+void fetch("http://127.0.0.1:${bridge}/v1/call/${name}", {
+  method: "POST",
+  headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+  body: JSON.stringify({ arguments: {} }),
+});
+setTimeout(() => process.exit(1), 5000);
+setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${PENDING_EXIT}); }, 10);`,
+        ),
+      );
+      const response = await post("/v1/code-run", {
+        language: "node",
+        code: "test()",
+        read_tools: declared ? [null, 3, name] : undefined,
+      });
+      const { events } = await follow(response, post, (event) => {
+        if (event.type === "steps") return { state: "pending", message: "Asked." };
+        if (event.tool === "send_email")
+          return { error: "needs_approval", deferred: true, message: "Queued." };
+        expect(event.tool).toBe(name);
+        writeFileSync(started, "");
+        return noAnswer;
+      });
+      expect(events.at(-1)?.result).toMatchObject({ exit_code: PENDING_EXIT });
+      expect(events.filter((event) => event.type === "steps")).toHaveLength(count);
+    },
+  );
 
   it("runs the script over one open request: each call out as a line, each answer posted back", async () => {
     const { post } = await outsideRun(["list_trackers", "send_email"]);

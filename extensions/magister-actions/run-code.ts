@@ -1292,7 +1292,11 @@ export function outsideRunner(
   // Extra MCP queries come from this connection's Gateway catalog. They cannot add
   // steps. Keep native rules authoritative and never assume a query is free to retry.
   for (const name of readTools) {
-    if (!known.has(name)) policy.meteredReads.add(name);
+    // Only the hosted digest advances its cursor. MCP always passes
+    // advance=false, and must also declare the tool as a read here.
+    if (!known.has(name) || name === "get_new_advertiser_ads") {
+      policy.meteredReads.add(name);
+    }
   }
   return {
     ...policy,
