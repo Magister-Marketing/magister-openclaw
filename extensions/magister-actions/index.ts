@@ -201,6 +201,8 @@ const contract = contractJson as Contract;
  * or view edit, stored series after `fetch_integration_data`, Firehose rules and
  * matches after a rule change, the audit list after `run_aeo_audit`, the audit
  * score after a rescore, and connection readiness after a refresh or connect.
+ * The per-ad breakdown stays out too: it depends on the current ad account
+ * selection, which only the Gateway can recheck.
  */
 const READ_CACHE_POLICIES: Readonly<Record<string, ReadCachePolicy>> = {
   keyword_research: { provenance: "seo", ttlSeconds: 1800 },
@@ -208,7 +210,6 @@ const READ_CACHE_POLICIES: Readonly<Record<string, ReadCachePolicy>> = {
   get_influencer_discovery: { provenance: "research", ttlSeconds: 900 },
   get_social_analytics: { provenance: "analytics", ttlSeconds: 300 },
   get_ad_analytics: { provenance: "analytics", ttlSeconds: 300 },
-  get_ad_breakdown: { provenance: "analytics", ttlSeconds: 300 },
   list_skills: { provenance: "integration_discovery", ttlSeconds: 300 },
   get_skill: { provenance: "integration_discovery", ttlSeconds: 300 },
 };
