@@ -864,6 +864,17 @@ describe("a run", () => {
     expect(args.slice(9)).toEqual(["--", ...python]);
   });
 
+  it("warns that a queued field can print or take a branch before approval", () => {
+    const tool = createRunCodeTool({
+      context: { workspaceDir: "/w" },
+      runner: recording().runner,
+      bridge: async () => true,
+    });
+    expect(tool.description).toContain("Printing can show a placeholder");
+    expect(tool.description).toContain("a JavaScript condition can treat it as true");
+    expect(tool.description).not.toContain("cannot print");
+  });
+
   it("is unavailable without the sandbox, the bridge or a plain policy, and holds no grant afterwards", async () => {
     const base = { context: { workspaceDir: "/w" }, runner: recording().runner };
     const held = activeGrantCountForTest();

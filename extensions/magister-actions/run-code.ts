@@ -1385,10 +1385,10 @@ const RUN_DESCRIPTION =
   "`approval` says what they decided and how each step went; a script that fails asks " +
   "for nothing. A later call that also needs approval may use a queued step's result before " +
   "it exists: read it as you would the real one (`post['receipt']['url']`) and pass it in, " +
-  "alone or inside text; Magister fills it in when that step runs. The script cannot print, " +
-  "test or branch on such a value, and a call that runs at once cannot take it: either stops " +
-  "the script there, the person is asked for the steps so far, and you do the rest with the " +
-  "real values afterwards. The script reaches the package registries and the brand's own " +
+  "alone or inside text. Magister fills it in when that step runs. Do not print, compare or " +
+  "branch on it. Printing can show a placeholder and a JavaScript condition can treat it as true. " +
+  "A call that runs at once cannot take it. If the script pauses, wait for approval and continue " +
+  "with the real values. The script reaches the package registries and the brand's own " +
   "sites; any other host answers 403 until the person approves it (request_network_access, " +
   "queued like any step). No secrets; the workspace is read-only, /tmp is not. Python starts " +
   "with `import magister` and installs a package with `uv pip install --target /tmp/p <name>` " +
