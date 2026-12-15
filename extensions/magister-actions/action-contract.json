@@ -2892,6 +2892,12 @@
                 "minLength": 1,
                 "type": "string"
               },
+              "external_id": {
+                "description": "For a named PostHog event on an experiment only. Choose one connected PostHog project ID.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
               "metric": {
                 "maxLength": 64,
                 "minLength": 1,
@@ -8216,6 +8222,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "76b0f16ca6cc44dea109e41e73e29ffd2ea74907f1f8bd4169d9620950f23966",
+  "registry_revision": "849125db8e97c82647e773c4482946312084e184fa7afd885387006d23d497d1",
   "schema_version": 1
 }
