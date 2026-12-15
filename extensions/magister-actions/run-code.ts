@@ -1023,6 +1023,7 @@ export function runCodeArgv(params: {
       ...env,
       `PYTHONPATH=${SDK_DIR}`,
       "python3",
+      "-P",
       "-c",
       "__import__('magister')._run()",
       params.code,

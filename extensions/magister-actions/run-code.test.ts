@@ -845,6 +845,7 @@ describe("a run", () => {
       "MAGISTER_PAUSE_ID=example",
       "PYTHONPATH=/usr/local/lib/magister/sdk",
       "python3",
+      "-P",
       "-c",
       "__import__('magister')._run()",
       "print(1)",
