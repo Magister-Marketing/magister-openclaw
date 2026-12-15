@@ -1877,7 +1877,8 @@
                   "engine",
                   "brand",
                   "keyword",
-                  "post"
+                  "post",
+                  "event"
                 ],
                 "type": "string"
               },
@@ -1990,7 +1991,8 @@
                   "engine",
                   "brand",
                   "keyword",
-                  "post"
+                  "post",
+                  "event"
                 ],
                 "type": "string"
               },
@@ -2183,7 +2185,8 @@
                   "engine",
                   "brand",
                   "keyword",
-                  "post"
+                  "post",
+                  "event"
                 ],
                 "type": "string"
               },
@@ -2470,7 +2473,8 @@
                   "engine",
                   "brand",
                   "keyword",
-                  "post"
+                  "post",
+                  "event"
                 ],
                 "type": "string"
               },
@@ -2878,10 +2882,41 @@
       "action": "update_tracker",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Update the status or linked workflow of one project-owned tracker.",
+      "description": "Update the status, linked workflow or metric of one project-owned tracker; a plan goal's tracker moves its goal too.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
+        "$defs": {
+          "TrackerMetric": {
+            "additionalProperties": false,
+            "description": "What the tracker measures instead: a source and metric from\nlist_analytics_metrics and, to read one value of a dimension, that value\n(event:signed_up).",
+            "properties": {
+              "dimension": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "external_id": {
+                "description": "For a named PostHog event on an experiment only. Choose one connected PostHog project ID.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "metric": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "source": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["source", "metric"],
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
           "idempotency_key": {
@@ -2890,6 +2925,9 @@
             "minLength": 8,
             "pattern": "^[A-Za-z0-9._:-]+$",
             "type": "string"
+          },
+          "metric": {
+            "$ref": "#/$defs/TrackerMetric"
           },
           "status": {
             "enum": ["active", "paused", "completed", "archived"],
@@ -8305,6 +8343,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "bd181ed874798d2a0f9faf40bef076ea96431a472cb4029e8140657024610677",
+  "registry_revision": "1a55ff9ba1a3c9a2b8a7b93939a85d66bf11f6daf2f68c3f11e2ac67b2ddf279",
   "schema_version": 1
 }

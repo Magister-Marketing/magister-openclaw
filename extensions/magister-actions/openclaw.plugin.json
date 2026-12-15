@@ -11,6 +11,7 @@
       "search_project_corpus",
       "move_file",
       "trash_file",
+      "run_code",
       "magister_list_assets",
       "magister_read_asset",
       "magister_get_brand",
