@@ -1056,10 +1056,13 @@ export function launcherArgs(params: {
 
 /** Drain the launcher continuously. Keep only the last 32 KiB per stream
  * so printing a long result neither kills the script nor grows host memory. */
-function captureTail(stream: NodeJS.ReadableStream | null): () => string {
+function captureTail(
+  stream: NodeJS.ReadableStream | null,
+  pause?: { marker: Buffer; seen: boolean },
+): () => string {
   const tail = Buffer.alloc(MAX_OUTPUT_BYTES);
   let bytes = 0;
-  stream?.on("data", (chunk: Buffer) => {
+  const keep = (chunk: Buffer) => {
     bytes += chunk.length;
     const kept = chunk.subarray(-tail.length);
     const start = (bytes - kept.length) % tail.length;
@@ -1067,8 +1070,31 @@ function captureTail(stream: NodeJS.ReadableStream | null): () => string {
     if (copied < kept.length) {
       kept.copy(tail, 0, copied);
     }
+  };
+  // Shutdown hooks may write after a genuine pause, even enough to evict
+  // the marker from the tail. Recognize it while draining stderr and hold
+  // back only enough bytes to join a marker split across two reads.
+  let pending = Buffer.alloc(0);
+  stream?.on("data", (chunk: Buffer) => {
+    if (!pause || pause.seen) {
+      keep(chunk);
+      return;
+    }
+    const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    const start = data.indexOf(pause.marker);
+    if (start >= 0) {
+      pause.seen = true;
+      keep(data.subarray(0, start));
+      keep(data.subarray(start + pause.marker.length));
+      pending = Buffer.alloc(0);
+      return;
+    }
+    const safe = Math.max(0, data.length - pause.marker.length + 1);
+    keep(data.subarray(0, safe));
+    pending = Buffer.from(data.subarray(safe));
   });
   return () => {
+    keep(pending);
     if (bytes <= tail.length) {
       return tail.toString("utf8", 0, bytes);
     }
@@ -1154,6 +1180,7 @@ export async function runScript(params: {
   let result: RunResult;
   try {
     const pauseId = randomUUID();
+    const pause = { marker: Buffer.from(`\n[magister-pause:${pauseId}]\n`), seen: false };
     const argv = runCodeArgv({
       pauseId,
       language: params.language,
@@ -1197,7 +1224,7 @@ export async function runScript(params: {
         supervisorTimeout = true;
       });
       const stdout = captureTail(child.stdout);
-      const stderr = captureTail(child.stderr);
+      const stderr = captureTail(child.stderr, pause);
       let failed = false;
       child.once("error", () => {
         failed = true;
@@ -1229,8 +1256,7 @@ export async function runScript(params: {
     }
     // EX_TEMPFAIL is a normal script exit too. A caught SDK error, or
     // output from an earlier run, must not offer a partial group for approval.
-    const marker = `\n[magister-pause:${pauseId}]\n`;
-    const stopped = outcome.exit === PENDING_EXIT && outcome.stderr.endsWith(marker);
+    const stopped = outcome.exit === PENDING_EXIT && pause.seen;
     const paused = stopped && !outcome.killed && record.steps.length > 0 && !mayAddStep;
     const notes = [
       ...(reads.length
@@ -1251,7 +1277,7 @@ export async function runScript(params: {
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: outcome.stdout,
-      stderr: stopped ? outcome.stderr.slice(0, -marker.length) : outcome.stderr,
+      stderr: outcome.stderr,
       ...reportedCalls(record.calls.slice()),
       ...(paused ? { paused: true as const } : {}),
       ...(record.approvals.length ? { approvals_pending: record.approvals.slice() } : {}),
