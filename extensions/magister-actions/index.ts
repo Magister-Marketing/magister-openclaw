@@ -1711,6 +1711,7 @@ export default definePluginEntry({
     // A script an outside agent asked the Gateway to run here (magister_run):
     // the Gateway holds the first request open and answers on the second.
     const outsideRun = createOutsideRunHandlers({
+      actions: contract.actions,
       workspace: () => resolveConfig(api).workspaceDir,
       bridge: toolsBridge,
     });
