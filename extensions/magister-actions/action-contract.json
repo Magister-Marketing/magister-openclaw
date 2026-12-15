@@ -4244,12 +4244,18 @@
       "action": "find_similar_ads",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Find ad examples like this brand (its brand profile), like one example, or like a public picture or page (those two draw credits at cost).",
+      "description": "Find similar ads from a brand or example (free), or match a Library asset, competitor ad, public photo or page (metered).",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "asset_id": {
+            "description": "Match an image in this brand's Library (metered). Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
           "example_id": {
             "description": "Ads like this library example.",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -4292,6 +4298,11 @@
           "kind": {
             "description": "Only this kind; default ads when matching a brand or page.",
             "enum": ["ad", "email", "landing_page", "popup", "other"],
+            "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board. Metered.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
           },
           "limit": {
@@ -4394,10 +4405,39 @@
       "action": "analyze_ad",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Break an ad down (hook, angle, offer, layout, hierarchy, CTA, what to borrow) and judge its landing page's message match. Draws credits at model cost.",
+      "description": "Inspect an ad or photo and its landing page, or compare 2-4 pictures together with compare_to for visible differences, edits and a test plan. Draws credits at model cost.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
+        "$defs": {
+          "ComparisonPicture": {
+            "additionalProperties": false,
+            "description": "One picture, identified by exactly one field.",
+            "properties": {
+              "asset_id": {
+                "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "example_id": {
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              "image_url": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "library_ad_id": {
+                "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
           "ad_url": {
@@ -4406,17 +4446,27 @@
             "type": "string"
           },
           "asset_id": {
-            "description": "An uploaded or Library asset id.",
-            "maxLength": 300,
+            "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
+          },
+          "compare_to": {
+            "description": "Compare the main picture (A) with B to D in order, one source per picture. Omit landing_url.",
+            "items": {
+              "$ref": "#/$defs/ComparisonPicture"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
           },
           "example_id": {
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
           },
           "focus": {
-            "description": "What to look at especially.",
-            "maxLength": 300,
+            "description": "Specific visual checks. Keep this concise and use objective for the business outcome.",
+            "maxLength": 1000,
             "type": "string"
           },
           "image_url": {
@@ -4427,6 +4477,16 @@
           "landing_url": {
             "description": "The page the ad sends people to, to judge message match.",
             "maxLength": 2000,
+            "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "objective": {
+            "description": "Use purchases for paid ads or store_purchases for a storefront photo test per visitor. Omit when unspecified.",
+            "enum": ["purchases", "store_purchases", "leads", "traffic"],
             "type": "string"
           }
         },
@@ -4442,7 +4502,7 @@
       "action": "create_ad_from_reference",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request exact approval to make 1-4 on-brand ad images modelled on a reference's structure (never its brand, product, people or text), saved to the Library. Each image draws credits at cost.",
+      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per generated visual. Short headline tests can share one. Check shared_visual on each asset. A separate layout analysis can use credits even if generation fails. For a transparent product PNG on flat colors, background_color keeps the cutout without an image model. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -4455,8 +4515,9 @@
             "type": "string"
           },
           "asset_id": {
-            "description": "An uploaded or Library asset id.",
-            "maxLength": 300,
+            "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           },
           "brief": {
@@ -4466,13 +4527,24 @@
           },
           "count": {
             "default": 2,
-            "description": "How many variations (each is one image, billed).",
+            "description": "Number of saved variants. Short supported headlines can share one generated visual.",
             "maximum": 4,
             "minimum": 1,
             "type": "integer"
           },
+          "creative_kind": {
+            "default": "ad",
+            "description": "product_photo requires a product and adds no overlays.",
+            "enum": ["ad", "product_photo"],
+            "type": "string"
+          },
           "example_id": {
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "headline_color": {
+            "description": "Use the requested dark or light lettering for a headline test. Omit for automatic contrast.",
+            "enum": ["dark", "light"],
             "type": "string"
           },
           "idempotency_key": {
@@ -4486,6 +4558,38 @@
             "description": "A public picture of the reference ad.",
             "maxLength": 2000,
             "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "product_asset_id": {
+            "description": "This brand's own product picture to preserve. A separate layout is optional. Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "test_values": {
+            "description": "One distinct value per image, A to D, with test_variable.",
+            "items": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "type": "array"
+          },
+          "test_variable": {
+            "description": "The one intended difference. For exact solid colors without an image model, preserve the cutout at original size and pad to fit. For background_color use product_photo, a transparent PNG product_asset_id and two to four distinct #RRGGBB colors in test_values. Omit brief and layout inputs.",
+            "enum": ["headline", "background", "background_color", "framing", "lighting"],
+            "type": "string"
+          },
+          "wait_for_approval": {
+            "default": false,
+            "description": "Set true when asked to wait, show a proposal or get approval before making images. Requires a person's approval even if media normally runs automatically.",
+            "type": "boolean"
           }
         },
         "required": ["idempotency_key"],
@@ -8184,6 +8288,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "548a620dd849df8ebc608ee9e9493af7ab16d0d6b301faca420d08dfd11d3111",
+  "registry_revision": "39a0e80694326c2b9e454ae801952af322cc28c23f1edf2c7684741ac71e479b",
   "schema_version": 1
 }
