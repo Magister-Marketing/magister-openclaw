@@ -50,6 +50,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import http from "node:http";
+import { setImmediate as yieldToIO } from "node:timers/promises";
 import { jsonResult, type OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { Type } from "typebox";
 
@@ -179,7 +180,10 @@ type Grant = {
   /** Calls admitted so far, with those still running. */
   admitted: number;
   inFlight: number;
-  /** Calls waiting for one of the run's MAX_CONCURRENT_CALLS: each call that ends wakes them all. */
+  /**
+   * Calls waiting for one of the run's MAX_CONCURRENT_CALLS: each call that
+   * ends wakes them all, and one whose script stops waiting takes itself out.
+   */
   waiting: Array<() => void>;
 };
 
@@ -579,8 +583,17 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
   res.end(raw);
 }
 
+/**
+ * A request's JSON body. Settles however the request ends: one whose client
+ * left before it was read, or that closes before its end, gets no `end` or
+ * `error` afterwards, and reading it would otherwise never end.
+ */
 function readBody(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    if (req.destroyed) {
+      reject(new Error("closed"));
+      return;
+    }
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
@@ -600,6 +613,8 @@ function readBody(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<un
       }
     });
     req.on("error", reject);
+    // After `end` this is a no-op; before it, the body never comes.
+    req.on("close", () => reject(new Error("closed")));
   });
 }
 
@@ -632,6 +647,26 @@ export class SearchRefused extends Error {
   }
 }
 
+/** The request's close event also fires on success. The response closes
+ * before we send it only if the caller has gone away. */
+function nextTurn(grant: Grant, res: http.ServerResponse): Promise<void> {
+  return new Promise((resolve) => {
+    const wake = () => {
+      res.off("close", leave);
+      resolve();
+    };
+    const leave = () => {
+      const at = grant.waiting.indexOf(wake);
+      if (at >= 0) {
+        grant.waiting.splice(at, 1);
+      }
+      wake();
+    };
+    grant.waiting.push(wake);
+    res.once("close", leave);
+  });
+}
+
 /**
  * Admits one search, or one call of `action`, and reserves it: answers
  * whether the call may ask the person, or null having said why not. A call
@@ -639,8 +674,10 @@ export class SearchRefused extends Error {
  * works through items in parallel is paced, not refused. Nothing awaits
  * between the last wait and the reservation (for a call that may ask, its
  * place among the steps too), so calls woken together cannot all take the
- * one free call or step. A search counts as a call: over MCP the Gateway
- * ranks every tool for each one.
+ * one free call or step. A call whose script stopped waiting for it, before
+ * or while it waited, is never admitted: it takes no turn and is not one of
+ * the run's calls. A search counts as a call: over MCP the Gateway ranks
+ * every tool for each one.
  */
 async function admit(
   grant: Grant,
@@ -648,8 +685,12 @@ async function admit(
   res: http.ServerResponse,
   action?: string,
 ): Promise<boolean | null> {
-  while (grant.inFlight >= MAX_CONCURRENT_CALLS && grant.admitted < MAX_CALLS_PER_RUN) {
-    await new Promise<void>((resolve) => grant.waiting.push(resolve));
+  while (
+    grant.inFlight >= MAX_CONCURRENT_CALLS &&
+    grant.admitted < MAX_CALLS_PER_RUN &&
+    !res.destroyed
+  ) {
+    await nextTurn(grant, res);
     if (!live()) {
       send(res, 401, {
         code: "not_authorized",
@@ -657,6 +698,9 @@ async function admit(
       });
       return null;
     }
+  }
+  if (res.destroyed) {
+    return null;
   }
   if (grant.admitted >= MAX_CALLS_PER_RUN) {
     send(res, 429, {
@@ -725,10 +769,10 @@ export function createBridgeHandler(now: () => number = Date.now) {
     const live = () => grants.get(token as string) === grant && grant.expiresAt > now();
     const url = new URL(req.url ?? "/", "http://magister");
     if (req.method === "GET" && url.pathname === "/v1/search") {
+      const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
       if ((await admit(grant, live, res)) === null) {
         return;
       }
-      const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 8, 1), 20);
       try {
         send(res, 200, {
           actions: await grant.runner.search(url.searchParams.get("q") ?? "", limit),
@@ -755,10 +799,12 @@ export function createBridgeHandler(now: () => number = Date.now) {
       return;
     }
     const name = match[1];
+    const queued = grant.inFlight >= MAX_CONCURRENT_CALLS;
     const asks = await admit(grant, live, res, name);
     if (asks === null) {
       return;
     }
+    let made = false;
     try {
       let body: unknown;
       try {
@@ -786,6 +832,25 @@ export function createBridgeHandler(now: () => number = Date.now) {
         });
         return;
       }
+      // A queued body can fill the read buffer, hiding a disconnect behind
+      // its last bytes. Keep body reads bounded by the four slots, then
+      // allow a poll of the socket before dispatch. The first immediate
+      // can run in this same loop iteration. The second follows a poll.
+      if (queued) {
+        await yieldToIO();
+        await yieldToIO();
+      }
+      if (res.destroyed || !req.socket.writable) {
+        return;
+      }
+      if (!live()) {
+        send(res, 401, {
+          code: "not_authorized",
+          message: "The run ended before this call could start.",
+        });
+        return;
+      }
+      made = true;
       const { status, answer } = await grant.runner.call(name, args as Record<string, unknown>);
       if (status === 200) {
         if (uses && answer.error) {
@@ -847,8 +912,15 @@ export function createBridgeHandler(now: () => number = Date.now) {
       }
       send(res, status, answer.error ?? { code: "upstream_failed", message: "The call failed." });
     } finally {
+      // Every way out gives the turn back. A call whose script left before it
+      // was made (its turn came first, then its body never did) also gives
+      // back its place among the run's calls: only a call that was made or
+      // answered counts. One that was made keeps its turn until it ends.
       endCall(grant);
       grant.asking -= asks ? 1 : 0;
+      if (!made && (res.destroyed || !req.socket.writable)) {
+        grant.admitted -= 1;
+      }
     }
   };
 }

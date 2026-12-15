@@ -1,6 +1,6 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -132,6 +132,58 @@ function recording(envelopes: Record<string, unknown> = {}, stepsEnvelope: unkno
     },
   );
   return { calls, asked, runner };
+}
+
+/**
+ * One call on its own connection, as the SDKs make them, which `drop` closes
+ * as a script that gives up on the call does. `answered` is its status, or
+ * null when it got none.
+ */
+function oneCall(
+  port: number,
+  grant: string,
+  body: unknown = { arguments: { project_id: "p1" } },
+  holdBody = false,
+) {
+  const raw = JSON.stringify(body);
+  const request = http.request({
+    host: "127.0.0.1",
+    port,
+    path: "/v1/call/get_marketing_plan",
+    method: "POST",
+    agent: false,
+    headers: {
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(raw),
+      [GRANT_HEADER]: grant,
+    },
+  });
+  const answered = new Promise<number | null>((resolve) => {
+    request.on("response", (res) => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode ?? null));
+    });
+    request.on("error", () => resolve(null));
+  });
+  const finish = () => request.end(raw);
+  if (holdBody) {
+    request.flushHeaders();
+  } else {
+    finish();
+  }
+  return { answered, finish, drop: () => request.destroy() };
+}
+
+/** Whether `condition` holds within `ms`. */
+async function holds(condition: () => boolean, ms = 2_000): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > until) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return true;
 }
 
 /** A runner that is not the hosted one: only what a test gives it. */
@@ -625,6 +677,99 @@ describe("the call cap", () => {
     expect(statuses).toEqual([200, 200, 200, 200, 401]);
     expect(running).toBe(4);
   });
+
+  it.each(["disconnect", "expire"])(
+    "returns the slot when the call cannot start during a body read (%s)",
+    async (reason) => {
+      let now = Date.now();
+      const port = await bridgePort(() => now);
+      const grant = grantForTest({
+        ...bareRunner(async () => {
+          throw new Error("unexpected call after cancellation");
+        }),
+        needsApproval: () => true,
+      });
+      const record = grantRecordForTest(grant);
+      if (!record) {
+        throw new Error("no grant");
+      }
+      const request = oneCall(port, grant, {}, true);
+      expect(await holds(() => record.inFlight === 1)).toBe(true);
+      expect(record.asking).toBe(1);
+      if (reason === "expire") {
+        now = record.expiresAt;
+        request.finish();
+        expect(await request.answered).toBe(401);
+      } else {
+        request.drop();
+        expect(await request.answered).toBeNull();
+      }
+      expect(await holds(() => record.inFlight === 0)).toBe(true);
+      expect(record.asking).toBe(0);
+      expect(record.calls).toEqual([]);
+      if (reason === "disconnect") {
+        expect(record.admitted).toBe(0);
+      }
+    },
+  );
+
+  it.each([128, 256, 960])(
+    "abandons queued calls without holding a turn or dispatching a %i KiB body",
+    async (kib) => {
+      const port = await bridgePort();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let made = 0;
+      const grant = grantForTest(
+        bareRunner(async () => {
+          made += 1;
+          await gate;
+          return { status: 200, answer: { ok: true, result: {} } };
+        }),
+      );
+      const record = grantRecordForTest(grant);
+      if (!record) {
+        throw new Error("no grant");
+      }
+      const running = Array.from({ length: 4 }, () => oneCall(port, grant));
+      expect(await holds(() => made === 4)).toBe(true);
+      // Four more wait their turn; one has a body larger than what the machine
+      // reads ahead of a call's turn. Then their scripts give up on them.
+      const quitters = [
+        ...Array.from({ length: 3 }, () => oneCall(port, grant)),
+        oneCall(port, grant, { arguments: { note: "x".repeat(kib * 1024) } }),
+      ];
+      expect(await holds(() => record.waiting.length === 4)).toBe(true);
+      for (const quitter of quitters) {
+        quitter.drop();
+      }
+      expect(await Promise.all(quitters.map((q) => q.answered))).toEqual([null, null, null, null]);
+      // The three whose connections the machine reads leave the queue at once.
+      // The large one's is not read until its turn, so it is seen leaving then.
+      expect(await holds(() => record.waiting.length <= 1)).toBe(true);
+
+      release();
+      expect(await Promise.all(running.map((r) => r.answered))).toEqual([200, 200, 200, 200]);
+      // No abandoned call was made or counted, including the large one.
+      expect(await holds(() => record.inFlight === 0 && record.waiting.length === 0)).toBe(true);
+      expect(made).toBe(4);
+      expect(record.admitted).toBe(made);
+      expect(record.asking).toBe(0);
+
+      // A later call is not stuck behind them.
+      const before = made;
+      const later = oneCall(port, grant);
+      const answer = await Promise.race([
+        later.answered,
+        new Promise<string>((resolve) => setTimeout(() => resolve("no answer"), 2_000)),
+      ]);
+      expect(answer).toBe(200);
+      expect(made).toBe(before + 1);
+      expect(record.admitted).toBe(made);
+    },
+  );
 
   it("counts a search as a call: four at once, the rest in turn, within the run's calls", async () => {
     const call = await bridge();
@@ -1265,5 +1410,25 @@ process.exit(${exit});
     );
     expect(unavailable.status).toBe(503);
     expect(await unavailable.json()).toMatchObject({ code: "not_available" });
+  });
+
+  it("reads a request that closed before its body was read as no body, and never waits on it", async () => {
+    const { answer } = createOutsideRunHandlers({
+      workspace: () => "/w",
+      bridge: async () => true,
+      launcher: "/x",
+    });
+    // Its client left while it waited: closed, and nothing more will come.
+    const req = new http.IncomingMessage(new Socket());
+    req.method = "POST";
+    const closed = new Promise((resolve) => req.once("close", resolve));
+    req.destroy();
+    await closed;
+    const res = new http.ServerResponse(req);
+    const status = await Promise.race([
+      answer(req, res).then(() => res.statusCode),
+      new Promise<string>((resolve) => setTimeout(() => resolve("still reading"), 1_000)),
+    ]);
+    expect(status).toBe(404);
   });
 });
