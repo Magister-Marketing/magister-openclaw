@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { type AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -1209,6 +1209,21 @@ process.exit(${exit});
     expect(asked).toEqual([]);
   });
 
+  it("recognizes only non-mutating, unmetered action names on an outside run", () => {
+    const outside = outsideRunner(
+      async () => ({}),
+      [
+        ...ACTIONS,
+        action("list_ads", "none"),
+        action("analyze_ad", "none"),
+        action("find_similar_ads", "none"),
+        action("gated", "none", "exact_payload"),
+      ],
+    );
+    expect([...(outside.reads ?? [])]).toEqual(["get_marketing_plan", "list_ads"]);
+    expect(outsideRunner(async () => ({})).reads?.size).toBe(0);
+  });
+
   it("names a report still running at timeout without reporting success or late results", async () => {
     const port = await bridgePort();
     const launcher = fakeLauncher(port, [], 0);
@@ -1217,7 +1232,7 @@ process.exit(${exit});
       launcher,
       `#!/usr/bin/env node
 import { existsSync, writeSync } from "node:fs";
-void fetch("http://127.0.0.1:${port}/v1/call/list_ads", {
+void fetch("http://127.0.0.1:${port}/v1/call/get_marketing_plan", {
   method: "POST",
   headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
   body: JSON.stringify({ arguments: { profile: "private account" } }),
@@ -1251,13 +1266,72 @@ setInterval(() => {
         code: "",
       });
       expect(result).toMatchObject({ ok: false, timed_out: true, calls: [] });
-      expect(result.note).toContain("list_ads");
-      expect(result.note).toContain("Do not repeat");
+      expect(result.note).toContain("get_marketing_plan");
+      expect(result.note).toContain("No result");
+      expect(result.note).not.toContain("Do not repeat");
       expect(result.note).not.toContain("private account");
       finish();
       await new Promise((resolve) => setImmediate(resolve));
       expect(result.calls).toEqual([]);
       expect(asked).toEqual([]);
+    } finally {
+      finish();
+    }
+  });
+
+  it.each([
+    { action: "get_marketing_plan", exit: PENDING_EXIT, pause: true },
+    { action: "get_marketing_plan", exit: 0, pause: false },
+    { action: "send_email", exit: PENDING_EXIT, pause: false },
+    { action: "add_plan_item_note", exit: PENDING_EXIT, pause: false },
+    { action: "unknown", exit: PENDING_EXIT, pause: false },
+  ])("handles $action still running at exit $exit", async ({ action, exit, pause }) => {
+    const port = await bridgePort();
+    const launcher = fakeLauncher(port, ["send_email"], exit);
+    const started = launcher + ".started";
+    writeFileSync(
+      launcher,
+      readFileSync(launcher, "utf8").replace(
+        `process.exit(${exit});`,
+        `import { existsSync } from "node:fs";
+void fetch("http://127.0.0.1:${port}/v1/call/${action}", {
+  method: "POST",
+  headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+  body: JSON.stringify({ arguments: { private: "second call" } }),
+});
+setTimeout(() => process.exit(1), 5000);
+setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${exit}); }, 10);`,
+      ),
+    );
+    const { runner, asked } = recording({ send_email: QUEUED });
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const original = runner.call;
+    runner.call = async (name, args) => {
+      if (args.private) {
+        writeFileSync(started, "1");
+        await done;
+      }
+      return original(name, args);
+    };
+    try {
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "node",
+        code: "",
+      });
+      expect(result).toMatchObject({ ok: pause, exit_code: exit });
+      expect(Boolean(result.paused)).toBe(pause);
+      expect(result.note).toContain(action);
+      expect(result.note).not.toContain("second call");
+      if (action !== "get_marketing_plan") expect(result.note).toContain("Do not repeat");
+      expect(asked).toHaveLength(pause ? 1 : 0);
+      if (pause) expect(asked[0].steps).toHaveLength(1);
+      else expect(result.approval?.state).toBe("not_asked");
     } finally {
       finish();
     }

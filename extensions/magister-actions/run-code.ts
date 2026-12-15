@@ -159,6 +159,8 @@ export type Runner = {
     args: Record<string, unknown>,
   ) => Promise<{ status: number; answer: CallAnswer }>;
   search: (query: string, limit: number) => Promise<unknown[]>;
+  /** Names known to be plain reads from the machine's action contract. */
+  reads?: ReadonlySet<string>;
   /** Whether a call asks the person, when the runner knows before calling. */
   needsApproval?: (name: string) => boolean | undefined;
   /** Ask the person once for the steps a run queued, and wait as an approval-gated call does. */
@@ -292,6 +294,24 @@ export function plainToolDenyList(config: unknown): Set<string> | null {
 
 export function needsApproval(action: CodeAction): boolean {
   return action.approval_policy === "exact_payload";
+}
+
+function readNames(actions: CodeAction[], hosted: boolean): Set<string> {
+  const names = new Set<string>();
+  for (const action of actions) {
+    // Image analysis can incur a charge even on a read. Treat a missing
+    // contract, an unknown policy or a possibly charged photo as uncertain.
+    if (
+      action.side_effect === "none" &&
+      action.approval_policy === "none" &&
+      action.action !== "analyze_ad" &&
+      action.action !== "find_similar_ads"
+    ) {
+      names.add(action.action);
+      if (hosted) names.add(action.tool_name);
+    }
+  }
+  return names;
 }
 
 function text(value: unknown): string | null {
@@ -498,6 +518,7 @@ export function hostedRunner(
     byName.set(action.tool_name, action);
   }
   return {
+    reads: readNames(actions, true),
     async call(name, args) {
       const action = byName.get(name);
       if (!action) {
@@ -1172,28 +1193,41 @@ export async function runScript(params: {
         });
       });
     });
-    // A stop the SDK made on purpose, with steps to ask for: not a failure.
-    const paused = outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0;
-    // A provider call can outlive the program. Never imply it was skipped
-    // or let a late completion change the result already handed to the agent.
-    const unfinished = [...record.dispatched.values()];
+    // Only an intentional pause may ask while a plain read is outstanding.
+    // An unknown call could still queue a step. Never split that approval.
+    const reads: string[] = [];
+    const uncertain: string[] = [];
+    for (const name of record.dispatched.values()) {
+      if (record.runner.reads?.has(name) && !record.approvalTools.has(name)) reads.push(name);
+      else uncertain.push(name);
+    }
+    const paused =
+      outcome.exit === PENDING_EXIT &&
+      !outcome.killed &&
+      record.steps.length > 0 &&
+      !uncertain.length;
     const notes = [
-      ...(unfinished.length
+      ...(reads.length
         ? [
-            `Still awaiting a response when the script ended: ${unfinished.join(", ")}. Do not repeat these calls before checking their outcome.`,
+            `No result for reads still running when the script ended: ${reads.join(", ")}. Request only the missing reads separately if needed. For large ad reports, use fewer reports or timeout_seconds of at least 360.`,
           ]
         : []),
-      ...(paused && !record.firstCoveredStep && !unfinished.length ? [PAUSED_NOTE] : []),
+      ...(uncertain.length
+        ? [
+            `Still awaiting a response when the script ended: ${uncertain.join(", ")}. Do not repeat these calls before checking their outcome.`,
+          ]
+        : []),
+      ...(paused && !record.firstCoveredStep ? [PAUSED_NOTE] : []),
       ...(record.approvals.length ? [APPROVALS_NOTE] : []),
     ];
     result = {
-      ok: (outcome.exit === 0 || paused) && !unfinished.length,
+      ok: paused || (outcome.exit === 0 && !record.dispatched.size),
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: outcome.stdout,
       stderr: outcome.stderr,
       ...reportedCalls(record.calls.slice()),
-      ...(paused && !unfinished.length ? { paused: true as const } : {}),
+      ...(paused ? { paused: true as const } : {}),
       ...(record.approvals.length ? { approvals_pending: record.approvals.slice() } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
     };
@@ -1238,8 +1272,12 @@ export type RunEvent =
  * asked of the Gateway (`ask`), which answers as the connection that asked
  * for the run. A tool's answer is the MCP tool's payload.
  */
-export function outsideRunner(ask: (event: RunEvent) => Promise<unknown>): Runner {
+export function outsideRunner(
+  ask: (event: RunEvent) => Promise<unknown>,
+  actions: CodeAction[] = [],
+): Runner {
   return {
+    reads: readNames(actions, false),
     async call(name, args) {
       const payload = await ask({ type: "call", tool: name, arguments: args });
       const answer = answerFromToolPayload(payload);
@@ -1284,6 +1322,7 @@ const CONNECTION_CLOSED = {
  * those lines. A run's id is known only to the request that started it.
  */
 export function createOutsideRunHandlers(params: {
+  actions?: CodeAction[];
   workspace: () => string;
   /** Serve (or find) the bridge; false when this machine has none. */
   bridge: () => Promise<boolean>;
@@ -1366,6 +1405,7 @@ export function createOutsideRunHandlers(params: {
               pending.set(id, resolve);
               line({ ...event, id });
             }),
+          params.actions,
         ),
         language,
         code,
