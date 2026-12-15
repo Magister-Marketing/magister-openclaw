@@ -1490,7 +1490,7 @@ describe("hold-the-turn approvals", () => {
     const calls: Array<{ url: string; body: unknown }> = [];
     const fetchImpl = async (input: unknown, init?: RequestInit) => {
       const url = requestUrl(input as string);
-      calls.push({ url, body: JSON.parse(String(init?.body ?? "null")) });
+      calls.push({ url, body: init?.body == null ? null : requestBody(init) });
       if (url.endsWith("/approval_resolution_ack")) {
         return new Response(JSON.stringify({ delivered: true }), { status: 200 });
       }
@@ -1849,7 +1849,7 @@ describe("a script's calls and its one approval", () => {
         requests.push({
           url: requestUrl(input as string),
           headers: init?.headers as Record<string, string>,
-          body: JSON.parse(String(init?.body)),
+          body: requestBody(init),
         });
         return new Response(JSON.stringify(pendingEnvelope()), { status: 200 });
       },

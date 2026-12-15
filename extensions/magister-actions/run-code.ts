@@ -1337,7 +1337,7 @@ export function createOutsideRunHandlers(params: {
         ),
         language,
         code,
-        timeoutSeconds: seconds as number | undefined,
+        timeoutSeconds: seconds,
         signal: gone.signal,
       });
       line({ type: "result", result });

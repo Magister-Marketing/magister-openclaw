@@ -1103,7 +1103,7 @@ export function isQueuedForApproval(envelope: ActionEnvelope): boolean {
 function isPendingInlineCard(envelope: ActionEnvelope): boolean {
   return (
     envelope.status.state === "running" &&
-    envelope.status.terminal === false &&
+    !envelope.status.terminal &&
     envelope.receipt["approval_state"] === "pending" &&
     envelope.receipt["approval_presentation"] === "inline_web"
   );
@@ -1540,7 +1540,9 @@ export default definePluginEntry({
   register(api) {
     registerHostedLibraryAuthority();
     api.on("before_prompt_build", async (_event, context) => {
-      if (!hostedLibraryRuntime(context.workspaceDir)?.active) return undefined;
+      if (!hostedLibraryRuntime(context.workspaceDir)?.active) {
+        return undefined;
+      }
       return {
         appendSystemContext:
           "Library file authority is active (library_files_v1); committed cloud_saved receipts are durable. Ordinary file tools need no separate snapshot/export step.",
