@@ -702,32 +702,37 @@ describe("typed gateway execution", () => {
     });
   });
 
-  it("asks the Gateway for every per-ad breakdown, so a deselected ad account stops showing", async () => {
-    process.env.GATEWAY_TOKEN = "token";
-    const workspace = mkdtempSync(join(tmpdir(), "magister-ad-breakdown-cache-"));
-    temporaryDirectories.push(workspace);
-    process.env.OPENCLAW_WORKSPACE_DIR = workspace;
-    process.env.FLY_APP_NAME = "project-app-ad-breakdown";
-    const breakdown = nativeActionContract.actions.find((row) => row.action === "get_ad_breakdown");
-    if (!breakdown) {
-      throw new Error("get_ad_breakdown contract missing");
-    }
-    let selected = true;
-    const fetcher = vi.fn(async () => {
-      const receipt = selected ? { rows: [{ ad_id: "ad-1", name: "Spring sale" }] } : { rows: [] };
-      return new Response(JSON.stringify(envelope({ receipt })), { status: 200 });
-    });
-    const tool = createMagisterActionTool(api(), breakdown, fetcher);
-    const params = { id: "ad-1" };
+  it.each(["list_ads", "get_ad_breakdown"])(
+    "checks the selected ad account again on every %s",
+    async (action) => {
+      process.env.GATEWAY_TOKEN = "token";
+      const workspace = mkdtempSync(join(tmpdir(), "magister-ad-breakdown-cache-"));
+      temporaryDirectories.push(workspace);
+      process.env.OPENCLAW_WORKSPACE_DIR = workspace;
+      process.env.FLY_APP_NAME = "project-app-ad-breakdown";
+      const contract = nativeActionContract.actions.find((row) => row.action === action);
+      if (!contract) {
+        throw new Error(`${action} contract missing`);
+      }
+      let selected = true;
+      const fetcher = vi.fn(async () => {
+        const receipt = selected
+          ? { rows: [{ ad_id: "ad-1", name: "Spring sale" }] }
+          : { rows: [] };
+        return new Response(JSON.stringify(envelope({ receipt })), { status: 200 });
+      });
+      const tool = createMagisterActionTool(api(), contract, fetcher);
+      const params = action === "list_ads" ? {} : { id: "ad-1" };
 
-    const before = resultJson(await tool.execute("breakdown-1", params));
-    expect(before.receipt).toMatchObject({ rows: [{ ad_id: "ad-1" }] });
-    selected = false;
-    const after = resultJson(await tool.execute("breakdown-2", params));
+      const before = resultJson(await tool.execute("breakdown-1", params));
+      expect(before.receipt).toMatchObject({ rows: [{ ad_id: "ad-1" }] });
+      selected = false;
+      const after = resultJson(await tool.execute("breakdown-2", params));
 
-    expect(after.receipt).toEqual({ rows: [] });
-    expect(fetcher).toHaveBeenCalledTimes(2);
-  });
+      expect(after.receipt).toEqual({ rows: [] });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("rechecks ad account access on every read, including in the same chat", async () => {
     process.env.GATEWAY_TOKEN = "token";
