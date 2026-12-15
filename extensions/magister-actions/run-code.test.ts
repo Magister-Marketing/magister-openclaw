@@ -845,6 +845,7 @@ describe("a run", () => {
       "MAGISTER_PAUSE_ID=example",
       "PYTHONPATH=/usr/local/lib/magister/sdk",
       "python3",
+      "-P",
       "-c",
       "__import__('magister')._run()",
       "print(1)",
@@ -1519,6 +1520,41 @@ process.exit(124);
       expect(result.paused).toBeUndefined();
       expect(result.stderr).toContain("stale");
       expect(asked).toEqual([]);
+    },
+  );
+
+  it.each([0, 32750, 40000])(
+    "recognizes an SDK pause before %d bytes of shutdown output",
+    async (size) => {
+      const port = await bridgePort();
+      const { asked, runner } = recording({ send_email: QUEUED }, decided("succeeded", {}));
+      const launcher = fakeLauncher(port, ["send_email"], PENDING_EXIT);
+      writeFileSync(
+        launcher,
+        readFileSync(launcher, "utf8").replace(
+          markPause,
+          `const id = process.argv.find(arg => arg.startsWith("MAGISTER_PAUSE_ID=")).split("=")[1];
+          console.error("Before shutdown");
+          await new Promise(resolve => process.stderr.write("\\n[magister-pause:", resolve));
+          await new Promise(resolve => setTimeout(resolve, 10));
+          console.error(id + "]");
+          await new Promise(resolve => process.stderr.write("x".repeat(${size}) + "Finished\\n", resolve));`,
+        ),
+      );
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "node",
+        code: "",
+      });
+      expect(result).toMatchObject({ ok: true, exit_code: 75, paused: true });
+      expect(result.stderr).not.toContain("magister-pause");
+      expect(result.stderr).toMatch(/Finished\n$/);
+      if (!size) {
+        expect(result.stderr).toBe("Before shutdown\nFinished\n");
+      }
+      expect(asked).toHaveLength(1);
     },
   );
 
