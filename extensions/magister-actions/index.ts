@@ -176,6 +176,9 @@ type ActionContract = {
   description: string;
   input_schema: Record<string, unknown>;
   side_effect: ActionEnvelope["side_effect"];
+  spend_limited?: boolean;
+  idempotency_policy?: string;
+  retry_policy?: string;
   approval_policy: "none" | "exact_payload";
   /** Gateway-reviewed prompt composition (gateway/app/actions/schema_delivery.py). */
   schema_delivery: "eager" | "deferred";

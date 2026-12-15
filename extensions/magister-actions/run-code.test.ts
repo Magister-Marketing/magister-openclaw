@@ -4,6 +4,7 @@ import { type AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import contract from "./action-contract.json" with { type: "json" };
 import {
   activeGrantCountForTest,
   answerFromEnvelope,
@@ -42,6 +43,9 @@ function action(name: string, sideEffect: string, approval = "none", description
     description: description || `Does ${name.replaceAll("_", " ")}.`,
     input_schema: { type: "object", properties: { project_id: { type: "string" } } },
     side_effect: sideEffect,
+    spend_limited: false,
+    idempotency_policy: "safe_retry",
+    retry_policy: "backoff",
     approval_policy: approval,
   };
 }
@@ -1209,14 +1213,36 @@ process.exit(${exit});
     expect(asked).toEqual([]);
   });
 
+  it("never suggests repeating a metered or variable-cost read on either surface", () => {
+    const actions = contract.actions;
+    const hosted = hostedRunner(
+      actions,
+      () => null,
+      async () => ({}),
+    );
+    const outside = outsideRunner(async () => ({}), actions);
+    for (const runner of [hosted, outside]) {
+      expect(runner.reads?.has("keyword_research")).toBe(false);
+      expect(runner.reads?.has("integration_read")).toBe(false);
+      for (const tool of actions.filter((item) => item.spend_limited)) {
+        expect(runner.reads?.has(tool.action)).toBe(false);
+        expect(runner.reads?.has(tool.tool_name)).toBe(false);
+      }
+      expect(runner.reads?.has("list_ads")).toBe(true);
+      expect(runner.reads?.has("get_ad_breakdown")).toBe(true);
+    }
+    expect(hosted.reads?.has("magister_integration_read")).toBe(false);
+  });
+
   it("recognizes only non-mutating, unmetered action names on an outside run", () => {
     const outside = outsideRunner(
       async () => ({}),
       [
         ...ACTIONS,
         action("list_ads", "none"),
-        action("analyze_ad", "none"),
-        action("find_similar_ads", "none"),
+        { ...action("unclassified", "none"), spend_limited: undefined },
+        { ...action("no_retry", "none"), retry_policy: "none" },
+        { ...action("new_paid_tool", "none"), spend_limited: true },
         action("gated", "none", "exact_payload"),
       ],
     );
@@ -1284,6 +1310,7 @@ setInterval(() => {
     { action: "get_marketing_plan", exit: 0, pause: false },
     { action: "send_email", exit: PENDING_EXIT, pause: false },
     { action: "add_plan_item_note", exit: PENDING_EXIT, pause: false },
+    { action: "keyword_research", exit: PENDING_EXIT, pause: false },
     { action: "unknown", exit: PENDING_EXIT, pause: false },
   ])("handles $action still running at exit $exit", async ({ action, exit, pause }) => {
     const port = await bridgePort();
@@ -1304,6 +1331,11 @@ setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${e
       ),
     );
     const { runner, asked } = recording({ send_email: QUEUED });
+    runner.reads = hostedRunner(
+      contract.actions,
+      () => null,
+      async () => ({}),
+    ).reads;
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
