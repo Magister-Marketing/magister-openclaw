@@ -116,8 +116,8 @@ export type StepsOutcome = {
   /**
    * approved: the person approved and every step ran. stopped: they approved
    * and a step did not succeed (the steps after it did not run). denied: they
-   * said no. pending: they have not decided; nothing has happened. not_asked:
-   * nobody was asked and nothing happened. unanswered: the request to ask was
+   * said no. pending: the queued steps await a decision. not_asked:
+   * nobody was asked for these steps. unanswered: the request to ask was
    * sent and no answer came back, so the person may have been asked. failed:
    * the approval ended without running the steps (it expired, or could not
    * be read). asked_before: an outside connection's run whose exact steps
@@ -357,9 +357,8 @@ function asObject(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-const NOT_SENT_MESSAGE =
-  "The queued steps could not be sent for approval. Nobody was asked and nothing happened; " +
-  "run the script again.";
+const CHECK_OTHER_CALLS = "Other calls may have taken effect. Check their results before retrying.";
+const NOT_SENT_MESSAGE = `Nobody was asked for these steps. ${CHECK_OTHER_CALLS}`;
 
 /**
  * A steps request that was sent and got no usable answer (it timed out, the
@@ -371,7 +370,7 @@ export const STEPS_UNANSWERED = Object.freeze({ unanswered: true });
 
 const UNANSWERED_MESSAGE =
   "The request to ask the person for these steps got no answer, so they may have been asked " +
-  "anyway. Nothing has run. Before running the script again, check what the person is already " +
+  "anyway. Other calls may have taken effect. Before retrying, check what the person is already " +
   "being asked: a call made with its own idempotency_key reaches the approval it is already on, " +
   "and one made without a key is asked for a second time.";
 
@@ -416,7 +415,7 @@ function pendingMessage(receipt: Record<string, unknown>): string {
     receipt.permission_continuation === "automatic"
       ? "Magister resumes this chat with each step's outcome once they decide."
       : "Ask them to come back after deciding.";
-  return `Nothing has happened yet. ${where} ${next} Say briefly what is waiting and end this turn.`;
+  return `These steps are waiting for approval. ${where} ${next} Say briefly what is waiting and end this turn.`;
 }
 
 /** The approval envelope a steps request ends with, as a StepsOutcome. */
@@ -465,7 +464,7 @@ export function stepsOutcomeFromEnvelope(envelope: unknown): StepsOutcome {
   if (error?.code === "validation_error") {
     return {
       state: "not_asked",
-      message: `${text(error.message) ?? "A step could not be asked for."} Nobody was asked and nothing happened.`,
+      message: `${text(error.message) ?? "A step could not be asked for."} ${NOT_SENT_MESSAGE}`,
     };
   }
   return {
@@ -1072,7 +1071,7 @@ function notAsked(steps: number): StepsOutcome {
     state: "not_asked",
     message:
       `The script stopped before it could request approval for ${steps} queued step${steps === 1 ? "" : "s"}. ` +
-      "Other calls may have taken effect. Check their results before retrying.",
+      CHECK_OTHER_CALLS,
   };
 }
 

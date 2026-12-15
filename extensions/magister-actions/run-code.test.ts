@@ -982,7 +982,7 @@ describe("one approval for a run's steps", () => {
       pending({ approval_presentation: "inline_web", permission_continuation: "automatic" }),
     );
     expect(inline.state).toBe("pending");
-    expect(inline.message).toMatch(/^Nothing has happened yet\./);
+    expect(inline.message).toMatch(/^These steps are waiting for approval\./);
     expect(inline.message).toContain("already in the conversation");
     expect(inline.message).toContain("resumes this chat");
     expect(inline.approval_url).toBe("https://magister.test/a");
@@ -1000,6 +1000,7 @@ describe("one approval for a run's steps", () => {
     expect(outcome.message).toContain("check what the person is already being asked");
     expect(outcome.message).toContain("without a key is asked for a second time");
     expect(outcome.message).not.toContain("Nobody was asked");
+    expect(outcome.message).toContain("Other calls may have taken effect");
   });
 
   it("asks for the same steps under the same key, whatever order their arguments are in", () => {
@@ -1028,7 +1029,10 @@ describe("one approval for a run's steps", () => {
   });
 
   it("says nobody was asked when the request could not be made or was refused", () => {
-    expect(stepsOutcomeFromEnvelope(null)).toMatchObject({ state: "not_asked" });
+    const refused = stepsOutcomeFromEnvelope(null);
+    expect(refused.state).toBe("not_asked");
+    expect(refused.message).toContain("Other calls may have taken effect");
+    expect(refused.message).not.toContain("run the script again");
     expect(
       stepsOutcomeFromEnvelope({
         ok: false,
@@ -1042,7 +1046,7 @@ describe("one approval for a run's steps", () => {
     ).toEqual({
       state: "not_asked",
       message:
-        "Step 2 (send_email) cannot be asked for: no recipient. Nobody was asked and nothing happened.",
+        "Step 2 (send_email) cannot be asked for: no recipient. Nobody was asked for these steps. Other calls may have taken effect. Check their results before retrying.",
     });
   });
 
