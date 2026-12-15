@@ -1011,6 +1011,66 @@ describe("typed gateway execution", () => {
     }
   });
 
+  it.each(["list_ads", "get_ad_breakdown"])(
+    "protects the search allowance on an ambiguous %s response and preserves rate limits",
+    async (name) => {
+      process.env.GATEWAY_TOKEN = "token";
+      const contract = nativeActionContract.actions.find((row) => row.action === name)!;
+      const params = name === "list_ads" ? {} : { id: "googleads-1234567890-g456-a789" };
+      const rate = {
+        code: "rate_limited",
+        message: "Wait before reading this report.",
+        retryable: true,
+        retry_after_seconds: 45,
+        user_action: null,
+      };
+      const limited = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error: rate,
+      });
+      const http = (status: number, body = "") =>
+        createMagisterActionTool(
+          api(),
+          contract,
+          async () => new Response(body, { status, headers: { "Retry-After": "45" } }),
+        );
+      expect(
+        resultJson(await http(200, JSON.stringify(limited)).execute("rate", params)).error,
+      ).toEqual(rate);
+      expect(resultJson(await http(429).execute("limited", params)).error).toMatchObject({
+        code: "rate_limited",
+        retryable: true,
+        retry_after_seconds: 45,
+      });
+      vi.useFakeTimers();
+      try {
+        const stalled = createMagisterActionTool(api(), contract, async (_url, init) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 331_000));
+          init?.signal?.throwIfAborted();
+          return new Response();
+        });
+        const timeout = stalled.execute("timeout", params);
+        await vi.advanceTimersByTimeAsync(331_001);
+        for (const response of [
+          await http(502).execute("proxy", params),
+          await http(200, "{").execute("broken", params),
+          await timeout,
+        ]) {
+          const result = resultJson(response);
+          expect(parseActionEnvelope(result)).not.toBeNull();
+          expect(result.error).toMatchObject({
+            retryable: false,
+            retry_after_seconds: null,
+            user_action: expect.stringContaining("search allowance"),
+          });
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("rejects a raw legacy result instead of inferring success", async () => {
     process.env.GATEWAY_TOKEN = "token";
     const tool = createMagisterActionTool(

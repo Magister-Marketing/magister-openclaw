@@ -429,8 +429,14 @@ function failureEnvelope(
     retryable?: boolean;
     retryAfterSeconds?: number | null;
     userAction?: string | null;
+    dispatchUncertain?: boolean;
   },
 ): ActionEnvelope {
+  // A lost broker reply does not cancel provider searches. Only change
+  // failures synthesized here. Keep explicit Gateway rate limits intact.
+  const lostReport =
+    options.dispatchUncertain &&
+    (action.action === "list_ads" || action.action === "get_ad_breakdown");
   return {
     ok: false,
     operation_id: clientOperationId(action.action, callId),
@@ -448,9 +454,11 @@ function failureEnvelope(
     error: {
       code: ERROR_CODES.has(options.code) ? options.code : "upstream_failed",
       message: options.message.slice(0, 1000),
-      retryable: options.retryable === true,
-      retry_after_seconds: options.retryAfterSeconds ?? null,
-      user_action: options.userAction?.slice(0, 1000) ?? null,
+      retryable: !lostReport && options.retryable === true,
+      retry_after_seconds: lostReport ? null : (options.retryAfterSeconds ?? null),
+      user_action: lostReport
+        ? "The original ad report may still be running. Wait at least 330 seconds before repeating it to preserve the search allowance."
+        : (options.userAction?.slice(0, 1000) ?? null),
     },
   };
 }
@@ -1226,6 +1234,7 @@ export function createMagisterActionTool(
           }
           return jsonResult(
             failureEnvelope(action, callId, {
+              dispatchUncertain: serverFailure,
               code:
                 response.status === 401 || response.status === 403
                   ? "not_authorized"
@@ -1263,6 +1272,7 @@ export function createMagisterActionTool(
           return jsonResult(
             failureEnvelope(action, callId, {
               code: "transport_unavailable",
+              dispatchUncertain: true,
               message: "Gateway returned an invalid Magister action envelope.",
               retryable: false,
               userAction: "Do not infer success; report the typed-tool contract failure.",
@@ -1365,6 +1375,7 @@ export function createMagisterActionTool(
         }
         return jsonResult(
           failureEnvelope(action, callId, {
+            dispatchUncertain: !inputInvalid,
             code: artifactInvalid
               ? "asset_invalid"
               : mediaInvalid
