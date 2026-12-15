@@ -1237,6 +1237,20 @@ process.exit(${exit});
     expect(hosted.reads?.has("magister_integration_read")).toBe(false);
   });
 
+  it("uses only the Gateway's typed reads for extra names without overriding the native safety rules", () => {
+    const runner = outsideRunner(
+      async () => ({}),
+      [...contract.actions, ...ACTIONS],
+      ["query_google_ads", "run_ga4_report", "send_email", "sync_library", "add_plan_item_note"],
+    );
+    expect(runner.meteredReads?.has("query_google_ads")).toBe(true);
+    expect(runner.meteredReads?.has("run_ga4_report")).toBe(true);
+    expect(runner.reads?.has("run_ga4_report")).toBe(false);
+    for (const name of ["send_email", "sync_library", "add_plan_item_note", "unknown"]) {
+      expect(runner.meteredReads?.has(name)).toBe(false);
+    }
+  });
+
   it("recognizes only non-mutating, unmetered action names on an outside run", () => {
     const outside = outsideRunner(
       async () => ({}),
@@ -1325,6 +1339,9 @@ setInterval(() => {
     { action: "keyword_research", exit: 0, pause: false },
     { action: "magister_keyword_research", exit: PENDING_EXIT, pause: true },
     { action: "integration_read", exit: PENDING_EXIT, pause: true },
+    { action: "query_google_ads", exit: PENDING_EXIT, pause: true },
+    { action: "run_ga4_report", exit: PENDING_EXIT, pause: true },
+    { action: "run_ga4_report", exit: 0, pause: false },
     { action: "sync_library", exit: PENDING_EXIT, pause: false },
     { action: "unknown", exit: PENDING_EXIT, pause: false },
   ])("handles $action still running at exit $exit", async ({ action, exit, pause }) => {
@@ -1351,8 +1368,12 @@ setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${e
       () => null,
       async () => ({}),
     );
-    runner.reads = hosted.reads;
-    runner.meteredReads = hosted.meteredReads;
+    const typed = ["query_google_ads", "run_ga4_report"];
+    const policy = typed.includes(action)
+      ? outsideRunner(async () => ({}), contract.actions, typed)
+      : hosted;
+    runner.reads = policy.reads;
+    runner.meteredReads = policy.meteredReads;
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;

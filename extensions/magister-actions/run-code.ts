@@ -1285,9 +1285,17 @@ export type RunEvent =
 export function outsideRunner(
   ask: (event: RunEvent) => Promise<unknown>,
   actions: CodeAction[] = [],
+  readTools: readonly string[] = [],
 ): Runner {
+  const policy = readNames(actions, false);
+  const known = new Set(actions.flatMap((action) => [action.action, action.tool_name]));
+  // Extra MCP queries come from this connection's Gateway catalog. They cannot add
+  // steps. Keep native rules authoritative and never assume a query is free to retry.
+  for (const name of readTools) {
+    if (!known.has(name)) policy.meteredReads.add(name);
+  }
   return {
-    ...readNames(actions, false),
+    ...policy,
     async call(name, args) {
       const payload = await ask({ type: "call", tool: name, arguments: args });
       const answer = answerFromToolPayload(payload);
@@ -1416,6 +1424,9 @@ export function createOutsideRunHandlers(params: {
               line({ ...event, id });
             }),
           params.actions,
+          Array.isArray(body?.read_tools)
+            ? body.read_tools.filter((name) => typeof name === "string")
+            : [],
         ),
         language,
         code,
