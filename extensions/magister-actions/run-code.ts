@@ -1013,12 +1013,24 @@ export function runCodeArgv(params: {
   language: "python" | "node";
   code: string;
   nodePath: string;
+  pauseId: string;
 }): string[] {
+  // A non-secret correlation ID, unrelated to the run grant. The SDK
+  // removes it from the environment before handing control to the script.
+  const env = ["/usr/bin/env", `MAGISTER_PAUSE_ID=${params.pauseId}`];
   if (params.language === "python") {
-    return ["/usr/bin/env", `PYTHONPATH=${SDK_DIR}`, "python3", "-c", params.code];
+    return [
+      ...env,
+      `PYTHONPATH=${SDK_DIR}`,
+      "python3",
+      "-P",
+      "-c",
+      "__import__('magister')._run()",
+      params.code,
+    ];
   }
   const prelude = `import magister from ${JSON.stringify(`${SDK_DIR}/magister.mjs`)};\n`;
-  return [params.nodePath, "--input-type=module", "-e", prelude + params.code];
+  return [...env, params.nodePath, "--input-type=module", "-e", prelude + params.code];
 }
 
 /** The launcher's arguments: the grant comes from its environment (`--run-grant-from-env`). */
@@ -1045,10 +1057,13 @@ export function launcherArgs(params: {
 
 /** Drain the launcher continuously. Keep only the last 32 KiB per stream
  * so printing a long result neither kills the script nor grows host memory. */
-function captureTail(stream: NodeJS.ReadableStream | null): () => string {
+function captureTail(
+  stream: NodeJS.ReadableStream | null,
+  pause?: { marker: Buffer; seen: boolean },
+): () => string {
   const tail = Buffer.alloc(MAX_OUTPUT_BYTES);
   let bytes = 0;
-  stream?.on("data", (chunk: Buffer) => {
+  const keep = (chunk: Buffer) => {
     bytes += chunk.length;
     const kept = chunk.subarray(-tail.length);
     const start = (bytes - kept.length) % tail.length;
@@ -1056,8 +1071,31 @@ function captureTail(stream: NodeJS.ReadableStream | null): () => string {
     if (copied < kept.length) {
       kept.copy(tail, 0, copied);
     }
+  };
+  // Shutdown hooks may write after a genuine pause, even enough to evict
+  // the marker from the tail. Recognize it while draining stderr and hold
+  // back only enough bytes to join a marker split across two reads.
+  let pending = Buffer.alloc(0);
+  stream?.on("data", (chunk: Buffer) => {
+    if (!pause || pause.seen) {
+      keep(chunk);
+      return;
+    }
+    const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    const start = data.indexOf(pause.marker);
+    if (start >= 0) {
+      pause.seen = true;
+      keep(data.subarray(0, start));
+      keep(data.subarray(start + pause.marker.length));
+      pending = Buffer.alloc(0);
+      return;
+    }
+    const safe = Math.max(0, data.length - pause.marker.length + 1);
+    keep(data.subarray(0, safe));
+    pending = Buffer.from(data.subarray(safe));
   });
   return () => {
+    keep(pending);
     if (bytes <= tail.length) {
       return tail.toString("utf8", 0, bytes);
     }
@@ -1142,7 +1180,10 @@ export async function runScript(params: {
   grants.set(grant, record);
   let result: RunResult;
   try {
+    const pauseId = randomUUID();
+    const pause = { marker: Buffer.from(`\n[magister-pause:${pauseId}]\n`), seen: false };
     const argv = runCodeArgv({
+      pauseId,
       language: params.language,
       code: params.code,
       nodePath: process.execPath,
@@ -1184,7 +1225,7 @@ export async function runScript(params: {
         supervisorTimeout = true;
       });
       const stdout = captureTail(child.stdout);
-      const stderr = captureTail(child.stderr);
+      const stderr = captureTail(child.stderr, pause);
       let failed = false;
       child.once("error", () => {
         failed = true;
@@ -1214,8 +1255,10 @@ export async function runScript(params: {
         if (gated || !record.runner.meteredReads?.has(name)) mayAddStep = true;
       }
     }
-    const paused =
-      outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0 && !mayAddStep;
+    // EX_TEMPFAIL is a normal script exit too. A caught SDK error, or
+    // output from an earlier run, must not offer a partial group for approval.
+    const stopped = outcome.exit === PENDING_EXIT && pause.seen;
+    const paused = stopped && !outcome.killed && record.steps.length > 0 && !mayAddStep;
     const notes = [
       ...(reads.length
         ? [
