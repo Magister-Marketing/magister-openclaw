@@ -182,6 +182,8 @@ type Grant = {
   /** Calls admitted so far, with those still running. */
   admitted: number;
   inFlight: number;
+  /** Dispatched calls only, distinct even for two reads of the same report. */
+  dispatched: Map<http.ServerResponse, string>;
   /**
    * Calls waiting for one of the run's MAX_CONCURRENT_CALLS: each call that
    * ends wakes them all, and one whose script stops waiting takes itself out.
@@ -852,6 +854,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
         return;
       }
       made = true;
+      grant.dispatched.set(res, name);
       const { status, answer } = await grant.runner.call(name, args as Record<string, unknown>);
       if (status === 200) {
         if (uses && answer.error) {
@@ -914,6 +917,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
       }
       send(res, status, answer.error ?? { code: "upstream_failed", message: "The call failed." });
     } finally {
+      grant.dispatched.delete(res);
       // Every way out gives the turn back. A call whose script left before it
       // was made (its turn came first, then its body never did) also gives
       // back its place among the run's calls: only a call that was made or
@@ -1104,6 +1108,7 @@ export async function runScript(params: {
     asking: 0,
     admitted: 0,
     inFlight: 0,
+    dispatched: new Map(),
     waiting: [],
   };
   grants.set(grant, record);
@@ -1169,19 +1174,27 @@ export async function runScript(params: {
     });
     // A stop the SDK made on purpose, with steps to ask for: not a failure.
     const paused = outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0;
+    // A provider call can outlive the program. Never imply it was skipped
+    // or let a late completion change the result already handed to the agent.
+    const unfinished = [...record.dispatched.values()];
     const notes = [
-      ...(paused && !record.firstCoveredStep ? [PAUSED_NOTE] : []),
+      ...(unfinished.length
+        ? [
+            `Still awaiting a response when the script ended: ${unfinished.join(", ")}. Do not repeat these calls before checking their outcome.`,
+          ]
+        : []),
+      ...(paused && !record.firstCoveredStep && !unfinished.length ? [PAUSED_NOTE] : []),
       ...(record.approvals.length ? [APPROVALS_NOTE] : []),
     ];
     result = {
-      ok: outcome.exit === 0 || paused,
+      ok: (outcome.exit === 0 || paused) && !unfinished.length,
       exit_code: outcome.exit,
       timed_out: outcome.killed,
       stdout: outcome.stdout,
       stderr: outcome.stderr,
-      ...reportedCalls(record.calls),
-      ...(paused ? { paused: true as const } : {}),
-      ...(record.approvals.length ? { approvals_pending: record.approvals } : {}),
+      ...reportedCalls(record.calls.slice()),
+      ...(paused && !unfinished.length ? { paused: true as const } : {}),
+      ...(record.approvals.length ? { approvals_pending: record.approvals.slice() } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
     };
   } finally {
@@ -1401,9 +1414,10 @@ const RUN_DESCRIPTION =
   "alone or inside text. Magister fills it in when that step runs. Do not print, compare or " +
   "branch on it. Printing can show a placeholder and a JavaScript condition can treat it as true. " +
   "A call that runs at once cannot take it. If the script pauses, wait for approval and continue " +
-  "with the real values. The script reaches the package registries and the brand's own " +
-  "sites; any other host answers 403 until the person approves it (request_network_access, " +
-  "queued like any step). No secrets; the workspace is read-only, /tmp is not. Python starts " +
+  "with the real values. For list_ads or get_ad_breakdown, set timeout_seconds to 360 or " +
+  "more and limit the number of reports. The script reaches package registries, brand " +
+  "sites, configured browser hosts and domains a member approved. No secrets. Ask for other hosts " +
+  "with request_network_access. The workspace is read-only. Use /tmp for files. Python starts " +
   "with `import magister` and installs a package with `uv pip install --target /tmp/p <name>` " +
   "(there is no pip; then `sys.path.insert(0, '/tmp/p')`); in Node `magister` is already " +
   "defined (do not import it) and packages install with `npm install --prefix /tmp/n <name>`.";
@@ -1479,6 +1493,7 @@ export function grantForTest(runner: Runner, ttlMs = 60_000): string {
     asking: 0,
     admitted: 0,
     inFlight: 0,
+    dispatched: new Map(),
     waiting: [],
   });
   return grant;

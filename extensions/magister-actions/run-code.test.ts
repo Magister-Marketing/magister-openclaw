@@ -872,6 +872,9 @@ describe("a run", () => {
     });
     expect(tool.description).toContain("Printing can show a placeholder");
     expect(tool.description).toContain("a JavaScript condition can treat it as true");
+    expect(tool.description).toContain("browser");
+    expect(tool.description).toContain("timeout_seconds");
+    expect(tool.description).toContain("get_ad_breakdown");
     expect(tool.description).not.toContain("cannot print");
   });
 
@@ -1204,6 +1207,60 @@ process.exit(${exit});
     }
     expect(activeGrantCountForTest()).toBe(held);
     expect(asked).toEqual([]);
+  });
+
+  it("names a report still running at timeout without reporting success or late results", async () => {
+    const port = await bridgePort();
+    const launcher = fakeLauncher(port, [], 0);
+    const started = launcher + ".started";
+    writeFileSync(
+      launcher,
+      `#!/usr/bin/env node
+import { existsSync, writeSync } from "node:fs";
+void fetch("http://127.0.0.1:${port}/v1/call/list_ads", {
+  method: "POST",
+  headers: { "content-type": "application/json", "${GRANT_HEADER}": process.env.MAGISTER_RUN_GRANT },
+  body: JSON.stringify({ arguments: { profile: "private account" } }),
+});
+setTimeout(() => process.exit(1), 5000);
+setInterval(() => {
+  if (existsSync(${JSON.stringify(started)})) {
+    writeSync(3, "timeout");
+    process.exit(124);
+  }
+}, 10);
+`,
+    );
+    const { runner, asked } = recording();
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const original = runner.call;
+    runner.call = async (name, args) => {
+      writeFileSync(started, "1");
+      await done;
+      return original(name, args);
+    };
+    try {
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "node",
+        code: "",
+      });
+      expect(result).toMatchObject({ ok: false, timed_out: true, calls: [] });
+      expect(result.note).toContain("list_ads");
+      expect(result.note).toContain("Do not repeat");
+      expect(result.note).not.toContain("private account");
+      finish();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(result.calls).toEqual([]);
+      expect(asked).toEqual([]);
+    } finally {
+      finish();
+    }
   });
 
   it.each([false, true])(
