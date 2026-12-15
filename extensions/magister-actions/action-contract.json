@@ -5966,9 +5966,9 @@
         "additionalProperties": false,
         "properties": {
           "job_handle": {
-            "maxLength": 193,
+            "maxLength": 213,
             "minLength": 73,
-            "pattern": "^[A-Za-z0-9_-]{8,128}\\.[a-f0-9]{64}$",
+            "pattern": "^[A-Za-z0-9_-]{8,128}(?:\\.(?:0|[1-9][0-9]{0,18}))?\\.[a-f0-9]{64}$",
             "type": "string"
           },
           "model_id": {
@@ -8409,6 +8409,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "a0161c3228b5fe834e2da661286fdb97d7ad2455e6c23e0128085d1cde2f59fd",
+  "registry_revision": "089cca0d16f9aff2a443f57e43f747b5b8c6a9285e415d5b0a9c8192ea30659e",
   "schema_version": 1
 }
