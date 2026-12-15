@@ -173,6 +173,8 @@ type Grant = {
   steps: QueuedStep[];
   /** Calls the Gateway asked for by themselves (one that does not queue). */
   approvals: Array<{ action: string } & Omit<NonNullable<CallAnswer["approval"]>, "queued">>;
+  /** Position among requested approval steps, excluding ordinary reads and direct calls. */
+  firstCoveredStep?: number;
   /** Tools that asked for approval in this run, for a runner that cannot say before calling. */
   approvalTools: Set<string>;
   /** Calls that may ask and have not answered yet: counted with the steps once admitted. */
@@ -905,6 +907,7 @@ export function createBridgeHandler(now: () => number = Date.now) {
           });
           return;
         }
+        grant.firstCoveredStep ??= grant.steps.length + 1;
         grant.approvals.push({ action: name, ...alone });
         send(res, 200, { ok: false, approval: { queued: false, ...alone } });
         return;
@@ -1167,7 +1170,7 @@ export async function runScript(params: {
     // A stop the SDK made on purpose, with steps to ask for: not a failure.
     const paused = outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0;
     const notes = [
-      ...(paused ? [PAUSED_NOTE] : []),
+      ...(paused && !record.firstCoveredStep ? [PAUSED_NOTE] : []),
       ...(record.approvals.length ? [APPROVALS_NOTE] : []),
     ];
     result = {
@@ -1185,7 +1188,17 @@ export async function runScript(params: {
     // The script is over: nothing more is queued once the person is asked.
     grants.delete(grant);
   }
-  if (record.steps.length) {
+  if (record.steps.length && record.firstCoveredStep) {
+    // A repeat of an already pending action points at its original approval.
+    // Asking for the rest would silently split the script into separate cards.
+    result.approval = {
+      state: "not_asked",
+      message:
+        `Step ${record.firstCoveredStep} (${record.approvals[0].action}) is already covered by a pending approval. ` +
+        "No new approval was created. Check approvals_pending before requesting any other steps. " +
+        CHECK_OTHER_CALLS,
+    };
+  } else if (record.steps.length) {
     // A script that failed may have stopped half way through what it meant
     // to do: its queued steps are asked for only when it finished, or when
     // it stopped to wait for one of them.

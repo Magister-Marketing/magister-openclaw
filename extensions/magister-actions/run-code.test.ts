@@ -1096,6 +1096,52 @@ process.exit(${exit});
     return file;
   }
 
+  it.each([
+    {
+      source: "hosted",
+      calls: ["send_email", "get_marketing_plan", "create_ad_campaign"],
+      covered: 1,
+    },
+    {
+      source: "MCP",
+      calls: ["create_ad_campaign", "get_marketing_plan", "send_email"],
+      covered: 2,
+    },
+  ])(
+    "does not request a partial card when step $covered is already pending ($source)",
+    async ({ source, calls, covered }) => {
+      const port = await bridgePort();
+      const hosted = recording({ send_email: PENDING, create_ad_campaign: QUEUED });
+      const requested: RunEvent[] = [];
+      const external = outsideRunner(async (event) => {
+        if (event.type !== "call") {
+          requested.push(event);
+          return { state: "pending" };
+        }
+        if (event.tool === "get_marketing_plan") {
+          return { items: [] };
+        }
+        return {
+          error: "needs_approval",
+          deferred: event.tool !== "send_email",
+          operation_id: "op-1",
+        };
+      });
+      const result = await runScript({
+        launcher: fakeLauncher(port, calls, 0),
+        workspace: "/w",
+        runner: source === "MCP" ? external : hosted.runner,
+        language: "python",
+        code: "",
+      });
+      expect(hosted.asked).toEqual([]);
+      expect(requested).toEqual([]);
+      expect(result.approval?.state).toBe("not_asked");
+      expect(result.approval?.message).toContain(`Step ${covered} (send_email) is already covered`);
+      expect(result.approvals_pending).toMatchObject([{ operation_id: "op-1" }]);
+    },
+  );
+
   it("asks once, when the script ends, for the steps it queued in order", async () => {
     const port = await bridgePort();
     const { asked, runner } = recording(
