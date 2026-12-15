@@ -69,6 +69,10 @@ const RESEARCH_ACTIONS = new Set([
   "top_social_posts",
   "competitor_paid_search",
   "customer_language",
+  // Each report may query several accounts or dimensions sequentially.
+  // Allow the broker's full 315 seconds before giving up on the reply.
+  "list_ads",
+  "get_ad_breakdown",
   "analyze_ad",
   "find_similar_ads",
 ]);
