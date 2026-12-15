@@ -73,11 +73,35 @@ const INTEGRATION_ACTIONS = new Set([
  *  default it gave up first, the read finished unobserved, and the retry the
  *  timeout invited paid again. */
 const RESEARCH_CALL_TIMEOUT_MS = 330_000;
+// Automatic approvals wait for the saved images. Allow for the broker's
+// 480s generation timeout and stay inside the Gateway's 540s claim.
+const AD_CREATION_TIMEOUT_MS = 495_000;
 const RESEARCH_ACTIONS = new Set([
   "top_social_posts",
   "competitor_paid_search",
   "customer_language",
+  // Each report may query several accounts or dimensions sequentially.
+  // Allow the broker's full 315 seconds before giving up on the reply.
+  "list_ads",
+  "get_ad_breakdown",
+  "analyze_ad",
+  "find_similar_ads",
 ]);
+// The action error contract is closed. This precise Gateway-owned recovery
+// instruction identifies an input download failure before the vision call.
+const PHOTO_DOWNLOAD_FAILED =
+  "Check the picture source. The download failed before vision processing.";
+// A captured ad URL or a separately scraped landing page can be billed
+// even when a subsequent download or the vision connection failed.
+const PRIOR_PAGE_WARNINGS = new Set([
+  "The page screenshot may already have used credits. Check usage before another request.",
+  "The landing page lookup may already have used credits. Check usage before another request.",
+]);
+const FREE_EXAMPLE_TIMEOUT = "The example search timed out. Try again.";
+const PICTURE_LINK_UNCERTAIN =
+  "An example from this Gateway is free to look up by example_id. Other picture links may have used credits. Check usage before another request.";
+const PHOTO_READ_UNCERTAIN =
+  "This read may already have used credits. Check the result and cost before making another request.";
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_WORKSPACE_DIR = "/data/.openclaw/workspace";
 const MAX_COMPLETION_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -152,6 +176,9 @@ type ActionContract = {
   description: string;
   input_schema: Record<string, unknown>;
   side_effect: ActionEnvelope["side_effect"];
+  spend_limited?: boolean;
+  idempotency_policy?: string;
+  retry_policy?: string;
   approval_policy: "none" | "exact_payload";
   /** Gateway-reviewed prompt composition (gateway/app/actions/schema_delivery.py). */
   schema_delivery: "eager" | "deferred";
@@ -212,13 +239,15 @@ const contract = contractJson as Contract;
  * or view edit, stored series after `fetch_integration_data`, Firehose rules and
  * matches after a rule change, the audit list after `run_aeo_audit`, the audit
  * score after a rescore, and connection readiness after a refresh or connect.
+ * Ad analytics and the per-ad breakdown also depend on the current ad account
+ * selection. Only the Gateway can recheck that access, even for identical
+ * requests in one chat.
  */
 const READ_CACHE_POLICIES: Readonly<Record<string, ReadCachePolicy>> = {
   keyword_research: { provenance: "seo", ttlSeconds: 1800 },
   get_aeo_audit: { provenance: "seo", ttlSeconds: 1800 },
   get_influencer_discovery: { provenance: "research", ttlSeconds: 900 },
   get_social_analytics: { provenance: "analytics", ttlSeconds: 300 },
-  get_ad_analytics: { provenance: "analytics", ttlSeconds: 300 },
   list_skills: { provenance: "integration_discovery", ttlSeconds: 300 },
   get_skill: { provenance: "integration_discovery", ttlSeconds: 300 },
 };
@@ -399,6 +428,9 @@ export function actionTimeoutMs(action: string, configuredTimeoutMs: number): nu
   if (action === "promote_artifact") {
     return Math.max(configuredTimeoutMs, ARTIFACT_PROMOTION_TIMEOUT_MS);
   }
+  if (action === "create_ad_from_reference") {
+    return Math.max(configuredTimeoutMs, AD_CREATION_TIMEOUT_MS);
+  }
   if (action === "create_social_draft") {
     return Math.max(configuredTimeoutMs, SOCIAL_MEDIA_UPLOAD_TIMEOUT_MS);
   }
@@ -434,8 +466,14 @@ function failureEnvelope(
     retryable?: boolean;
     retryAfterSeconds?: number | null;
     userAction?: string | null;
+    dispatchUncertain?: boolean;
   },
 ): ActionEnvelope {
+  // A lost broker reply does not cancel provider searches. Only change
+  // failures synthesized here. Keep explicit Gateway rate limits intact.
+  const lostReport =
+    options.dispatchUncertain &&
+    (action.action === "list_ads" || action.action === "get_ad_breakdown");
   return {
     ok: false,
     operation_id: clientOperationId(action.action, callId),
@@ -453,9 +491,11 @@ function failureEnvelope(
     error: {
       code: ERROR_CODES.has(options.code) ? options.code : "upstream_failed",
       message: options.message.slice(0, 1000),
-      retryable: options.retryable === true,
-      retry_after_seconds: options.retryAfterSeconds ?? null,
-      user_action: options.userAction?.slice(0, 1000) ?? null,
+      retryable: !lostReport && options.retryable === true,
+      retry_after_seconds: lostReport ? null : (options.retryAfterSeconds ?? null),
+      user_action: lostReport
+        ? "The original ad report may still be running. Wait at least 330 seconds before repeating it to preserve the search allowance."
+        : (options.userAction?.slice(0, 1000) ?? null),
     },
   };
 }
@@ -1304,6 +1344,18 @@ export function createMagisterActionTool(
 
       const controller = new AbortController();
       const selectedTimeoutMs = actionTimeoutMs(action.action, config.timeoutMs);
+      // Unlike a free brand or example lookup, the vision request may have
+      // incurred a charge even if the broker could not deliver the result.
+      // Only the Gateway knows its public issuer behind the local broker.
+      // A link to a different deployment is a potentially metered public image.
+      const pictureLookup = action.action === "find_similar_ads" && Boolean(rawParams.image_url);
+      const paidPhotoRead =
+        action.action === "analyze_ad" ||
+        (action.action === "find_similar_ads" &&
+          Boolean(
+            rawParams.asset_id || rawParams.library_ad_id || pictureLookup || rawParams.page_url,
+          ));
+      const lostPhotoAction = pictureLookup ? PICTURE_LINK_UNCERTAIN : PHOTO_READ_UNCERTAIN;
       const timeout = setTimeout(() => controller.abort(), selectedTimeoutMs);
       const runtimeSessionId = context.sessionId?.trim();
       // The Gateway serves a repository action by calling this host back
@@ -1350,6 +1402,7 @@ export function createMagisterActionTool(
           }
           return jsonResult(
             failureEnvelope(action, callId, {
+              dispatchUncertain: serverFailure,
               code:
                 response.status === 401 || response.status === 403
                   ? "not_authorized"
@@ -1360,12 +1413,20 @@ export function createMagisterActionTool(
                       : "validation_error",
               message: `Magister action request failed with HTTP ${response.status}.`,
               retryable:
-                response.status === 429 || (serverFailure && action.side_effect === "none"),
+                response.status === 429 ||
+                (serverFailure && action.side_effect === "none" && !paidPhotoRead),
               retryAfterSeconds:
-                retryAfter !== null && Number.isFinite(retryAfter) && retryAfter >= 0
+                !(serverFailure && paidPhotoRead) &&
+                retryAfter !== null &&
+                Number.isFinite(retryAfter) &&
+                retryAfter >= 0
                   ? retryAfter
                   : null,
-              userAction: serverFailure ? ambiguousWriteUserAction(action.side_effect) : null,
+              userAction: serverFailure
+                ? paidPhotoRead
+                  ? lostPhotoAction
+                  : ambiguousWriteUserAction(action.side_effect)
+                : null,
             }),
           );
         }
@@ -1387,11 +1448,67 @@ export function createMagisterActionTool(
           return jsonResult(
             failureEnvelope(action, callId, {
               code: "transport_unavailable",
+              dispatchUncertain: true,
               message: "Gateway returned an invalid Magister action envelope.",
               retryable: false,
               userAction: "Do not infer success; report the typed-tool contract failure.",
             }),
           );
+        }
+        // A previous Gateway used the metered deadline message for every
+        // lookup, even when it was just reading existing example records.
+        if (
+          !paidPhotoRead &&
+          action.action === "find_similar_ads" &&
+          !envelope.ok &&
+          envelope.error?.code === "upstream_failed" &&
+          envelope.error.message ===
+            "The photo review timed out. A new request may use additional credits."
+        ) {
+          envelope.error = {
+            ...envelope.error,
+            message: FREE_EXAMPLE_TIMEOUT,
+            retryable: true,
+            user_action: null,
+          };
+        }
+        // A successful HTTP exchange can still contain a billed failure.
+        // Older Gateways may suggest retrying even a non-retryable read.
+        if (
+          paidPhotoRead &&
+          !envelope.ok &&
+          envelope.error?.code === "upstream_failed" &&
+          envelope.error.user_action !== PHOTO_DOWNLOAD_FAILED &&
+          // This reply follows own_media normalization on the Gateway. Never
+          // infer it from a hostname or override a potentially paid deadline.
+          !(
+            pictureLookup &&
+            envelope.error.retryable &&
+            envelope.error.message === FREE_EXAMPLE_TIMEOUT
+          ) &&
+          // Only transport failures before sending use this wording. An
+          // earlier paid page step adds a cost notice and disables retry.
+          !(
+            envelope.error.retryable &&
+            envelope.error.message === "The model provider could not be reached."
+          ) &&
+          !(
+            !envelope.error.retryable && PRIOR_PAGE_WARNINGS.has(envelope.error.user_action ?? "")
+          ) &&
+          // The registry returns this exact failure before dispatch when no
+          // handler is installed. Its user_action identifies the missing route.
+          envelope.error.message !== "This action is not configured on the gateway."
+        ) {
+          envelope.error = {
+            ...envelope.error,
+            // A provider can phrase another paid attempt in many different ways.
+            message: rawParams.page_url
+              ? "The reference page lookup failed."
+              : "The photo request failed.",
+            retryable: false,
+            retry_after_seconds: null,
+            user_action: PHOTO_READ_UNCERTAIN,
+          };
         }
         if (options.fromScript && isQueuedForApproval(envelope)) {
           options.fromScript.onQueued(prepared.params);
@@ -1486,6 +1603,7 @@ export function createMagisterActionTool(
         }
         return jsonResult(
           failureEnvelope(action, callId, {
+            dispatchUncertain: !inputInvalid,
             code: artifactInvalid
               ? "asset_invalid"
               : mediaInvalid
@@ -1499,10 +1617,12 @@ export function createMagisterActionTool(
                   : tooLarge
                     ? "Magister action response exceeded the configured size limit."
                     : "Magister action transport failed.",
-            retryable: timedOut && action.side_effect === "none",
+            retryable: timedOut && action.side_effect === "none" && !paidPhotoRead,
             userAction: mediaInvalid
               ? "Use the exact generated image or video file from generated media or workspace resources."
-              : ambiguousWriteUserAction(action.side_effect),
+              : paidPhotoRead
+                ? lostPhotoAction
+                : ambiguousWriteUserAction(action.side_effect),
           }),
         );
       } finally {
@@ -1605,6 +1725,7 @@ export default definePluginEntry({
     // A script an outside agent asked the Gateway to run here (magister_run):
     // the Gateway holds the first request open and answers on the second.
     const outsideRun = createOutsideRunHandlers({
+      actions: contract.actions,
       workspace: () => resolveConfig(api).workspaceDir,
       bridge: toolsBridge,
     });
