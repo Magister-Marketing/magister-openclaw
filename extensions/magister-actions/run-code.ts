@@ -1011,10 +1011,10 @@ export function launcherArgs(params: {
 
 /** Drain the launcher continuously. Keep only the last 32 KiB per stream
  * so printing a long result neither kills the script nor grows host memory. */
-function captureTail(stream: NodeJS.ReadableStream): () => string {
+function captureTail(stream: NodeJS.ReadableStream | null): () => string {
   const tail = Buffer.alloc(MAX_OUTPUT_BYTES);
   let bytes = 0;
-  stream.on("data", (chunk: Buffer) => {
+  stream?.on("data", (chunk: Buffer) => {
     bytes += chunk.length;
     const kept = chunk.subarray(-tail.length);
     const start = (bytes - kept.length) % tail.length;
@@ -1132,8 +1132,9 @@ export async function runScript(params: {
           env: {
             PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
             MAGISTER_RUN_GRANT: grant,
+            MAGISTER_RUN_STATUS_FD: "3",
           },
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["ignore", "pipe", "pipe", "pipe"],
           timeout: (timeout + 15) * 1000,
           killSignal: "SIGKILL",
           // The script stops when what asked for it does (a stopped turn, a
@@ -1141,6 +1142,12 @@ export async function runScript(params: {
           signal: params.signal,
         },
       );
+      // Only the launcher can write to this pipe. Exit code 124 by itself
+      // is ambiguous because the user's script can return it too.
+      let supervisorTimeout = false;
+      child.stdio[3]?.on("data", () => {
+        supervisorTimeout = true;
+      });
       const stdout = captureTail(child.stdout);
       const stderr = captureTail(child.stderr);
       let failed = false;
@@ -1154,7 +1161,7 @@ export async function runScript(params: {
           stdout: stdout(),
           stderr:
             stderr() || (failed && !params.signal?.aborted ? "The sandbox launcher failed." : ""),
-          killed: child.killed && !params.signal?.aborted,
+          killed: (supervisorTimeout || child.killed) && !params.signal?.aborted,
         });
       });
     });

@@ -1145,6 +1145,36 @@ process.exit(${exit});
     expect(asked).toEqual([]);
   });
 
+  it.each([false, true])(
+    "only treats exit 124 as a supervisor timeout with its signal (%s)",
+    async (timedOut) => {
+      const launcher = fakeLauncher(0, [], 124);
+      writeFileSync(
+        launcher,
+        `#!/usr/bin/env node
+import { writeSync } from "node:fs";
+process.stderr.write("timeout");
+if (${timedOut} && process.env.MAGISTER_RUN_STATUS_FD === "3") writeSync(3, "timeout");
+process.exit(124);
+`,
+      );
+      const { runner } = recording({}, decided("succeeded", {}));
+      const result = await runScript({
+        launcher,
+        workspace: "/w",
+        runner,
+        language: "python",
+        code: "pass",
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        exit_code: 124,
+        timed_out: timedOut,
+        stderr: "timeout",
+      });
+    },
+  );
+
   it("keeps the real end of each output without interrupting the script or losing its card", async () => {
     const port = await bridgePort();
     const { asked, runner } = recording({ send_email: QUEUED }, decided("succeeded", {}));
