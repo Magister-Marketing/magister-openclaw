@@ -124,6 +124,31 @@ describe("Magister action manifest contract", () => {
     expect(manifest.contracts.tools).toEqual(tools);
   });
 
+  it("accepts both generations of signed fal receipts at the native tool boundary", () => {
+    const action = nativeActionContract.actions.find((row) => row.action === "get_fal_generation")!;
+    const tool = {
+      name: action.tool_name,
+      description: "",
+      parameters: action.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    const check = (job_handle: string) =>
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "poll-job",
+        name: action.tool_name,
+        arguments: { model_id: "fal-ai/flux/schnell", job_handle },
+      });
+    const id = "r".repeat(128);
+    const signature = "a".repeat(64);
+    for (const epoch of ["", ".0", ".1", ".9223372036854775807"]) {
+      const handle = id + epoch + "." + signature;
+      expect(check(handle)).toMatchObject({ job_handle: handle });
+    }
+    for (const epoch of ["-1", "1.5", "00", "x", "1".repeat(20)]) {
+      expect(() => check(id + "." + epoch + "." + signature)).toThrow();
+    }
+  });
+
   it("uses strict schemas and never exposes project_id", () => {
     for (const row of nativeActionContract.actions) {
       expect(row.input_schema.additionalProperties).toBe(false);
@@ -1098,6 +1123,409 @@ describe("typed gateway execution", () => {
     const output = resultJson(await tool.execute("call-4", {}));
     expect(output.ok).toBe(false);
     expect((output.error as { code: string }).code).toBe("transport_unavailable");
+  });
+
+  it("lets a four-photo read finish after 45s and avoids a second paid read after a lost result", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const photo = nativeActionContract.actions.find((row) => row.action === "analyze_ad")!;
+    const params = { asset_id: "a", compare_to: ["b", "c", "d"].map((asset_id) => ({ asset_id })) };
+    vi.useFakeTimers();
+    try {
+      const delayed = (delay: number) =>
+        createMagisterActionTool(api(), photo, async (_url, init) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          init?.signal?.throwIfAborted();
+          return new Response(JSON.stringify(envelope()), { status: 200 });
+        });
+      const read = delayed(48_000).execute("slow", params);
+      await vi.advanceTimersByTimeAsync(48_001);
+      expect(resultJson(await read).ok).toBe(true);
+      const lost = delayed(331_000).execute("lost", params);
+      await vi.advanceTimersByTimeAsync(331_001);
+      expect(resultJson(await lost).error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not encourage repeating a metered photo read after a proxy failure", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["analyze_ad", "find_similar_ads"]) {
+      const photo = nativeActionContract.actions.find((row) => row.action === name)!;
+      expect(actionTimeoutMs(name, 45_000)).toBe(330_000);
+      const tool = createMagisterActionTool(
+        api(),
+        photo,
+        async () => new Response("", { status: 502 }),
+      );
+      const result = resultJson(await tool.execute("read", { asset_id: "a" }));
+      expect(result.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+  });
+
+  it("keeps brand and example lookups safely retryable without a credit warning", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response("", { status: 502 }),
+    );
+    for (const params of [{}, { example_id: "00000000-0000-4000-8000-000000000001" }]) {
+      expect(resultJson(await tool.execute("lookup", params)).error).toMatchObject({
+        retryable: true,
+        user_action: null,
+      });
+    }
+  });
+
+  it("cannot certify the issuer of a picture link after losing the Gateway response", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response("", { status: 502 }),
+    );
+    const id = "00000000-0000-4000-8000-000000000001";
+    const path = `/api/ad-examples/media/${id}`;
+    const issuer = "https://mcp.magistermarketing.com";
+    for (const url of [
+      issuer + path,
+      issuer.toUpperCase() + path,
+      `${issuer}${path}#preview`,
+      `${issuer}${path}?`,
+      `${issuer}${path}?#preview?size=small`,
+      `https://mm-lane-creative-gw.fly.dev${path}`,
+      `https://magister-gateway-canary.fly.dev${path}`,
+    ]) {
+      const output = resultJson(await tool.execute("example", { image_url: url }));
+      expect(output.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("example_id"),
+      });
+    }
+    for (const url of [
+      `https://example.com${path}`,
+      `${issuer}/api/ad-library/media/${id}/image`,
+      `${issuer}${path}?size=small`,
+      `${issuer}${path}?size=small#preview`,
+      `${issuer}${path.toUpperCase()}`,
+      `${issuer}/private/..${path}`,
+      `${issuer}:443${path}`,
+      `http://mcp.magistermarketing.com${path}`,
+      `${issuer}@example.net${path}`,
+      `${issuer}:8443${path}`,
+      `${issuer}${path}/`,
+      `${issuer}.example.com${path}`,
+    ]) {
+      const output = resultJson(await tool.execute("picture", { image_url: url }));
+      expect(output.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+  });
+
+  it("keeps free example searches retryable on an older Gateway's photo deadline", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const failed = envelope({
+      ok: false,
+      status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+      error: {
+        code: "upstream_failed",
+        message: "The photo review timed out. A new request may use additional credits.",
+        retryable: false,
+        retry_after_seconds: null,
+        user_action: "Check credit usage first.",
+      },
+    });
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response(JSON.stringify(failed), { status: 200 }),
+    );
+    const id = "00000000-0000-4000-8000-000000000001";
+    const url = "https://mcp.magistermarketing.com/api/ad-examples/media/" + id;
+    for (const params of [{}, { example_id: id }]) {
+      const result = resultJson(await tool.execute("lookup", params));
+      expect(result.error).toMatchObject({
+        message: "The example search timed out. Try again.",
+        retryable: true,
+        user_action: null,
+      });
+    }
+    // The broker hides the active issuer. A production URL on a test lane
+    // or a link from another lane is a public image and can incur charges.
+    for (const image_url of [
+      url,
+      url.replace("mcp.magistermarketing.com", "mm-lane-other-gw.fly.dev"),
+    ]) {
+      const foreign = resultJson(await tool.execute("lookup", { image_url }));
+      expect(foreign.error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+    const own = {
+      ...failed,
+      error: {
+        code: "upstream_failed",
+        retry_after_seconds: null,
+        message: "The example search timed out. Try again.",
+        retryable: true,
+        user_action: null,
+      },
+    };
+    const localTool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response(JSON.stringify(own), { status: 200 }),
+    );
+    const local = resultJson(await localTool.execute("lookup", { image_url: url }));
+    expect(local.error).toEqual(own.error);
+    const paid = resultJson(await tool.execute("lookup", { asset_id: "uploaded:image" }));
+    expect(paid.error).toMatchObject({
+      retryable: false,
+      user_action: expect.stringContaining("credits"),
+    });
+  });
+
+  it("keeps evidence of separately charged input steps when vision fails", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const action = nativeActionContract.actions.find((row) => row.action === "analyze_ad")!;
+    for (const [warning, diagnosis, params] of [
+      [
+        "The page screenshot may already have used credits. Check usage before another request.",
+        "The picture could not be downloaded (timeout).",
+        { ad_url: "https://example.org/a", compare_to: [{ image_url: "https://example.org/b" }] },
+      ],
+      [
+        "The landing page lookup may already have used credits. Check usage before another request.",
+        "The model provider could not be reached.",
+        { asset_id: "uploaded:a", landing_url: "https://example.org/offer" },
+      ],
+    ] as const) {
+      const error = {
+        code: "upstream_failed",
+        message: diagnosis + " " + warning,
+        retryable: false,
+        retry_after_seconds: null,
+        user_action: warning,
+      };
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error,
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        action,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      expect(resultJson(await tool.execute("prior", params)).error).toEqual(error);
+    }
+  });
+
+  it("preserves a known connection failure before sending the vision request", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["find_similar_ads", "analyze_ad"]) {
+      const action = nativeActionContract.actions.find((row) => row.action === name)!;
+      const error = {
+        code: "upstream_failed",
+        message: "The model provider could not be reached.",
+        retryable: true,
+        retry_after_seconds: null,
+        user_action: null,
+      };
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error,
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        action,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      const request = { asset_id: "uploaded:photo" };
+      expect(resultJson(await tool.execute("connect", request)).error).toEqual(error);
+      error.message = "The model reply was lost.";
+      error.retryable = false;
+      expect(resultJson(await tool.execute("lost", request)).error).toMatchObject({
+        retryable: false,
+        user_action: expect.stringContaining("credits"),
+      });
+    }
+  });
+
+  it("keeps the Gateway's download diagnosis before vision processing", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["analyze_ad", "find_similar_ads"]) {
+      const action = nativeActionContract.actions.find((row) => row.action === name)!;
+      for (const retryable of [true, false]) {
+        const error = {
+          code: "upstream_failed",
+          message: retryable
+            ? "The picture could not be downloaded (timeout)."
+            : "The picture could not be downloaded (http_status).",
+          retryable,
+          retry_after_seconds: null,
+          user_action: "Check the picture source. The download failed before vision processing.",
+        };
+        const failed = envelope({
+          ok: false,
+          status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+          error,
+        });
+        const tool = createMagisterActionTool(
+          api(),
+          action,
+          async () => new Response(JSON.stringify(failed), { status: 200 }),
+        );
+        const result = await tool.execute("download", { image_url: "https://example.org/photo" });
+        expect(resultJson(result).error).toEqual(error);
+      }
+    }
+  });
+
+  it("keeps preflight diagnoses and removes old billed page retry instructions", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const failure = async (message: string, suggestion: string, retryable: boolean) => {
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error: {
+          code: "upstream_failed",
+          message,
+          retryable,
+          retry_after_seconds: retryable ? 1 : null,
+          user_action: suggestion,
+        },
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        lookup,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      return resultJson(await tool.execute("read", { page_url: "https://example.org/" })).error;
+    };
+    const preflight = "This action is not configured on the gateway.";
+    const unavailable = "The ad inspiration library is not configured.";
+    expect(await failure(preflight, unavailable, false)).toMatchObject({
+      message: preflight,
+      user_action: unavailable,
+      retryable: false,
+    });
+    const empty = await failure(
+      "That page could not be read; try its main address.",
+      "Retry",
+      true,
+    );
+    expect(empty).toMatchObject({
+      retryable: false,
+      retry_after_seconds: null,
+      user_action: expect.stringContaining("credits"),
+    });
+    expect(JSON.stringify(empty)).not.toMatch(/try its main address|retry"/i);
+  });
+
+  it("clears a 503 retry timer only when it suppresses the paid read retry", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const lookup = nativeActionContract.actions.find((row) => row.action === "find_similar_ads")!;
+    const tool = createMagisterActionTool(
+      api(),
+      lookup,
+      async () => new Response("", { status: 503, headers: { "Retry-After": "1" } }),
+    );
+    expect(resultJson(await tool.execute("paid", { asset_id: "a" })).error).toMatchObject({
+      retryable: false,
+      retry_after_seconds: null,
+    });
+    expect(resultJson(await tool.execute("free", {})).error).toMatchObject({
+      retryable: true,
+      retry_after_seconds: 1,
+    });
+  });
+
+  it("protects a billed typed failure even when an older Gateway suggests retrying", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    for (const name of ["analyze_ad", "find_similar_ads"]) {
+      const photo = nativeActionContract.actions.find((row) => row.action === name)!;
+      const failed = envelope({
+        ok: false,
+        status: { state: "failed", terminal: true, poll_after_seconds: 0, stale_seconds: 0 },
+        error: {
+          code: "upstream_failed",
+          message: "The model's answer could not be read; try again.",
+          retryable: name === "find_similar_ads",
+          retry_after_seconds: 5,
+          user_action: "Try again",
+        },
+      });
+      const tool = createMagisterActionTool(
+        api(),
+        photo,
+        async () => new Response(JSON.stringify(failed), { status: 200 }),
+      );
+      const output = resultJson(await tool.execute("read", { asset_id: "picture" }));
+      expect(output).toMatchObject({
+        ok: false,
+        operation_id: "op_12345678",
+        error: {
+          code: "upstream_failed",
+          retryable: false,
+          retry_after_seconds: null,
+          user_action: expect.stringContaining("credits"),
+        },
+      });
+      expect(JSON.stringify(output.error)).not.toMatch(/try again/i);
+    }
+  });
+
+  it("waits for automatic ad generation and does not retry a lost paid batch", async () => {
+    process.env.GATEWAY_TOKEN = "token";
+    const action = nativeActionContract.actions.find(
+      (row) => row.action === "create_ad_from_reference",
+    )!;
+    const params = { product_asset_id: "can", idempotency_key: "batch-01" };
+    vi.useFakeTimers();
+    try {
+      const delayed = (delay: number) =>
+        createMagisterActionTool(api(), action, async (_url, init) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          init?.signal?.throwIfAborted();
+          const saved = envelope({
+            side_effect: "spend",
+            idempotency_key: "batch-01",
+            receipt: { assets: [{ asset_id: "saved" }] },
+          });
+          return new Response(JSON.stringify(saved), { status: 200 });
+        });
+      // A generation may complete just inside the broker's 480-second limit.
+      const result = delayed(479_000).execute("slow", params);
+      await vi.advanceTimersByTimeAsync(479_001);
+      expect(resultJson(await result)).toMatchObject({
+        ok: true,
+        receipt: { assets: [{ asset_id: "saved" }] },
+      });
+      const lost = delayed(496_000).execute("lost", params);
+      await vi.advanceTimersByTimeAsync(496_001);
+      expect(resultJson(await lost).error).toMatchObject({
+        retryable: false,
+        user_action: expect.any(String),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("bounds gateway response bytes", async () => {
