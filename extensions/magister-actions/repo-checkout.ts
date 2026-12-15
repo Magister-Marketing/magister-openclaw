@@ -3015,6 +3015,25 @@ function outputTail(value: string, limit: number): string {
   return collapsed.length > limit ? `…${collapsed.slice(-limit)}` : collapsed;
 }
 
+// The first error code npm or pnpm prints. A usage error (`npm ci` against
+// an out-of-sync lockfile) prints its reason first and then kilobytes of
+// help, so the reason is not in the tail.
+const INSTALL_ERROR_CODE = /npm (?:error|ERR!) code \S+|ERR_PNPM_[A-Z_]+/;
+
+/** Why an install or its lifecycle scripts failed: the end of the output,
+ *  and also the package manager's own error code and reason (for a script,
+ *  the package that failed) when that came earlier and the tail would drop
+ *  it (MAGISTER-GATEWAY-C3). */
+function installFailure(value: string, limit: number): string {
+  const collapsed = value.replace(/\s+/g, " ").trim();
+  const at = collapsed.search(INSTALL_ERROR_CODE);
+  if (collapsed.length <= limit || at < 0 || at >= collapsed.length - limit) {
+    return outputTail(value, limit);
+  }
+  const reason = collapsed.slice(at, at + Math.floor(limit / 2));
+  return `${reason}… ${outputTail(value, limit - reason.length - 2)}`;
+}
+
 async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceipt> {
   const parsed = parseRepo(request.repo, request.provider);
   const { full } = parsed;
@@ -4490,8 +4509,8 @@ async function runInstall(
         finished_at: new Date().toISOString(),
         error:
           fetched.code === 124
-            ? `The install exceeded ${INSTALL_TIMEOUT_SECONDS}s. ${outputTail(fetched.output, 900)}`
-            : outputTail(fetched.output, 950),
+            ? `The install exceeded ${INSTALL_TIMEOUT_SECONDS}s. ${installFailure(fetched.output, 900)}`
+            : installFailure(fetched.output, 950),
       });
       return;
     }
@@ -4509,7 +4528,7 @@ async function runInstall(
       rebuild = { ran: true, exit_code: rebuilt.code };
       if (rebuilt.code !== 0) {
         warnings.push(
-          `Lifecycle scripts exited ${rebuilt.code}. A package that downloads during install cannot here, because the sandbox has no network: ${outputTail(rebuilt.output, 300)}`,
+          `Lifecycle scripts exited ${rebuilt.code}. A package that downloads during install cannot here, because the sandbox has no network: ${installFailure(rebuilt.output, 300)}`,
         );
       }
     }
