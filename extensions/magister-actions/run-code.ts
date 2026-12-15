@@ -46,7 +46,7 @@
 // file for the SDK). Tool-call hooks see the run, not each call inside it: the
 // turn budget counts a run as one call, which its own bounds (600 s, 1,000
 // calls, 4 at a time, 25 steps for the person to approve) cap.
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import http from "node:http";
@@ -1009,12 +1009,33 @@ export function launcherArgs(params: {
   ];
 }
 
-function tail(text: string): string {
-  const raw = Buffer.from(text, "utf8");
-  return raw.length <= MAX_OUTPUT_BYTES
-    ? text
-    : `[first ${raw.length - MAX_OUTPUT_BYTES} bytes cut]\n` +
-        raw.subarray(raw.length - MAX_OUTPUT_BYTES).toString("utf8");
+/** Drain the launcher continuously. Keep only the last 32 KiB per stream
+ * so printing a long result neither kills the script nor grows host memory. */
+function captureTail(stream: NodeJS.ReadableStream): () => string {
+  const tail = Buffer.alloc(MAX_OUTPUT_BYTES);
+  let bytes = 0;
+  stream.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    const kept = chunk.subarray(-tail.length);
+    const start = (bytes - kept.length) % tail.length;
+    const copied = kept.copy(tail, start);
+    if (copied < kept.length) {
+      kept.copy(tail, 0, copied);
+    }
+  });
+  return () => {
+    if (bytes <= tail.length) {
+      return tail.toString("utf8", 0, bytes);
+    }
+    const start = bytes % tail.length;
+    const ordered = Buffer.concat([tail.subarray(start), tail.subarray(0, start)]);
+    // A cut can fall inside a multibyte character.
+    let skip = 0;
+    while (skip < ordered.length && (ordered[skip] & 0xc0) === 0x80) {
+      skip += 1;
+    }
+    return `[first ${bytes - tail.length + skip} bytes cut]\n` + ordered.toString("utf8", skip);
+  };
 }
 
 export type RunResult = {
@@ -1050,8 +1071,8 @@ function notAsked(steps: number): StepsOutcome {
   return {
     state: "not_asked",
     message:
-      `The script did not finish, so the ${steps} step${steps === 1 ? "" : "s"} it queued ` +
-      "were not sent for approval. Nobody was asked and nothing happened; fix the script and run it again.",
+      `The script stopped before it could request approval for ${steps} queued step${steps === 1 ? "" : "s"}. ` +
+      "Other calls may have taken effect. Check their results before retrying.",
   };
 }
 
@@ -1097,7 +1118,7 @@ export async function runScript(params: {
       stderr: string;
       killed: boolean;
     }>((resolve) => {
-      execFile(
+      const child = spawn(
         params.launcher,
         launcherArgs({
           workspace: params.workspace,
@@ -1112,29 +1133,30 @@ export async function runScript(params: {
             PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
             MAGISTER_RUN_GRANT: grant,
           },
-          encoding: "utf8",
-          maxBuffer: 8 * MAX_OUTPUT_BYTES,
+          stdio: ["ignore", "pipe", "pipe"],
           timeout: (timeout + 15) * 1000,
           killSignal: "SIGKILL",
           // The script stops when what asked for it does (a stopped turn, a
           // closed request): nothing is left running for nobody.
           signal: params.signal,
         },
-        (error, stdout, stderr) => {
-          const code =
-            error && typeof (error as { code?: unknown }).code === "number"
-              ? (error as { code: number }).code
-              : error
-                ? null
-                : 0;
-          resolve({
-            exit: code,
-            stdout: stdout ?? "",
-            stderr: stderr ?? "",
-            killed: Boolean(error?.killed),
-          });
-        },
       );
+      const stdout = captureTail(child.stdout);
+      const stderr = captureTail(child.stderr);
+      let failed = false;
+      child.once("error", () => {
+        failed = true;
+      });
+      // Close follows exit (or a launch error) and both pipes draining.
+      child.once("close", (code) => {
+        resolve({
+          exit: failed ? null : code,
+          stdout: stdout(),
+          stderr:
+            stderr() || (failed && !params.signal?.aborted ? "The sandbox launcher failed." : ""),
+          killed: child.killed && !params.signal?.aborted,
+        });
+      });
     });
     // A stop the SDK made on purpose, with steps to ask for: not a failure.
     const paused = outcome.exit === PENDING_EXIT && !outcome.killed && record.steps.length > 0;
@@ -1146,8 +1168,8 @@ export async function runScript(params: {
       ok: outcome.exit === 0 || paused,
       exit_code: outcome.exit,
       timed_out: outcome.killed,
-      stdout: tail(outcome.stdout),
-      stderr: tail(outcome.stderr),
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
       ...reportedCalls(record.calls),
       ...(paused ? { paused: true as const } : {}),
       ...(record.approvals.length ? { approvals_pending: record.approvals } : {}),

@@ -1047,7 +1047,7 @@ describe("one approval for a run's steps", () => {
   });
 
   /** A launcher that makes `calls` through the bridge as a script would, then exits `exit`. */
-  function fakeLauncher(port: number, calls: string[], exit: number): string {
+  function fakeLauncher(port: number, calls: string[], exit: number, noisy = false): string {
     const folder = mkdtempSync(join(tmpdir(), "run-code-"));
     folders.push(folder);
     const file = join(folder, "launcher.mjs");
@@ -1061,6 +1061,18 @@ for (const name of ${JSON.stringify(calls)}) {
     body: JSON.stringify({ arguments: { n: name } }),
   });
   console.log(JSON.stringify((await res.json()).approval ?? "ran"));
+}
+${
+  noisy
+    ? `
+for (const stream of [process.stdout, process.stderr]) {
+  for (const length of [310_000, 65_537, 11, 20]) {
+    await new Promise(resolve => stream.write("x".repeat(length), resolve));
+  }
+  await new Promise(resolve => stream.write("done ✓", resolve));
+}
+`
+    : ""
 }
 process.exit(${exit});
 `,
@@ -1105,11 +1117,58 @@ process.exit(${exit});
     expect(activeGrantCountForTest()).toBe(held);
   });
 
-  it("asks for nothing when the script failed, and says so", async () => {
+  it.each(["missing", "cancelled"])("releases the run on a %s launcher", async (failure) => {
+    const controller = new AbortController();
+    const { runner, asked } = recording();
+    const held = activeGrantCountForTest();
+    const file = fakeLauncher(0, [], 0);
+    if (failure === "cancelled") {
+      writeFileSync(file, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n");
+    }
+    const answer = runScript({
+      launcher: failure === "missing" ? file + ".missing" : file,
+      workspace: "/w",
+      runner,
+      language: "node",
+      code: "",
+      signal: controller.signal,
+    });
+    if (failure === "cancelled") {
+      controller.abort();
+    }
+    const result = await answer;
+    expect(result).toMatchObject({ ok: false, exit_code: null, timed_out: false });
+    if (failure === "missing") {
+      expect(result.stderr).toContain("launcher failed");
+    }
+    expect(activeGrantCountForTest()).toBe(held);
+    expect(asked).toEqual([]);
+  });
+
+  it("keeps the real end of each output without interrupting the script or losing its card", async () => {
+    const port = await bridgePort();
+    const { asked, runner } = recording({ send_email: QUEUED }, decided("succeeded", {}));
+    const result = await runScript({
+      launcher: fakeLauncher(port, ["send_email"], 0, true),
+      workspace: "/w",
+      runner,
+      language: "node",
+      code: "print",
+    });
+    expect(result).toMatchObject({ ok: true, exit_code: 0, timed_out: false });
+    for (const output of [result.stdout, result.stderr]) {
+      expect(output).toMatch(/^\[first \d+ bytes cut\]\nx+done ✓$/);
+      expect(Buffer.byteLength(output?.split("\n")[1] ?? "")).toBe(32 * 1024);
+    }
+    expect(result.stderr).toMatch(/^\[first 342808 bytes cut\]/);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("does not suggest repeating direct calls after a script failed with pending steps", async () => {
     const port = await bridgePort();
     const { asked, runner } = recording({ send_email: QUEUED });
     const result = await runScript({
-      launcher: fakeLauncher(port, ["send_email"], 3),
+      launcher: fakeLauncher(port, ["add_plan_item_note", "send_email"], 3),
       workspace: "/w",
       runner,
       language: "python",
@@ -1121,8 +1180,8 @@ process.exit(${exit});
     expect(result.approval).toEqual({
       state: "not_asked",
       message:
-        "The script did not finish, so the 1 step it queued were not sent for approval. " +
-        "Nobody was asked and nothing happened; fix the script and run it again.",
+        "The script stopped before it could request approval for 1 queued step. " +
+        "Other calls may have taken effect. Check their results before retrying.",
     });
   });
 
