@@ -80,6 +80,40 @@ describe("extractMagisterApprovalEvent", () => {
     ).toBeUndefined();
   });
 
+  it("emits the one approval a script's queued steps are asked for with", () => {
+    expect(
+      extractMagisterApprovalEventFromToolEvent({
+        phase: "update",
+        name: "run_code",
+        isError: false,
+        partialResult: {
+          content: [{ type: "text", text: JSON.stringify(pendingEnvelope()) }],
+        },
+      }),
+    ).toEqual({
+      approval_id: approvalId,
+      operation_id: operationId,
+      state: "pending",
+    });
+    // What the script printed comes back inside the run's own result, never as an envelope.
+    expect(
+      extractMagisterApprovalEvent({
+        phase: "result",
+        name: "run_code",
+        isError: false,
+        result: { ok: true, exit_code: 0, stdout: JSON.stringify(pendingEnvelope()) },
+      }),
+    ).toBeUndefined();
+    expect(
+      extractMagisterApprovalEvent({
+        phase: "update",
+        name: "run_code_2",
+        isError: false,
+        result: pendingEnvelope(),
+      }),
+    ).toBeUndefined();
+  });
+
   it("rejects model-shaped tools and envelopes without inline presentation", () => {
     expect(
       extractMagisterApprovalEvent({
