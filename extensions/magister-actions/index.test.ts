@@ -949,6 +949,8 @@ describe("typed gateway execution", () => {
     expect(actionTimeoutMs("top_social_posts", 45_000)).toBe(330_000);
     expect(actionTimeoutMs("competitor_paid_search", 45_000)).toBe(330_000);
     expect(actionTimeoutMs("customer_language", 45_000)).toBe(330_000);
+    expect(actionTimeoutMs("search_ad_library", 45_000)).toBe(330_000);
+    expect(actionTimeoutMs("top_competitor_ads", 45_000)).toBe(330_000);
   });
 
   it("rejects a raw legacy result instead of inferring success", async () => {

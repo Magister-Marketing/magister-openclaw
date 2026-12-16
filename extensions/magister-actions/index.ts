@@ -66,6 +66,9 @@ const RESEARCH_ACTIONS = new Set([
   "top_social_posts",
   "competitor_paid_search",
   "customer_language",
+  // A first search of a big advertiser is about ten provider calls.
+  "search_ad_library",
+  "top_competitor_ads",
 ]);
 const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_WORKSPACE_DIR = "/data/.openclaw/workspace";
