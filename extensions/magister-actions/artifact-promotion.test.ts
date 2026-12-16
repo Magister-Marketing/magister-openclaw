@@ -16,6 +16,18 @@ import {
   promoteArtifact,
 } from "./artifact-promotion.js";
 
+/** An active Library for one test; every other test gets the real runtime. */
+const activeLibrary = vi.hoisted(() => ({ runtime: undefined as unknown }));
+vi.mock("./library-integration.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./library-integration.js")>();
+  return {
+    ...actual,
+    hostedLibraryRuntime: (workspace?: string) =>
+      (activeLibrary.runtime as ReturnType<typeof actual.hostedLibraryRuntime>) ??
+      actual.hostedLibraryRuntime(workspace),
+  };
+});
+
 const roots: string[] = [];
 const previousEnforcement = process.env.MAGISTER_LOCAL_MUTATION_ENFORCEMENT;
 const previousGatewayToken = process.env.GATEWAY_TOKEN;
@@ -28,6 +40,7 @@ let diagnostics: DiagnosticEventPayload[] = [];
 let stopDiagnostics: (() => void) | undefined;
 
 afterEach(() => {
+  activeLibrary.runtime = undefined;
   stopDiagnostics?.();
   stopDiagnostics = undefined;
   vi.unstubAllGlobals();
@@ -333,5 +346,62 @@ describe("artifact promotion route", () => {
 
     expect(response.status).toBe(403);
     expect(diagnostics.some((event) => event.type === "http.request.error")).toBe(false);
+  });
+
+  /** A brand whose Library is active, refusing or answering as `promote` says. */
+  function libraryPromotes(promote: () => Promise<unknown>) {
+    const row = fixture();
+    process.env.OPENCLAW_WORKSPACE_DIR = row.workspace;
+    process.env.MAGISTER_AGENT_TOOL_UID = String(process.getuid?.() ?? 501);
+    activeLibrary.runtime = { replayPromotion: async () => undefined, promote };
+    return row;
+  }
+
+  it.each([
+    ["precondition_required: promotion overwrite needs the exact hash read", 409],
+    ["managed_file: a system-owned Library file is at destination_path", 409],
+    ["invalid_path: promote generated files into resources/", 400],
+  ])("tells the agent what the Library refused, and pages nobody: %s", async (message, status) => {
+    // Before: every one of these answered 500 "promotion failed" and was
+    // reported as a host route failure (MAGISTER-MACHINES-X, GATEWAY-CW).
+    const row = libraryPromotes(async () => {
+      throw new Error(message);
+    });
+    const { req, res, response } = fakeExchange(request(row));
+
+    await handleArtifactPromotion(req, res);
+
+    expect(response.status).toBe(status);
+    expect(JSON.parse(response.body)).toEqual({ error: "promotion_rejected", message });
+    expect(diagnostics.some((event) => event.type === "http.request.error")).toBe(false);
+  });
+
+  it("still reports a Library that is unavailable as a failure", async () => {
+    const row = libraryPromotes(async () => {
+      throw new Error("temporarily_unavailable: Library cache missing");
+    });
+    const { req, res, response } = fakeExchange(request(row));
+
+    await handleArtifactPromotion(req, res);
+
+    expect(response.status).toBe(500);
+    expect(diagnostics.some((event) => event.type === "http.request.error")).toBe(true);
+  });
+
+  it("answers already_current when the Library already holds the same bytes", async () => {
+    const row = libraryPromotes(async () => ({ status: "already_current" }));
+    const { req, res, response } = fakeExchange(request(row));
+
+    await handleArtifactPromotion(req, res);
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({
+      status: "already_current",
+      destination_path: "deliverables/report.txt",
+      sha256: row.sha256,
+      byte_size: Buffer.byteLength("bounded artifact"),
+    });
+    // Nothing is left to promote, so staging goes as after a promotion.
+    expect(fs.existsSync(row.staged)).toBe(false);
   });
 });

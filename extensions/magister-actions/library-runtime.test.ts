@@ -385,6 +385,44 @@ describe("hosted Library tool authority", () => {
       restarted.replayPromotion({ ...input, sha256: digest("changed retry") }),
     ).rejects.toThrow("operation_key_reused");
   });
+  it("answers already_current for the same bytes promoted again, committing nothing", async () => {
+    // Before: a promotion onto a Library file with no replace_sha256 failed as
+    // precondition_required even when the bytes were identical (MAGISTER-MACHINES-X).
+    const bytes = Buffer.from("# Weekly report\n");
+    const input = { destination_path: "resources/report.md", sha256: digest(bytes) };
+    await expect(runtime.promote({ ...input, attempt_id: "first" }, bytes)).resolves.toMatchObject({
+      status: "committed",
+    });
+    const upload = vi.spyOn(gateway, "upload");
+
+    await expect(runtime.promote({ ...input, attempt_id: "second" }, bytes)).resolves.toEqual({
+      status: "already_current",
+    });
+    expect(gateway.commits).toHaveLength(1);
+    expect(upload).not.toHaveBeenCalled();
+    // A different file there still needs the hash the agent read.
+    const changed = Buffer.from("# Weekly report, revised\n");
+    await expect(
+      runtime.promote(
+        { destination_path: input.destination_path, sha256: digest(changed), attempt_id: "third" },
+        changed,
+      ),
+    ).rejects.toThrow("precondition_required");
+  });
+  it("replays a prepared promotion's own receipt, not already_current", async () => {
+    const bytes = Buffer.from("# Reviewable report\n");
+    const input = {
+      attempt_id: "attempt-1",
+      destination_path: "resources/r.md",
+      sha256: digest(bytes),
+    };
+    gateway.loseCommitReply = true;
+    await expect(runtime.promote(input, bytes)).rejects.toThrow("connection lost");
+    // The commit landed, so the file is current, but this attempt's receipt is owed.
+    await runtime.admit();
+    await expect(runtime.promote(input, bytes)).resolves.toMatchObject({ status: "committed" });
+    expect(gateway.commits).toHaveLength(1);
+  });
   it("keeps exact Unicode filenames and routes native @ paths through cloud authority", async () => {
     gateway.put("resources/a b.md", "ASCII path");
     gateway.put("resources/a\u00a0b.md", "Unicode path");
