@@ -548,6 +548,44 @@ describe("TTL sweeping", () => {
     expect(fs.existsSync(path.join(root, "acme"))).toBe(false);
   });
 
+  it("frees a full volume: an expired checkout goes even when its lock cannot be written", async () => {
+    // Before: the lock's folder failed with ENOSPC, the sweep skipped the
+    // checkout as busy, and the volume it would have freed stayed full.
+    const { repoDir } = upstreamAndCheckout();
+    fs.writeFileSync(
+      path.join(repoDir, ".git", "magister-checkout.json"),
+      JSON.stringify({
+        last_used_at: new Date(Date.now() - CHECKOUT_TTL_MS - 60_000).toISOString(),
+        repo: "acme/site",
+      }),
+    );
+    const layer = workLayer(repoDir);
+    fs.mkdirSync(path.join(layer.upper, "node_modules"), { recursive: true });
+    fs.writeFileSync(path.join(layer.upper, "node_modules", "index.js"), "installed\n");
+    const mkdir = fs.promises.mkdir;
+    // Full until the layer's installs are gone.
+    const full = vi.spyOn(fs.promises, "mkdir").mockImplementation((async (
+      target: fs.PathLike,
+      options?: fs.MakeDirectoryOptions,
+    ) => {
+      if (String(target) === layer.lock && fs.existsSync(layer.upper)) {
+        throw Object.assign(new Error("ENOSPC: no space left on device, mkdir"), {
+          code: "ENOSPC",
+        });
+      }
+      return mkdir(target, options);
+    }) as typeof fs.promises.mkdir);
+    try {
+      const swept = await sweepExpiredCheckouts();
+
+      expect(swept.removed).toContain(repoDir);
+      expect(fs.existsSync(repoDir)).toBe(false);
+      expect(fs.existsSync(layer.root)).toBe(false);
+    } finally {
+      full.mockRestore();
+    }
+  });
+
   it("keeps a checkout that is still inside its TTL", async () => {
     const { repoDir } = upstreamAndCheckout();
     await checkoutRepository(request());
@@ -3741,17 +3779,15 @@ describe("making room for a new checkout", () => {
 
   /** `statfs` with `free` bytes for a user who is not root, plenty of inodes. */
   function volumeWith(free: () => number) {
-    return vi
-      .spyOn(fs.promises, "statfs")
-      .mockImplementation(
-        async () =>
-          ({
-            files: 64_000,
-            ffree: 60_000,
-            bsize: 4096,
-            bavail: Math.floor(free() / 4096),
-          }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
-      );
+    return vi.spyOn(fs.promises, "statfs").mockImplementation(
+      async () =>
+        ({
+          files: 64_000,
+          ffree: 60_000,
+          bsize: 4096,
+          bavail: Math.floor(free() / 4096),
+        }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+    );
   }
 
   it("removes an idle checkout when the volume is under its byte floor, then checks out", async () => {

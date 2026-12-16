@@ -1966,13 +1966,26 @@ export async function sweepExpiredCheckouts(now = Date.now()): Promise<{ removed
       continue;
     }
     if ((await markerAge(repoDir, now)) > CHECKOUT_TTL_MS) {
+      const remove = async () => {
+        // The layer goes first, while the marker still exists to name it.
+        await workLayerControl(repoDir, "remove-work-layer");
+        await fs.promises.rm(repoDir, { recursive: true, force: true });
+      };
       try {
         // Taken with no wait: a command running in a day-old checkout keeps
         // it alive for one more sweep rather than losing its tree.
-        await withCheckoutLock(repoDir, "host:sweep", async () => {
-          // The layer goes first, while the marker still exists to name it.
+        await withCheckoutLock(repoDir, "host:sweep", remove).catch(async (error: unknown) => {
+          // The lock is a folder and a file, which a volume with no bytes left
+          // for this user refuses, so the one sweep that would free it never
+          // ran (2026-12-16: a brand's full volume stayed full). The supervisor
+          // takes the same lock as root, who keeps ext4's 5%, and removes the
+          // layer, where installs live: the sweep removes it first anyway, and
+          // a command still running there refuses it. Then the lock fits.
+          if ((error as NodeJS.ErrnoException).code !== "ENOSPC") {
+            throw error;
+          }
           await workLayerControl(repoDir, "remove-work-layer");
-          await fs.promises.rm(repoDir, { recursive: true, force: true });
+          await withCheckoutLock(repoDir, "host:sweep", remove);
         });
       } catch {
         // Busy (409) or not removable right now: try again next sweep. The
