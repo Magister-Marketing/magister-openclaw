@@ -1118,6 +1118,22 @@ describe("browser tool act compatibility", () => {
     },
   );
 
+  it("gives slow typing with no timeout the configured action budget", async () => {
+    // One timeout covers the whole text, a key every 75 ms: Playwright's 8 s
+    // stopped it after a few dozen characters, part of the text in the field.
+    configMocks.loadConfig.mockReturnValue({ browser: { actionTimeoutMs: 45_000 } });
+    const request = { kind: "type", ref: "e12", text: "x".repeat(200), slowly: true };
+
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", { action: "act", request });
+
+    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
+      undefined,
+      { ...request, timeoutMs: 45_000 },
+      expect.objectContaining({ profile: undefined }),
+    );
+  });
+
   it("gives a script with no timeout the configured action budget", async () => {
     configMocks.loadConfig.mockReturnValue({ browser: { actionTimeoutMs: 45_000 } });
 

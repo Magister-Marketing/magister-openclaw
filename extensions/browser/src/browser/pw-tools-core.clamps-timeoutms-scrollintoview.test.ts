@@ -143,6 +143,28 @@ describe("pw-tools-core", () => {
     },
   );
 
+  it("says slow typing that stopped partway may have left part of the text", async () => {
+    const click = vi.fn(async () => {});
+    const type = vi.fn(async () => {
+      throw new Error("locator.type: Timeout 8000ms exceeded.");
+    });
+    setPwToolsCoreCurrentRefLocator({ click, type });
+    setPwToolsCoreCurrentPage({ url: vi.fn(() => "https://example.com") });
+
+    const typed = mod.typeViaPlaywright({
+      cdpUrl: "http://127.0.0.1:18792",
+      targetId: "T1",
+      ref: "e12",
+      text: "a long description",
+      slowly: true,
+    });
+
+    await expect(typed).rejects.toThrow(
+      /may now hold part of the text\. Type it again without slowly/,
+    );
+    await expect(typed).rejects.not.toThrow(/not found|not interactable/);
+  });
+
   it("rewrites covered/hidden errors into interactable hints", async () => {
     const click = vi.fn(async () => {
       throw new Error(
