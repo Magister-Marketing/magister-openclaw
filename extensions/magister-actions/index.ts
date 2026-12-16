@@ -86,6 +86,9 @@ const RESEARCH_ACTIONS = new Set([
   "get_ad_breakdown",
   "analyze_ad",
   "find_similar_ads",
+  // A first search of a big advertiser is about ten provider calls.
+  "search_ad_library",
+  "top_competitor_ads",
 ]);
 // The action error contract is closed. This precise Gateway-owned recovery
 // instruction identifies an input download failure before the vision call.
