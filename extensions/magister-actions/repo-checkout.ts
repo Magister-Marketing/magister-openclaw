@@ -181,6 +181,10 @@ const MEDIA_EXTENSIONS = new Set([
  *  checkout. */
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 
+/** How often a download reads the volume's free bytes: one `statfs`, so far
+ *  more often than the size walk. At 3 s a download faster than about 43 MiB/s
+ *  went through the whole 128 MiB floor between two readings. */
+const VOLUME_POLL_INTERVAL_MS = 250;
 /** The size limits in force. Tests shrink them with `setCheckoutLimitsForTests`
  *  rather than writing hundreds of megabytes to disk. */
 const limits = {
@@ -191,6 +195,7 @@ const limits = {
   maxOmitted: MAX_OMITTED_FILES,
   inodeFloor: INODE_FLOOR_DEFAULT,
   byteFloor: VOLUME_BYTE_FLOOR,
+  volumePollMs: VOLUME_POLL_INTERVAL_MS,
 };
 
 /** Tests only: replace some of the size limits; `null` restores them all. */
@@ -203,6 +208,7 @@ export function setCheckoutLimitsForTests(overrides: Partial<typeof limits> | nu
     maxOmitted: MAX_OMITTED_FILES,
     inodeFloor: INODE_FLOOR_DEFAULT,
     byteFloor: VOLUME_BYTE_FLOOR,
+    volumePollMs: VOLUME_POLL_INTERVAL_MS,
     ...overrides,
   });
 }
@@ -1121,14 +1127,22 @@ async function runGit(
   const timer = setTimeout(() => kill("timeout"), timeoutMs);
   const poll = onTick
     ? setInterval(() => {
-        void onTick().then(async (withinBudget) => {
+        void onTick().then((withinBudget) => {
           if (!withinBudget) {
             kill("quota");
-          } else if (await takingLastBytes(freeAtStart)) {
-            kill("volume");
           }
         });
       }, SIZE_POLL_INTERVAL_MS)
+    : null;
+  // The volume on its own timer: a `statfs`, not a walk of the checkout.
+  const floorWatch = onTick
+    ? setInterval(() => {
+        void takingLastBytes(freeAtStart).then((taking) => {
+          if (taking) {
+            kill("volume");
+          }
+        });
+      }, limits.volumePollMs)
     : null;
 
   try {
@@ -1150,6 +1164,14 @@ async function runGit(
         await fs.promises.rm(path.join(cwd, ".git", lock), { force: true });
       }
       await removeRefLocks(path.join(cwd, ".git", "refs"));
+      // And the pack it was receiving: left there, each retry on a volume at
+      // its floor would leave another, and nothing else removes them.
+      const packs = path.join(cwd, ".git", "objects", "pack");
+      for (const name of await fs.promises.readdir(packs).catch(() => [] as string[])) {
+        if (name.startsWith("tmp_")) {
+          await fs.promises.rm(path.join(packs, name), { force: true });
+        }
+      }
     }
     if (abortReason === "timeout") {
       throw new CheckoutError(
@@ -1173,6 +1195,9 @@ async function runGit(
     clearTimeout(timer);
     if (poll) {
       clearInterval(poll);
+    }
+    if (floorWatch) {
+      clearInterval(floorWatch);
     }
   }
 }
@@ -2953,8 +2978,10 @@ async function ensureFreeSpace(
   }
   bytes += newFolders * block;
   const needed = files + newFolders + limits.inodeFloor;
-  // A filesystem that does not count inodes reports none at all.
-  if (stats && stats.files > 0 && stats.ffree < needed) {
+  // A filesystem that does not count inodes reports none at all. A refresh
+  // that creates nothing is never refused (a command stopped at the inode
+  // floor leaves the volume just under it, by design).
+  if (stats && stats.files > 0 && files + newFolders > 0 && stats.ffree < needed) {
     throw new CheckoutError(
       `${repo} needs about ${needed - limits.inodeFloor} new files and folders, and the brand's volume has ${stats.ffree} left.`,
       507,

@@ -3827,6 +3827,63 @@ describe("making room for a new checkout", () => {
     }
   });
 
+  it("stops a refresh's download at the volume's floor, and leaves no partial pack", async () => {
+    // Before: the floor was read with the 3 s size walk, and a refresh's fetch
+    // ran on to the end; on main it was not read at all while git downloaded.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    fs.writeFileSync(path.join(origin, "README.md"), "site\n");
+    git(origin, "add", "README.md");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    expect((await checkoutRepository(request())).status).toBe("checked_out");
+    for (let i = 0; i < 8; i += 1) {
+      fs.writeFileSync(path.join(origin, `asset-${i}.bin`), randomBytes(512 * 1024));
+    }
+    git(origin, "add", ".");
+    git(origin, "commit", "--quiet", "-m", "assets");
+    setCheckoutLimitsForTests({ volumePollMs: 1 });
+    // Room when the fetch starts, under the floor from then on: this download took it.
+    let readings = 0;
+    const statfs = volumeWith(() =>
+      readings++ === 0
+        ? VOLUME_BYTE_FLOOR + 100 * 1024 * 1024
+        : VOLUME_BYTE_FLOOR - 10 * 1024 * 1024,
+    );
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+    const packs = path.join(root, "acme", "site", ".git", "objects", "pack");
+    expect(
+      (fs.existsSync(packs) ? fs.readdirSync(packs) : []).filter((name) => name.startsWith("tmp_")),
+    ).toEqual([]);
+  });
+
+  it("answers a refresh that creates nothing, on a volume already under its inode floor", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    newUpstream();
+    expect((await checkoutRepository(request())).status).toBe("checked_out");
+    const statfs = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+      files: 64_000,
+      ffree: 1_500,
+      bsize: 4096,
+      bavail: (2 * VOLUME_BYTE_FLOOR) / 4096,
+    } as Awaited<ReturnType<typeof fs.promises.statfs>>);
+    try {
+      expect((await checkoutRepository(request())).status).toBe("already_current");
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
   it("stops a download only once it takes the volume's last free bytes, as the sandbox does", async () => {
     const MiB = 1024 * 1024;
     const floor = VOLUME_BYTE_FLOOR;
