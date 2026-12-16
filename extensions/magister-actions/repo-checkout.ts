@@ -2839,6 +2839,15 @@ async function leftOutInRemovedFolders(repoDir: string): Promise<string[]> {
   });
 }
 
+/** A new clone's folder, removed whole on any failure: there, a checkout
+ *  stopped partway leaves nothing behind, so in a partial clone (where the
+ *  checkout downloads the files' contents) it is held to the volume's floor.
+ *  A refresh's checkout writes over the brand's tree and is not. */
+function inStaging(dir: string): boolean {
+  const staging = path.join(repoRoot(), STAGING_DIR_NAME) + path.sep;
+  return path.resolve(dir).startsWith(staging);
+}
+
 async function checkoutCommit(
   dir: string,
   commit: string,
@@ -3121,7 +3130,7 @@ async function materialize(
 
   if (omit.length === 0) {
     await setOmissions(dir, []);
-    await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
+    await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget, inStaging(dir));
     return undefined;
   }
   // Each large file is at least LARGE_FILE_BYTES, once in the tree and once in
@@ -3159,7 +3168,7 @@ async function materialize(
     await abandonDownload(dir, before);
   }
   await setOmissions(dir, omit);
-  await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
+  await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget, inStaging(dir));
   return describeOmissions(reason, omit, request.provider, forSpace);
 }
 

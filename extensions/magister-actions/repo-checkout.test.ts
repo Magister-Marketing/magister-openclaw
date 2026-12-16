@@ -3966,6 +3966,52 @@ describe("making room for a new checkout", () => {
     ).toEqual([]);
   });
 
+  it("stops a new clone whose checkout downloads the files' contents past the floor, and leaves no staging", async () => {
+    // A blob:none ("media") clone downloads nothing; its checkout downloads every
+    // kept file. In the new clone's staging folder that checkout is held to the floor.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    for (let i = 0; i < 6; i += 1) {
+      fs.writeFileSync(path.join(origin, `src-${i}.txt`), randomBytes(256 * 1024).toString("hex"));
+    }
+    fs.writeFileSync(path.join(origin, "hero.mp4"), randomBytes(64 * 1024));
+    git(origin, "add", ".");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    // The small files alone are over the limit, so it clones blob:none and leaves media out.
+    setCheckoutLimitsForTests({
+      largeFileBytes: 1024 * 1024,
+      maxBytes: 2 * 1024 * 1024,
+      volumePollMs: 1,
+    });
+    const staging = path.join(root, ".staging");
+    const lockInStaging = () =>
+      fs.existsSync(staging) &&
+      fs
+        .readdirSync(staging)
+        .some((name) => fs.existsSync(path.join(staging, name, ".git", "index.lock")));
+    const statfs = volumeWith(() =>
+      lockInStaging()
+        ? VOLUME_BYTE_FLOOR - 10 * 1024 * 1024
+        : VOLUME_BYTE_FLOOR + 500 * 1024 * 1024,
+    );
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(fs.existsSync(path.join(root, "acme", "site"))).toBe(false);
+    expect(
+      fs.existsSync(staging) ? fs.readdirSync(staging).filter((n) => n.startsWith("clone-")) : [],
+    ).toEqual([]);
+  });
+
   it("never stops a refresh while it writes the tree, so the checkout is one commit or the other", async () => {
     // Before: the floor watch also ran on `git checkout`, so a refresh that grew
     // existing files could be killed mid-write, leaving files of two commits.
