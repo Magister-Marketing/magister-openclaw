@@ -342,6 +342,8 @@ export function enqueueCommandInLane<T>(
   });
 }
 
+const RESTART_DRAIN_LANE = "plugin:restart-drain";
+
 /**
  * Admit an already bounded plugin operation to the same restart drain as
  * commands. Undefined means the host is draining and the callback never ran.
@@ -354,9 +356,8 @@ export function runWithGatewayDrain<T>(task: () => Promise<T>): Promise<T> | und
   }
   // A queued task is not part of the active set captured at restart. Preserve
   // the caller's concurrency and use one stable lane for all of these tasks.
-  const lane = "plugin:restart-drain";
-  setCommandLaneConcurrency(lane, Number.MAX_SAFE_INTEGER);
-  return enqueueCommandInLane(lane, task);
+  setCommandLaneConcurrency(RESTART_DRAIN_LANE, Number.MAX_SAFE_INTEGER);
+  return enqueueCommandInLane(RESTART_DRAIN_LANE, task);
 }
 
 export function enqueueCommand<T>(
@@ -397,9 +398,16 @@ export function getCommandLaneSnapshots(): CommandLaneSnapshot[] {
   );
 }
 
-export function getTotalQueueSize() {
+export function getTotalQueueSize(options?: { forRestartDeferral?: boolean }) {
   let total = 0;
   for (const s of getQueueState().lanes.values()) {
+    // A planned restart has two stages. Advance to the actual drain so
+    // admission closes even if plugin requests keep arriving. The drain
+    // itself still waits for every active ID. Hot reload has no such drain.
+    if (options?.forRestartDeferral && s.lane === RESTART_DRAIN_LANE) {
+      total += s.queue.length;
+      continue;
+    }
     total += getLaneDepth(s);
   }
   return total;

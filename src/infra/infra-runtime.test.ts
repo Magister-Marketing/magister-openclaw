@@ -5,6 +5,13 @@ import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
 } from "../config/config.js";
+import {
+  getTotalQueueSize,
+  markGatewayDraining,
+  resetCommandQueueStateForTest,
+  runWithGatewayDrain,
+  waitForActiveTasks,
+} from "../process/command-queue.js";
 import { makeNetworkInterfacesSnapshot } from "../test-helpers/network-interfaces.js";
 import {
   __testing,
@@ -457,6 +464,41 @@ describe("infra runtime", () => {
 
   describe("pre-restart deferral check", () => {
     setupRestartSignalSuite();
+
+    it("starts the drain with an active plugin request and refuses overlapping arrivals", async () => {
+      resetCommandQueueStateForTest();
+      let release!: () => void;
+      const active = runWithGatewayDrain(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const handler = vi.fn(() => {
+        markGatewayDraining();
+      });
+      process.on("SIGUSR1", handler);
+      try {
+        setPreRestartDeferralCheck(() => getTotalQueueSize({ forRestartDeferral: true }));
+        scheduleGatewaySigusr1Restart({ delayMs: 0, reason: "SIGUSR1" });
+        await vi.advanceTimersByTimeAsync(550);
+        expect(handler).toHaveBeenCalledOnce();
+        expect(getTotalQueueSize()).toBe(1);
+        expect(await waitForActiveTasks(0)).toEqual({ drained: false });
+        const late = vi.fn(async () => true);
+        expect(runWithGatewayDrain(late)).toBeUndefined();
+        expect(late).not.toHaveBeenCalled();
+        const draining = waitForActiveTasks();
+        release();
+        await active;
+        expect(await draining).toEqual({ drained: true });
+      } finally {
+        release();
+        await active;
+        process.removeListener("SIGUSR1", handler);
+        resetCommandQueueStateForTest();
+      }
+    });
 
     it("emits SIGUSR1 immediately when no deferral check is registered", async () => {
       const emitSpy = vi.spyOn(process, "emit");
