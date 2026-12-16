@@ -62,19 +62,34 @@ export function toAIFriendlyError(error: unknown, selector: string): Error {
     );
   }
 
-  // Magister fork: before the "not found" branch. Playwright logs "waiting for
-  // element to be visible, enabled and stable", and why it is not, only once
-  // the locator resolved, so a timeout with those lines is an element that is
-  // there and cannot be acted on. Told "not found", the agent re-snapshotted
-  // and retried the same element until the RECOVERY REQUIRED guard tripped
-  // (2026-12-16).
-  const reason = whyNotActionable(message);
-  if (reason || (message.includes("locator resolved to") && message.includes("Timeout"))) {
+  // Magister fork: before the "not found" branch, from the latest state
+  // Playwright logged for the element. A timeout on an element it found and
+  // could not act on read as "not found", so the agent re-snapshotted and
+  // retried the same element until the RECOVERY REQUIRED guard tripped
+  // (2026-12-16). One replaced while the page changed is still a stale ref.
+  const state = lastElementState(message);
+  if (state?.kind === "detached") {
+    return new Error(
+      `Element "${selector}" is no longer on the page: it was replaced as the page changed. ` +
+        `Run a new snapshot to get its current ref.`,
+    );
+  }
+  if (state?.kind === "missing_option") {
+    return new Error(
+      `Element "${selector}" has no option matching that value. Run a new snapshot to read its options.`,
+    );
+  }
+  if (
+    state?.kind === "not_actionable" ||
+    (message.includes("Timeout") &&
+      message.includes("locator resolved to") &&
+      callLogLines(message).some((line) => line.startsWith("waiting for element to be visible")))
+  ) {
     return new Error(
       `Element "${selector}" is on the page but not interactable: ` +
-        `${reason ?? "it did not become visible, enabled and stable in time"}. ` +
+        `${state?.kind === "not_actionable" ? state.reason : "it did not become visible, enabled and stable in time"}. ` +
         `Scroll it into view, close whatever covers it (a dialog, banner or overlay), or wait ` +
-        `for the page to settle, then retry; a new snapshot shows the same element.`,
+        `for the page to settle, then retry.`,
     );
   }
 
@@ -91,29 +106,77 @@ export function toAIFriendlyError(error: unknown, selector: string): Error {
   return error instanceof Error ? error : new Error(message);
 }
 
-/** Why Playwright could not act on an element it found, from its call log. */
-function whyNotActionable(message: string): string | undefined {
-  if (
-    message.includes("intercepts pointer events") ||
-    message.includes("not receive pointer events")
-  ) {
+type ElementState =
+  | { kind: "detached" }
+  | { kind: "missing_option" }
+  | { kind: "not_actionable"; reason: string };
+
+/** Playwright's own call-log lines, each without its "- " or "2 ×": not the
+ *  error's first line, which names the call (and can echo the text typed). */
+function callLogLines(message: string): string[] {
+  const at = message.indexOf("Call log:");
+  if (at < 0) {
+    return [];
+  }
+  return message
+    .slice(at + "Call log:".length)
+    .split("\n")
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^(?:\d+\s*×\s*)?(?:-\s*)?/, "")
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+const MISSING_STATES: Record<string, string> = {
+  visible: "it is hidden",
+  enabled: "it is disabled",
+  stable: "it is still moving",
+  editable: "it is read-only",
+};
+
+/** The latest state Playwright logged for the element it waited on, matched
+ *  only as whole status lines (never inside the element's HTML or typed text).
+ *  An error with no call log keeps the older reading of its whole message. */
+function lastElementState(message: string): ElementState | undefined {
+  const lines = callLogLines(message);
+  if (lines.length === 0) {
+    return message.includes("intercepts pointer events") ||
+      message.includes("not receive pointer events")
+      ? { kind: "not_actionable", reason: "another element covers it" }
+      : undefined;
+  }
+  let state: ElementState | undefined;
+  for (const line of lines) {
+    const missing = line.match(/^element is not (visible|enabled|stable|editable)$/)?.[1];
     // `<div class="consent">…</div> intercepts pointer events`: its opening tag.
-    const cover = message.match(/(<[^\n>]{1,160}>)[^\n]* intercepts pointer events/)?.[1];
-    return cover
-      ? `another element covers it, ${cover.slice(0, 120)}`
-      : "another element covers it";
+    const cover = line.match(/^(<[^>]{1,160}>)[^\n]* intercepts pointer events$/)?.[1];
+    if (
+      line.startsWith("element was detached from the DOM") ||
+      line.endsWith("not attached to the DOM")
+    ) {
+      state = { kind: "detached" };
+    } else if (line === "did not find some options") {
+      state = { kind: "missing_option" };
+    } else if (missing) {
+      state = { kind: "not_actionable", reason: MISSING_STATES[missing] };
+    } else if (cover) {
+      state = {
+        kind: "not_actionable",
+        reason: `another element covers it, ${cover.slice(0, 120)}`,
+      };
+    } else if (line === "element does not receive pointer events") {
+      state = { kind: "not_actionable", reason: "another element covers it" };
+    } else if (line === "element is outside of the viewport") {
+      state = { kind: "not_actionable", reason: "it is outside the viewport" };
+    } else if (line === "option being selected is not enabled") {
+      state = { kind: "not_actionable", reason: "the option to select is disabled" };
+    } else if (line.startsWith("element is visible") || line.startsWith("locator resolved to")) {
+      // Ready again, or found again after a re-render: what came before is over.
+      state = undefined;
+    }
   }
-  if (message.includes("not stable")) {
-    return "it is still moving";
-  }
-  if (message.includes("outside of the viewport")) {
-    return "it is outside the viewport";
-  }
-  if (message.includes("not enabled")) {
-    return "it is disabled";
-  }
-  if (message.includes("not visible")) {
-    return "it is hidden";
-  }
-  return undefined;
+  return state;
 }

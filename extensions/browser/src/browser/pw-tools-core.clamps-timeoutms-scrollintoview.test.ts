@@ -143,6 +143,68 @@ describe("pw-tools-core", () => {
     },
   );
 
+  it.each([
+    {
+      name: "an element replaced as the page changed",
+      errorMessage: resolvedThen("element was detached from the DOM, retrying").replace(
+        "    - retrying click action",
+        "  - waiting for locator('aria-ref=e12')",
+      ),
+      expectedMessage: /no longer on the page.*Run a new snapshot/,
+    },
+    {
+      name: "an element hidden again after it was found again",
+      errorMessage: resolvedThen(
+        "element was detached from the DOM, retrying",
+        "locator resolved to <button>Save</button>",
+        "element is not visible",
+      ),
+      expectedMessage: /not interactable: it is hidden/,
+    },
+    {
+      name: "a select with no such option",
+      errorMessage: resolvedThen("did not find some options"),
+      expectedMessage: /has no option matching that value/,
+    },
+  ])("tells the agent about $name", async ({ errorMessage, expectedMessage }) => {
+    const click = vi.fn(async () => {
+      throw new Error(errorMessage);
+    });
+    setPwToolsCoreCurrentRefLocator({ click });
+    setPwToolsCoreCurrentPage({ url: vi.fn(() => "https://example.com") });
+
+    await expect(
+      mod.clickViaPlaywright({ cdpUrl: "http://127.0.0.1:18792", targetId: "T1", ref: "e12" }),
+    ).rejects.toThrow(expectedMessage);
+  });
+
+  it("reads Playwright's status lines, never the text the call carried", async () => {
+    // The first line names the call, and with it what was being typed.
+    const fill = vi.fn(async () => {
+      throw new Error(
+        [
+          'locator.fill: Timeout 8000ms exceeded. fill("the button is not visible, not enabled")',
+          "Call log:",
+          "  - waiting for locator('aria-ref=e12')",
+          '    - locator resolved to <input value="element is not stable">',
+          "    - waiting for element to be visible, enabled and editable",
+          "      - element is not editable",
+        ].join("\n"),
+      );
+    });
+    setPwToolsCoreCurrentRefLocator({ fill });
+    setPwToolsCoreCurrentPage({ url: vi.fn(() => "https://example.com") });
+
+    await expect(
+      mod.typeViaPlaywright({
+        cdpUrl: "http://127.0.0.1:18792",
+        targetId: "T1",
+        ref: "e12",
+        text: "x",
+      }),
+    ).rejects.toThrow(/not interactable: it is read-only\./);
+  });
+
   it("says slow typing that stopped partway may have left part of the text", async () => {
     const click = vi.fn(async () => {});
     const type = vi.fn(async () => {
