@@ -602,7 +602,7 @@ export async function startGatewayServer(
   let getActiveTaskCount = () => 0;
   setPreRestartDeferralCheck(
     () =>
-      getTotalQueueSize() +
+      getTotalQueueSize({ forRestartDeferral: true }) +
       getTotalPendingReplies() +
       getActiveEmbeddedRunCount() +
       getActiveTaskCount(),

@@ -3,7 +3,8 @@ import http from "node:http";
 import { type AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import * as processRuntime from "openclaw/plugin-sdk/process-runtime";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import contract from "./action-contract.json" with { type: "json" };
 import {
   activeGrantCountForTest,
@@ -1831,6 +1832,30 @@ setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${P
       expect(events.filter((event) => event.type === "steps")).toHaveLength(count);
     },
   );
+
+  it("refuses new scripts during a restart but still accepts answers for the in-flight run", async () => {
+    const { post } = await outsideRun(["list_trackers"]);
+    const body = { language: "python", code: "print(1)" };
+    const guard = vi.spyOn(processRuntime, "runWithGatewayDrain");
+    try {
+      const first = await post("/v1/code-run", body);
+      expect(first.status).toBe(200);
+      expect(guard).toHaveBeenCalledTimes(1);
+      guard.mockReturnValue(undefined);
+      const late = await post("/v1/code-run", body);
+      expect(late.status).toBe(503);
+      expect(await late.json()).toMatchObject({
+        code: "not_available",
+        reason: "machine_restarting",
+      });
+      const { events } = await follow(first, post, () => ({ items: [] }));
+      expect(events.map((event) => event.type)).toEqual(["run", "call", "result"]);
+      expect(events.at(-1)?.result).toMatchObject({ ok: true });
+      expect(guard).toHaveBeenCalledTimes(2);
+    } finally {
+      guard.mockRestore();
+    }
+  });
 
   it("runs the script over one open request: each call out as a line, each answer posted back", async () => {
     const { post } = await outsideRun(["list_trackers", "send_email"]);

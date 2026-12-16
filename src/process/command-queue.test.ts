@@ -35,6 +35,7 @@ let resetAllLanes: CommandQueueModule["resetAllLanes"];
 let resetCommandLane: CommandQueueModule["resetCommandLane"];
 let resetCommandQueueStateForTest: CommandQueueModule["resetCommandQueueStateForTest"];
 let setCommandLaneConcurrency: CommandQueueModule["setCommandLaneConcurrency"];
+let runWithGatewayDrain: CommandQueueModule["runWithGatewayDrain"];
 let waitForActiveTasks: CommandQueueModule["waitForActiveTasks"];
 
 function createDeferred(): { promise: Promise<void>; resolve: () => void } {
@@ -76,6 +77,7 @@ describe("command queue", () => {
       resetAllLanes,
       resetCommandLane,
       resetCommandQueueStateForTest,
+      runWithGatewayDrain,
       setCommandLaneConcurrency,
       waitForActiveTasks,
     } = await import("./command-queue.js"));
@@ -196,6 +198,35 @@ describe("command queue", () => {
 
     release();
     await task;
+    expect(getActiveTaskCount()).toBe(0);
+  });
+
+  it("holds concurrent plugin tasks through restart and refuses new starts without running them", async () => {
+    const a = createDeferred();
+    const b = createDeferred();
+    const first = runWithGatewayDrain(() => a.promise);
+    const second = runWithGatewayDrain(() => b.promise);
+    expect(getActiveTaskCount()).toBe(2);
+    markGatewayDraining();
+    const drained = waitForActiveTasks(1_000);
+    const late = vi.fn(async () => true);
+    expect(runWithGatewayDrain(late)).toBeUndefined();
+    expect(late).not.toHaveBeenCalled();
+    a.resolve();
+    await first;
+    expect(await waitForActiveTasks(0)).toEqual({ drained: false });
+    b.resolve();
+    await second;
+    expect(await drained).toEqual({ drained: true });
+    expect(getActiveTaskCount()).toBe(0);
+  });
+
+  it("releases failed plugin tasks without turning their failures into pre-start refusals", async () => {
+    const run = runWithGatewayDrain(async () => {
+      throw new GatewayDrainingError();
+    });
+    expect(run).toBeDefined();
+    await expect(run).rejects.toThrow(GatewayDrainingError);
     expect(getActiveTaskCount()).toBe(0);
   });
 

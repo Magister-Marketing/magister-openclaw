@@ -138,8 +138,8 @@ type ManagedGatewayConfigReloaderParams = Omit<
 };
 
 export function createGatewayReloadHandlers(params: GatewayReloadHandlerParams) {
-  const getActiveCounts = () => {
-    const queueSize = getTotalQueueSize();
+  const getActiveCounts = (options?: { forRestartDeferral: boolean }) => {
+    const queueSize = getTotalQueueSize(options);
     const pendingReplies = getTotalPendingReplies();
     const embeddedRuns = getActiveEmbeddedRunCount();
     const activeTasks = getInspectableActiveTaskRestartBlockers().length;
@@ -402,7 +402,8 @@ export function createGatewayReloadHandlers(params: GatewayReloadHandlerParams) 
       return false;
     }
 
-    const active = getActiveCounts();
+    const getRestartCounts = () => getActiveCounts({ forRestartDeferral: true });
+    const active = getRestartCounts();
 
     if (active.totalActive > 0) {
       // Avoid spinning up duplicate polling loops from repeated config changes.
@@ -423,7 +424,7 @@ export function createGatewayReloadHandlers(params: GatewayReloadHandlerParams) 
       }
 
       deferGatewayRestartUntilIdle({
-        getPendingCount: () => getActiveCounts().totalActive,
+        getPendingCount: () => getRestartCounts().totalActive,
         maxWaitMs: resolveGatewayRestartDeferralTimeoutMs(
           nextConfig.gateway?.reload?.deferralTimeoutMs,
         ),
@@ -433,7 +434,7 @@ export function createGatewayReloadHandlers(params: GatewayReloadHandlerParams) 
             params.logReload.info("all operations and replies completed; restarting gateway now");
           },
           onStillPending: (_pending, elapsedMs) => {
-            const remaining = formatActiveDetails(getActiveCounts());
+            const remaining = formatActiveDetails(getRestartCounts());
             const taskBlockers = formatTaskBlockers();
             params.logReload.warn(
               `restart still deferred after ${elapsedMs}ms with ${remaining.join(", ")} active${
@@ -442,7 +443,7 @@ export function createGatewayReloadHandlers(params: GatewayReloadHandlerParams) 
             );
           },
           onTimeout: (_pending, elapsedMs) => {
-            const remaining = formatActiveDetails(getActiveCounts());
+            const remaining = formatActiveDetails(getRestartCounts());
             const taskBlockers = formatTaskBlockers();
             restartPending = false;
             params.logReload.warn(
