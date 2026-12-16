@@ -65,6 +65,14 @@ export const OMITTED_PATHS_LISTED = 20;
  *  `add -A` take 5 s and 30,000 over 60,000 took 11 s, against a 30 s limit. */
 export const MAX_OMITTED_FILES = 10_000;
 const INODE_FLOOR_DEFAULT = 2_000;
+/** Free bytes a checkout must leave on the volume, counted as what a user who
+ *  is not root may write (`bavail`; ext4 keeps 5% for root, which this process
+ *  cannot use): room for the machine's heartbeats, config writes, transcripts
+ *  and a boot. The same number as the sandbox's `VOLUME_BYTE_FLOOR` in
+ *  `openclaw-image/sandbox_supervisor.py`, which says why it is 128 MiB, and as
+ *  the corpus's reserved headroom. On 2026-12-16 checkouts and installs filled
+ *  a 5 GB volume and every write on the machine failed with ENOSPC after. */
+export const VOLUME_BYTE_FLOOR = 128 * 1024 * 1024;
 /** Never left out, whatever their size: installing dependencies needs them. */
 const NEVER_OMITTED = new Set([
   "package.json",
@@ -177,6 +185,7 @@ const limits = {
   maxTotalBytes: MAX_TOTAL_BYTES,
   maxOmitted: MAX_OMITTED_FILES,
   inodeFloor: INODE_FLOOR_DEFAULT,
+  byteFloor: VOLUME_BYTE_FLOOR,
 };
 
 /** Tests only: replace some of the size limits; `null` restores them all. */
@@ -188,6 +197,7 @@ export function setCheckoutLimitsForTests(overrides: Partial<typeof limits> | nu
     maxTotalBytes: MAX_TOTAL_BYTES,
     maxOmitted: MAX_OMITTED_FILES,
     inodeFloor: INODE_FLOOR_DEFAULT,
+    byteFloor: VOLUME_BYTE_FLOOR,
     ...overrides,
   });
 }
@@ -2498,6 +2508,8 @@ type TreeInventory = {
   missing: Set<string>;
   /** What the files whose contents are on disk take. */
   presentBytes: number;
+  /** Each downloaded file's size, by object id. */
+  sizes: Map<string, number>;
 };
 
 /** Every file of `commit`, and which of them a partial clone did not download.
@@ -2561,7 +2573,7 @@ async function treeInventory(dir: string, commit: string): Promise<TreeInventory
       presentBytes += sizes.get(entry.oid) ?? 0;
     }
   }
-  return { entries, missing, presentBytes };
+  return { entries, missing, presentBytes, sizes };
 }
 
 function extensionOf(file: string): string {
@@ -2860,26 +2872,45 @@ function describeOmissions(
  *  has about 64,000 inodes in all, which bytes alone never grow. */
 export const INODE_FLOOR = INODE_FLOOR_DEFAULT;
 
+const MIB = 1024 * 1024;
+
+/** Bytes a user who is not root may still write, as `statfs` reads them;
+ *  `null` if it does not say. */
+function freeBytes(stats: fs.StatsFs | null): number | null {
+  return stats && Number.isFinite(stats.bavail) && stats.bsize > 0
+    ? stats.bavail * stats.bsize
+    : null;
+}
+
 /** Refuse a checkout whose files and folders would take the volume's last
- *  inodes, instead of failing partway with "No space left on device". */
-async function ensureFreeInodes(
+ *  inodes, or the free bytes it keeps for the machine (`VOLUME_BYTE_FLOOR`),
+ *  instead of failing partway with "No space left on device". */
+async function ensureFreeSpace(
   dir: string,
-  entries: TreeEntry[],
+  tree: TreeInventory,
   omit: TreeEntry[],
   repo: string,
 ): Promise<void> {
+  const stats = await fs.promises.statfs(dir).catch(() => null);
+  const free = freeBytes(stats);
+  const block = stats && stats.bsize > 0 ? stats.bsize : 4096;
   // Only what this checkout will create takes inodes: on a refresh, a file
-  // already in the index and a folder already on disk reuse their own.
+  // already in the index and a folder already on disk reuse their own. Bytes
+  // are counted for the same files: what each takes on disk, a whole block at
+  // least, and one block per folder. A file not downloaded yet counts one
+  // block, so this is the least it needs; the size budget bounds the rest.
   const listed = await runGit(["ls-files", "-z"], { cwd: dir, timeoutMs: GIT_COMMAND_TIMEOUT_MS });
   const indexed = new Set(listed.code === 0 ? listed.stdout.split("\0").filter(Boolean) : []);
   const skipped = new Set(omit.map((entry) => entry.path));
   let files = 0;
+  let bytes = 0;
   const folders = new Set<string>();
-  for (const entry of entries) {
+  for (const entry of tree.entries) {
     if (skipped.has(entry.path) || indexed.has(entry.path)) {
       continue;
     }
     files += 1;
+    bytes += Math.max(1, Math.ceil((tree.sizes.get(entry.oid) ?? block) / block)) * block;
     for (
       let slash = entry.path.indexOf("/");
       slash > 0;
@@ -2894,8 +2925,8 @@ async function ensureFreeInodes(
       newFolders += 1;
     }
   }
+  bytes += newFolders * block;
   const needed = files + newFolders + limits.inodeFloor;
-  const stats = await fs.promises.statfs(dir).catch(() => null);
   // A filesystem that does not count inodes reports none at all.
   if (stats && stats.files > 0 && stats.ffree < needed) {
     throw new CheckoutError(
@@ -2904,6 +2935,21 @@ async function ensureFreeInodes(
       "Finish or abandon other repository work on this brand, or use the integration to read individual files.",
     );
   }
+  if (free !== null && free < bytes + limits.byteFloor) {
+    throw new CheckoutError(
+      `${repo} needs about ${Math.ceil(bytes / MIB)} MiB, and the brand's volume has ${Math.floor(free / MIB)} MiB free, ` +
+        `of which it keeps ${Math.round(limits.byteFloor / MIB)} MiB for the machine itself.`,
+      507,
+      "Finish or abandon other repository work on this brand (unused checkouts are removed after a day), or use the integration to read individual files.",
+    );
+  }
+}
+
+/** Whether the repository volume still has the free bytes it keeps for the
+ *  machine; an unreadable volume reads as yes. */
+async function volumeHasFloor(): Promise<boolean> {
+  const free = freeBytes(await fs.promises.statfs(repoRoot()).catch(() => null));
+  return free === null || free >= limits.byteFloor;
 }
 
 /** Make the working tree `commit`, leaving out what does not fit (see
@@ -2956,7 +3002,7 @@ async function materialize(
         `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
   }
-  await ensureFreeInodes(dir, tree.entries, omit, request.repo);
+  await ensureFreeSpace(dir, tree, omit, request.repo);
 
   if (omit.length === 0) {
     await setOmissions(dir, []);
@@ -3195,12 +3241,19 @@ async function withinCheckoutBudget(dir: string): Promise<boolean> {
   return !stats.exceeded;
 }
 
+/** Whether a new checkout has room: within the repositories' budget, on a
+ *  volume that still has the bytes it keeps for the machine. A clone writes
+ *  up to the checkout size limit into `.git` before its files are counted. */
+async function roomForNewCheckout(): Promise<boolean> {
+  return (await totalBytes()) < limits.maxTotalBytes && (await volumeHasFloor());
+}
+
 async function ensureRoomForNewCheckout(): Promise<void> {
-  if ((await totalBytes()) < limits.maxTotalBytes) {
+  if (await roomForNewCheckout()) {
     return;
   }
   await sweepExpiredCheckouts();
-  if ((await totalBytes()) < limits.maxTotalBytes) {
+  if (await roomForNewCheckout()) {
     return;
   }
   await evictIdleCheckouts();
@@ -3211,6 +3264,13 @@ async function ensureRoomForNewCheckout(): Promise<void> {
       "Finish or abandon the current repository work; unused checkouts are removed automatically after 24 hours.",
     );
   }
+  if (!(await volumeHasFloor())) {
+    throw new CheckoutError(
+      `The brand's volume is almost full: under the ${Math.round(limits.byteFloor / MIB)} MiB it keeps for the machine itself.`,
+      507,
+      "Finish or abandon other repository work on this brand (unused checkouts are removed after a day), or use the integration to read individual files.",
+    );
+  }
 }
 
 /** A checkout nobody has used for this long, with nothing in it that is not
@@ -3219,7 +3279,7 @@ export const EVICT_IDLE_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Make room for a new checkout by removing idle ones, least recently used
- * first, until the budget has room.
+ * first, until the budget has room and the volume its free-byte floor.
  *
  * Without this a machine that had checked out two repositories and installed
  * their dependencies refused every other repository until the 24-hour TTL,
@@ -3242,7 +3302,7 @@ export async function evictIdleCheckouts(now = Date.now()): Promise<{ removed: s
   }
   const removed: string[] = [];
   for (const { repoDir } of idle.toSorted((a, b) => b.age - a.age)) {
-    if ((await totalBytes()) < limits.maxTotalBytes) {
+    if (await roomForNewCheckout()) {
       break;
     }
     try {
