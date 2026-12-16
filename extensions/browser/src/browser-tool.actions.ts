@@ -37,20 +37,36 @@ function normalizePositiveTimeoutMs(value: unknown): number | undefined {
     : undefined;
 }
 
-/** Magister fork: only what can rightly run long, a wait, a script or slow
- *  typing, gets the configured action budget (60 s) when it names no timeout of
- *  its own. Upstream gave it to every interaction too, where it replaced
- *  Playwright's 8 s (act-policy.ts): each click on an element that could not be
- *  acted on then held the turn for a minute, and one 506 s turn spent 241 s on
- *  four of them (2026-12-16). Slow typing is one timeout for the whole text, a
- *  key every 75 ms plus the relay's round trips: 8 s stopped it after a few
- *  dozen characters, leaving the rest out of the field. */
-function takesConfiguredActTimeout(request: BrowserActRequest): boolean {
-  return (
-    request.kind === "wait" ||
-    request.kind === "evaluate" ||
-    (request.kind === "type" && request.slowly === true)
-  );
+function supportsBrowserActTimeout(request: BrowserActRequest): boolean {
+  switch (request.kind) {
+    case "click":
+    case "type":
+    case "hover":
+    case "scrollIntoView":
+    case "drag":
+    case "select":
+    case "fill":
+    case "evaluate":
+    case "wait":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function existingSessionRejectsActTimeout(request: BrowserActRequest): boolean {
+  switch (request.kind) {
+    case "type":
+    case "hover":
+    case "scrollIntoView":
+    case "drag":
+    case "select":
+    case "fill":
+    case "evaluate":
+      return true;
+    default:
+      return false;
+  }
 }
 
 function usesExistingSessionProfile(profileName: string | undefined): boolean {
@@ -68,14 +84,10 @@ function withConfiguredActTimeout(
   if (normalizePositiveTimeoutMs(typedRequest.timeoutMs) !== undefined) {
     return request;
   }
-  if (!takesConfiguredActTimeout(request)) {
+  if (!supportsBrowserActTimeout(request)) {
     return request;
   }
-  // An existing-session (Chrome MCP) profile refuses a timeout on evaluate and type.
-  if (
-    (request.kind === "evaluate" || request.kind === "type") &&
-    usesExistingSessionProfile(profileName)
-  ) {
+  if (existingSessionRejectsActTimeout(request) && usesExistingSessionProfile(profileName)) {
     return request;
   }
 

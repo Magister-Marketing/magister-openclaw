@@ -1097,59 +1097,6 @@ describe("browser tool act compatibility", () => {
     );
   });
 
-  it.each([
-    { kind: "click", ref: "e12" },
-    { kind: "type", ref: "e12", text: "hello" },
-    { kind: "fill", fields: [{ ref: "e12", type: "text", value: "hello" }] },
-    { kind: "hover", ref: "e12" },
-  ])(
-    "leaves an interaction with no timeout to Playwright's own default: $kind",
-    async (request) => {
-      // Magister fork: given the 60 s action budget, every click on an element
-      // that could not be acted on held the turn for a minute (2026-12-16).
-      const tool = createBrowserTool();
-      await tool.execute?.("call-1", { action: "act", request });
-
-      expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
-        undefined,
-        request,
-        expect.objectContaining({ profile: undefined }),
-      );
-    },
-  );
-
-  it("gives slow typing with no timeout the configured action budget", async () => {
-    // One timeout covers the whole text, a key every 75 ms: Playwright's 8 s
-    // stopped it after a few dozen characters, part of the text in the field.
-    configMocks.loadConfig.mockReturnValue({ browser: { actionTimeoutMs: 45_000 } });
-    const request = { kind: "type", ref: "e12", text: "x".repeat(200), slowly: true };
-
-    const tool = createBrowserTool();
-    await tool.execute?.("call-1", { action: "act", request });
-
-    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
-      undefined,
-      { ...request, timeoutMs: 45_000 },
-      expect.objectContaining({ profile: undefined }),
-    );
-  });
-
-  it("gives a script with no timeout the configured action budget", async () => {
-    configMocks.loadConfig.mockReturnValue({ browser: { actionTimeoutMs: 45_000 } });
-
-    const tool = createBrowserTool();
-    await tool.execute?.("call-1", {
-      action: "act",
-      request: { kind: "evaluate", fn: "() => document.title" },
-    });
-
-    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
-      undefined,
-      { kind: "evaluate", fn: "() => document.title", timeoutMs: 45_000 },
-      expect.objectContaining({ profile: undefined }),
-    );
-  });
-
   it("does not inject unsupported action timeout for existing-session type actions", async () => {
     setResolvedBrowserProfiles({
       user: { driver: "existing-session", attachOnly: true, color: "#00AA00" },

@@ -748,21 +748,7 @@ export async function typeViaPlaywright(opts: {
   try {
     if (opts.slowly) {
       await locator.click({ timeout });
-      try {
-        await locator.type(text, { timeout, delay: 75 });
-      } catch (err) {
-        // Magister fork: typing that stops partway leaves part of the text in the
-        // field, and typing again adds to it; fill (slowly off) replaces it.
-        if (formatErrorMessage(err).includes("Timeout")) {
-          throw new Error(
-            `Typing into "${label}" did not finish in ${timeout} ms, so the field may now hold part ` +
-              `of the text. Type it again without slowly, which replaces what is in the field, or ` +
-              `slowly with a longer timeoutMs.`,
-            { cause: err },
-          );
-        }
-        throw err;
-      }
+      await locator.type(text, { timeout, delay: 75 });
     } else {
       await locator.fill(text, { timeout });
     }
