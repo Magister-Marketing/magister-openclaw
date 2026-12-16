@@ -342,6 +342,23 @@ export function enqueueCommandInLane<T>(
   });
 }
 
+/**
+ * Admit an already bounded plugin operation to the same restart drain as
+ * commands. Undefined means the host is draining and the callback never ran.
+ * After admission, always return the task promise (including any rejection).
+ * There must be no await between checking the drain and registering the task.
+ */
+export function runWithGatewayDrain<T>(task: () => Promise<T>): Promise<T> | undefined {
+  if (getQueueState().gatewayDraining) {
+    return undefined;
+  }
+  // A queued task is not part of the active set captured at restart. Preserve
+  // the caller's concurrency and use one stable lane for all of these tasks.
+  const lane = "plugin:restart-drain";
+  setCommandLaneConcurrency(lane, Number.MAX_SAFE_INTEGER);
+  return enqueueCommandInLane(lane, task);
+}
+
 export function enqueueCommand<T>(
   task: () => Promise<T>,
   opts?: CommandQueueEnqueueOptions,

@@ -50,8 +50,10 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import http from "node:http";
+import { finished } from "node:stream/promises";
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import { jsonResult, type OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
+import { runWithGatewayDrain } from "openclaw/plugin-sdk/process-runtime";
 import { Type } from "typebox";
 
 export const RUN_CODE_TOOL_NAME = "run_code";
@@ -1440,52 +1442,69 @@ export function createOutsideRunHandlers(params: {
         message: "This machine cannot run code yet.",
       });
     }
-    const runId = randomUUID();
-    const pending = new Map<string, (answer: unknown) => void>();
-    open.set(runId, pending);
-    const gone = new AbortController();
-    const line = (event: Record<string, unknown>) => res.write(`${JSON.stringify(event)}\n`);
-    res.on("close", () => {
-      // Nobody is left to answer or to read the result: stop the script.
-      gone.abort();
-      for (const resolve of pending.values()) {
-        resolve(CONNECTION_CLOSED);
-      }
-      pending.clear();
-    });
-    res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
-    line({ type: "run", run: runId });
-    try {
-      const result = await runScript({
-        launcher,
-        workspace: params.workspace(),
-        runner: outsideRunner(
-          (event) =>
-            new Promise((resolve) => {
-              if (gone.signal.aborted) {
-                resolve(CONNECTION_CLOSED);
-                return;
-              }
-              const id = randomUUID();
-              pending.set(id, resolve);
-              line({ ...event, id });
-            }),
-          params.actions,
-          Array.isArray(body?.read_tools)
-            ? body.read_tools.filter((name) => typeof name === "string")
-            : [],
-        ),
-        language,
-        code,
-        timeoutSeconds: seconds,
-        signal: gone.signal,
-      });
-      line({ type: "result", result });
-    } finally {
-      open.delete(runId);
-      res.end();
+    if (res.destroyed) {
+      return true;
     }
-    return true;
+    // An outside script has no agent turn to hold the host open. Only its
+    // start enters the drain. Answers for existing runs must keep flowing.
+    const accepted = runWithGatewayDrain(async () => {
+      const runId = randomUUID();
+      const pending = new Map<string, (answer: unknown) => void>();
+      open.set(runId, pending);
+      const gone = new AbortController();
+      const line = (event: Record<string, unknown>) => res.write(`${JSON.stringify(event)}\n`);
+      res.on("close", () => {
+        // Nobody is left to answer or to read the result: stop the script.
+        gone.abort();
+        for (const resolve of pending.values()) {
+          resolve(CONNECTION_CLOSED);
+        }
+        pending.clear();
+      });
+      res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
+      line({ type: "run", run: runId });
+      try {
+        const result = await runScript({
+          launcher,
+          workspace: params.workspace(),
+          runner: outsideRunner(
+            (event) =>
+              new Promise((resolve) => {
+                if (gone.signal.aborted) {
+                  resolve(CONNECTION_CLOSED);
+                  return;
+                }
+                const id = randomUUID();
+                pending.set(id, resolve);
+                line({ ...event, id });
+              }),
+            params.actions,
+            Array.isArray(body?.read_tools)
+              ? body.read_tools.filter((name) => typeof name === "string")
+              : [],
+          ),
+          language,
+          code,
+          timeoutSeconds: seconds,
+          signal: gone.signal,
+        });
+        line({ type: "result", result });
+      } finally {
+        open.delete(runId);
+        // Hold the drain until the final frame is flushed or the peer left.
+        const flushed = finished(res, { cleanup: true }).catch(() => {});
+        res.end();
+        await flushed;
+      }
+      return true;
+    });
+    return (
+      accepted ??
+      reply(res, 503, {
+        code: "not_available",
+        message: "The brand's machine is restarting. Nothing ran. Try again shortly.",
+      })
+    );
   }
 
   async function answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
