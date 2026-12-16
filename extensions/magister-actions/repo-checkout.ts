@@ -73,6 +73,11 @@ const INODE_FLOOR_DEFAULT = 2_000;
  *  the corpus's reserved headroom. On 2026-12-16 checkouts and installs filled
  *  a 5 GB volume and every write on the machine failed with ENOSPC after. */
 export const VOLUME_BYTE_FLOOR = 128 * 1024 * 1024;
+/** Below the floor, a download may still take this much before it is stopped
+ *  (other writes land on the volume meanwhile), and below `VOLUME_BYTE_RESERVE`
+ *  nothing: the sandbox's `BYTE_CHARGE_SLACK` and `VOLUME_BYTE_RESERVE`. */
+export const BYTE_CHARGE_SLACK = 4 * 1024 * 1024;
+export const VOLUME_BYTE_RESERVE = 32 * 1024 * 1024;
 /** Never left out, whatever their size: installing dependencies needs them. */
 const NEVER_OMITTED = new Set([
   "package.json",
@@ -1046,6 +1051,9 @@ async function runGit(
   },
 ): Promise<GitResult> {
   const { cwd, token, provider = "github", timeoutMs, onTick } = options;
+  // What a size-polled git command (every download) may not take: the volume's
+  // last free bytes, by the sandbox's own rule. Read before it starts.
+  const freeAtStart = onTick ? await volumeFreeBytes() : null;
   // An empty HOME plus GIT_CONFIG_NOSYSTEM means git reads no user or system
   // config, so no inherited credential.helper can cache or exfiltrate the
   // token, and no `~/.gitconfig` can rewrite the remote URL.
@@ -1113,9 +1121,11 @@ async function runGit(
   const timer = setTimeout(() => kill("timeout"), timeoutMs);
   const poll = onTick
     ? setInterval(() => {
-        void onTick().then((withinBudget) => {
+        void onTick().then(async (withinBudget) => {
           if (!withinBudget) {
             kill("quota");
+          } else if (await takingLastBytes(freeAtStart)) {
+            kill("volume");
           }
         });
       }, SIZE_POLL_INTERVAL_MS)
@@ -1147,6 +1157,9 @@ async function runGit(
         504,
         "Retry with a smaller repository, or narrow the ref.",
       );
+    }
+    if (abortReason === "volume") {
+      throw volumeFullError();
     }
     if (abortReason === "quota") {
       throw new CheckoutError(
@@ -2948,7 +2961,9 @@ async function ensureFreeSpace(
       "Finish or abandon other repository work on this brand, or use the integration to read individual files.",
     );
   }
-  if (free !== null && free < bytes + limits.byteFloor) {
+  // A refresh that writes nothing is never refused, even on a volume already
+  // under the floor (a command stopped there leaves it so).
+  if (free !== null && bytes > 0 && free < bytes + limits.byteFloor) {
     throw new CheckoutError(
       `${repo} needs about ${Math.ceil(bytes / MIB)} MiB, and the brand's volume has ${Math.floor(free / MIB)} MiB free, ` +
         `of which it keeps ${Math.round(limits.byteFloor / MIB)} MiB for the machine itself.`,
@@ -2961,8 +2976,33 @@ async function ensureFreeSpace(
 /** Whether the repository volume still has the free bytes it keeps for the
  *  machine; an unreadable volume reads as yes. */
 async function volumeHasFloor(): Promise<boolean> {
-  const free = freeBytes(await fs.promises.statfs(repoRoot()).catch(() => null));
+  const free = await volumeFreeBytes();
   return free === null || free >= limits.byteFloor;
+}
+
+async function volumeFreeBytes(): Promise<number | null> {
+  return freeBytes(await fs.promises.statfs(repoRoot()).catch(() => null));
+}
+
+/** Whether a download is taking the volume's last free bytes: under the floor
+ *  and below where it started, past a little slack (none under the reserve).
+ *  The sandbox's rule for a command (`taking_last_bytes`), so a refresh on a
+ *  volume already under the floor is not stopped for what others write. */
+export async function takingLastBytes(freeAtStart: number | null): Promise<boolean> {
+  const free = await volumeFreeBytes();
+  if (free === null || freeAtStart === null || free >= limits.byteFloor) {
+    return false;
+  }
+  const slack = free < VOLUME_BYTE_RESERVE ? 0 : BYTE_CHARGE_SLACK;
+  return free < freeAtStart - slack;
+}
+
+function volumeFullError(): CheckoutError {
+  return new CheckoutError(
+    `The brand's volume is almost full: under the ${Math.round(limits.byteFloor / MIB)} MiB it keeps for the machine itself.`,
+    507,
+    "Finish or abandon other repository work on this brand (unused checkouts are removed after a day), or use the integration to read individual files.",
+  );
 }
 
 /** Make the working tree `commit`, leaving out what does not fit (see
@@ -3042,11 +3082,11 @@ async function materialize(
         return undefined;
       }
     } catch (error) {
-      // Over the size limit (413) or out of time (504): leave them out
-      // instead. Anything else is a real failure.
+      // Over the size limit (413), out of time (504) or at the volume's floor
+      // (507): leave them out instead. Anything else is a real failure.
       if (
         !(error instanceof CheckoutError) ||
-        (error.statusCode !== 413 && error.statusCode !== 504)
+        (error.statusCode !== 413 && error.statusCode !== 504 && error.statusCode !== 507)
       ) {
         throw error;
       }
@@ -3278,11 +3318,7 @@ async function ensureRoomForNewCheckout(): Promise<void> {
     );
   }
   if (!(await volumeHasFloor())) {
-    throw new CheckoutError(
-      `The brand's volume is almost full: under the ${Math.round(limits.byteFloor / MIB)} MiB it keeps for the machine itself.`,
-      507,
-      "Finish or abandon other repository work on this brand (unused checkouts are removed after a day), or use the integration to read individual files.",
-    );
+    throw volumeFullError();
   }
 }
 

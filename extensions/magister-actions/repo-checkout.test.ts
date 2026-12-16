@@ -53,8 +53,10 @@ import {
   reviewUrls,
   scrubToken,
   sweepExpiredCheckouts,
+  takingLastBytes,
   trackRepoCall,
   VOLUME_BYTE_FLOOR,
+  VOLUME_BYTE_RESERVE,
   workLayer,
 } from "./repo-checkout.js";
 
@@ -3805,6 +3807,44 @@ describe("making room for a new checkout", () => {
       expect(receipt.status).toBe("checked_out");
       expect(fs.existsSync(idle)).toBe(false);
       expect(fs.existsSync(recent)).toBe(true);
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("answers a refresh that writes nothing, on a volume already under its byte floor", async () => {
+    // A command stopped at the floor leaves the volume just under it, by
+    // design. Before: every refresh there was refused with 507 for "about 0 MiB".
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    newUpstream();
+    expect((await checkoutRepository(request())).status).toBe("checked_out");
+    const statfs = volumeWith(() => VOLUME_BYTE_FLOOR - 1024 * 1024);
+    try {
+      expect((await checkoutRepository(request())).status).toBe("already_current");
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("stops a download only once it takes the volume's last free bytes, as the sandbox does", async () => {
+    const MiB = 1024 * 1024;
+    const floor = VOLUME_BYTE_FLOOR;
+    let free = 0;
+    const statfs = volumeWith(() => free);
+    try {
+      const cases: Array<[number, number | null, boolean]> = [
+        [floor + MiB, floor + 100 * MiB, false], // still above the floor
+        [floor - MiB, floor - MiB, false], // under it already, taking nothing
+        [floor - 3 * MiB, floor - MiB, false], // within the slack: others write meanwhile
+        [floor - 10 * MiB, floor + 50 * MiB, true], // this download took it under
+        [VOLUME_BYTE_RESERVE - MiB, VOLUME_BYTE_RESERVE, true], // under the reserve: no slack
+        [floor - 10 * MiB, null, false], // no reading at the start: never stopped
+      ];
+      for (const [now, atStart, stopped] of cases) {
+        free = now;
+        expect(await takingLastBytes(atStart), `${now} free, ${atStart} at start`).toBe(stopped);
+      }
     } finally {
       statfs.mockRestore();
     }
