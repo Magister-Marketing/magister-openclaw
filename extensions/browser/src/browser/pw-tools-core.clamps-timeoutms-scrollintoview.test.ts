@@ -81,6 +81,68 @@ describe("pw-tools-core", () => {
       }),
     ).rejects.toThrow(expectedMessage);
   });
+  /** A click timeout as Playwright writes it: the locator resolved, then its checks failed. */
+  const resolvedThen = (...lines: string[]) =>
+    [
+      "locator.click: Timeout 8000ms exceeded.",
+      "Call log:",
+      "  - waiting for locator('aria-ref=e12')",
+      '    - locator resolved to <button type="submit" class="btn">Save</button>',
+      "  - attempting click action",
+      "    2 × waiting for element to be visible, enabled and stable",
+      ...lines.map((line) => `      - ${line}`),
+      "    - retrying click action",
+    ].join("\n");
+
+  it.each([
+    {
+      name: "a covered element",
+      errorMessage: resolvedThen(
+        "element is visible, enabled and stable",
+        "scrolling into view if needed",
+        "done scrolling",
+        '<div class="cookie-consent">…</div> intercepts pointer events',
+      ),
+      expectedMessage: /not interactable: another element covers it, <div class="cookie-consent">/,
+    },
+    {
+      name: "a moving element",
+      errorMessage: resolvedThen("element is not stable"),
+      expectedMessage: /not interactable: it is still moving/,
+    },
+    {
+      name: "an element outside the viewport",
+      errorMessage: resolvedThen("element is outside of the viewport"),
+      expectedMessage: /not interactable: it is outside the viewport/,
+    },
+    {
+      name: "an element that never became actionable",
+      errorMessage: resolvedThen(),
+      expectedMessage: /not interactable: it did not become visible, enabled and stable in time/,
+    },
+  ])(
+    "tells the agent $name was found but could not be clicked",
+    async ({ errorMessage, expectedMessage }) => {
+      // Magister fork. Before: "not found or not visible. Run a new snapshot", so
+      // the agent re-snapshotted, retried the same element and tripped the
+      // RECOVERY REQUIRED guard (2026-12-16).
+      const click = vi.fn(async () => {
+        throw new Error(errorMessage);
+      });
+      setPwToolsCoreCurrentRefLocator({ click });
+      setPwToolsCoreCurrentPage({ url: vi.fn(() => "https://example.com") });
+
+      const clicked = mod.clickViaPlaywright({
+        cdpUrl: "http://127.0.0.1:18792",
+        targetId: "T1",
+        ref: "e12",
+      });
+
+      await expect(clicked).rejects.toThrow(expectedMessage);
+      await expect(clicked).rejects.not.toThrow(/not found|Run a new snapshot/);
+    },
+  );
+
   it("rewrites covered/hidden errors into interactable hints", async () => {
     const click = vi.fn(async () => {
       throw new Error(

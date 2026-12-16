@@ -62,11 +62,25 @@ export function toAIFriendlyError(error: unknown, selector: string): Error {
     );
   }
 
+  // Magister fork: before the "not found" branch. Playwright logs "waiting for
+  // element to be visible, enabled and stable", and why it is not, only once
+  // the locator resolved, so a timeout with those lines is an element that is
+  // there and cannot be acted on. Told "not found", the agent re-snapshotted
+  // and retried the same element until the RECOVERY REQUIRED guard tripped
+  // (2026-12-16).
+  const reason = whyNotActionable(message);
+  if (reason || (message.includes("locator resolved to") && message.includes("Timeout"))) {
+    return new Error(
+      `Element "${selector}" is on the page but not interactable: ` +
+        `${reason ?? "it did not become visible, enabled and stable in time"}. ` +
+        `Scroll it into view, close whatever covers it (a dialog, banner or overlay), or wait ` +
+        `for the page to settle, then retry; a new snapshot shows the same element.`,
+    );
+  }
+
   if (
     (message.includes("Timeout") || message.includes("waiting for")) &&
-    (message.includes("to be visible") ||
-      message.includes("not visible") ||
-      message.includes("waiting for locator("))
+    (message.includes("to be visible") || message.includes("waiting for locator("))
   ) {
     return new Error(
       `Element "${selector}" not found or not visible. ` +
@@ -74,16 +88,32 @@ export function toAIFriendlyError(error: unknown, selector: string): Error {
     );
   }
 
+  return error instanceof Error ? error : new Error(message);
+}
+
+/** Why Playwright could not act on an element it found, from its call log. */
+function whyNotActionable(message: string): string | undefined {
   if (
     message.includes("intercepts pointer events") ||
-    message.includes("not visible") ||
     message.includes("not receive pointer events")
   ) {
-    return new Error(
-      `Element "${selector}" is not interactable (hidden or covered). ` +
-        `Try scrolling it into view, closing overlays, or re-snapshotting.`,
-    );
+    // `<div class="consent">…</div> intercepts pointer events`: its opening tag.
+    const cover = message.match(/(<[^\n>]{1,160}>)[^\n]* intercepts pointer events/)?.[1];
+    return cover
+      ? `another element covers it, ${cover.slice(0, 120)}`
+      : "another element covers it";
   }
-
-  return error instanceof Error ? error : new Error(message);
+  if (message.includes("not stable")) {
+    return "it is still moving";
+  }
+  if (message.includes("outside of the viewport")) {
+    return "it is outside the viewport";
+  }
+  if (message.includes("not enabled")) {
+    return "it is disabled";
+  }
+  if (message.includes("not visible")) {
+    return "it is hidden";
+  }
+  return undefined;
 }
