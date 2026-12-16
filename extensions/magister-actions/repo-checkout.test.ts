@@ -3361,6 +3361,79 @@ describe("a repository larger than the checkout limits", () => {
     expect(notDownloaded(receipt.path)).toBe(0);
   });
 
+  it("leaves the large files out for now when the volume reaches its floor, and fetches them once there is room", async () => {
+    // Before: a 507 during the attempt was recorded as "over the size limit",
+    // kept as the checkout's mode, and no later refresh tried them again.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB, volumePollMs: 1 });
+    filteredOrigin({ "README.md": "hi\n", "public/hero.png": randomBytes(32 * KiB) });
+    const root = process.env.MAGISTER_REPO_ROOT as string;
+    const room = VOLUME_BYTE_FLOOR + 500 * 1024 * 1024;
+    const full = VOLUME_BYTE_FLOOR - 10 * 1024 * 1024;
+    // Room until the checkout has counted its files; then the large files'
+    // download starts with room and takes the volume under its floor.
+    let counted = false;
+    let afterCounting = 0;
+    const statfs = vi.spyOn(fs.promises, "statfs").mockImplementation(async (target) => {
+      let free = room;
+      if (String(target) !== root) {
+        counted = true;
+      } else if (counted) {
+        free = afterCounting++ === 0 ? room : full;
+      }
+      return {
+        files: 64_000,
+        ffree: 60_000,
+        bsize: 4096,
+        bavail: Math.floor(free / 4096),
+      } as Awaited<ReturnType<typeof fs.promises.statfs>>;
+    });
+    let receipt: Awaited<ReturnType<typeof checkoutRepository>>;
+    try {
+      receipt = await checkoutRepository(request());
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(receipt.status).toBe("checked_out");
+    expect(receipt.omitted?.note).toContain("almost full");
+    expect(present(receipt.path, "public/hero.png")).toBe(false);
+    expect(readMarkerFile(receipt.path).omitted).toBeUndefined();
+
+    // With room again, the next refresh tries them, and they fit.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB });
+    const refreshed = await checkoutRepository(request());
+    expect(refreshed.omitted).toBeUndefined();
+    expect(fs.statSync(path.join(refreshed.path, "public/hero.png")).size).toBe(32 * KiB);
+  });
+
+  it("stops a clone that took the volume under its floor between two readings", async () => {
+    // Before: a download that finished before the next reading was never checked.
+    setCheckoutLimitsForTests({ volumePollMs: 60_000 });
+    filteredOrigin({ "README.md": "hi\n", "src/a.ts": randomBytes(8 * KiB) });
+    let readings = 0;
+    const statfs = vi.spyOn(fs.promises, "statfs").mockImplementation(
+      async () =>
+        ({
+          files: 64_000,
+          ffree: 60_000,
+          bsize: 4096,
+          // The room check and the clone's start: room. As it ends: under the floor.
+          bavail: Math.floor(
+            (readings++ < 2
+              ? VOLUME_BYTE_FLOOR + 50 * 1024 * 1024
+              : VOLUME_BYTE_FLOOR - 10 * 1024 * 1024) / 4096,
+          ),
+        }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+    );
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
   it("leaves the large files out when they do not fit, keeps the lockfile, and says which", async () => {
     // Before: every checkout of this repository was refused as too large.
     setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });

@@ -1150,7 +1150,9 @@ async function runGit(
       child.on("error", reject);
       child.on("close", (value) => resolve(value ?? -1));
     });
-    if (abortReason && cwd) {
+    // Out of space mid-write is the volume's floor too, whatever git was doing.
+    const outOfSpace = code !== 0 && /No space left on device/i.test(stderr);
+    if ((abortReason || outOfSpace) && cwd) {
       // A git command killed mid-write leaves its locks (the index, a
       // shallow fetch's, HEAD's, the config's), which would refuse every
       // later command in this checkout.
@@ -1180,7 +1182,7 @@ async function runGit(
         "Retry with a smaller repository, or narrow the ref.",
       );
     }
-    if (abortReason === "volume") {
+    if (abortReason === "volume" || outOfSpace) {
       throw volumeFullError();
     }
     if (abortReason === "quota") {
@@ -1189,6 +1191,18 @@ async function runGit(
         413,
         "This repository is too large for a brokered checkout. Read the files you need one at a time through the integration API instead.",
       );
+    }
+    // A download can finish between two readings: one more as it ends, as the
+    // sandbox reads once more when a command exits. Only a download (a clone
+    // or fetch, whose staging or pack is what this stops): a checkout writing
+    // the tree is not undone after the fact.
+    if (
+      code === 0 &&
+      onTick &&
+      (args[0] === "clone" || args[0] === "fetch") &&
+      (await takingLastBytes(freeAtStart))
+    ) {
+      throw volumeFullError();
     }
     return { code, stdout, stderr: token ? scrubToken(stderr, token) : stderr };
   } finally {
@@ -2896,26 +2910,44 @@ function largestFolders(entries: TreeEntry[]): string {
     .join(", ");
 }
 
+/** The omission mode a checkout keeps for its next refresh: none for one made
+ *  for space, so that refresh tries the large files again. */
+function savedOmission(omitted: OmittedFiles | undefined): OmittedFiles["reason"] | undefined {
+  return omitted && !leftOutForSpace.has(omitted) ? omitted.reason : undefined;
+}
+
+/** Omissions made because the volume was at its floor, not for the size
+ *  limit: never saved as the checkout's mode, so a later refresh tries the
+ *  large files again once there is room. */
+const leftOutForSpace = new WeakSet<OmittedFiles>();
+
 function describeOmissions(
   reason: OmittedFiles["reason"],
   omit: TreeEntry[],
   provider: RepoProvider,
+  forSpace = false,
 ): OmittedFiles {
   const files = `file${omit.length === 1 ? "" : "s"}`;
   const what =
     reason === "large_files"
       ? `${omit.length} ${files} over ${limits.largeFileBytes / (1024 * 1024)} MiB`
       : `${omit.length} image, video, audio, font, archive and large ${files}`;
-  return {
+  const why = forSpace
+    ? `because the brand's volume is almost full (a later refresh tries them again once there is room)`
+    : `so the checkout fits its ${limits.maxBytes / (1024 * 1024)} MiB limit`;
+  const described: OmittedFiles = {
     reason,
     count: omit.length,
     paths: omit.slice(0, OMITTED_PATHS_LISTED).map((entry) => entry.path),
     note:
-      `${what} were left out of the working tree so the checkout fits its ` +
-      `${limits.maxBytes / (1024 * 1024)} MiB limit. They are still in the repository, and ` +
+      `${what} were left out of the working tree ${why}. They are still in the repository, and ` +
       `every commit made here keeps them unchanged; they cannot be changed from this checkout. Read one through the ` +
       `${REPO_PROVIDERS[provider].label} integration if you need it; a build that needs them can fail.`,
   };
+  if (forSpace) {
+    leftOutForSpace.add(described);
+  }
+  return described;
 }
 
 /** Inodes a checkout must leave free on the volume: the sandbox refuses
@@ -3093,6 +3125,7 @@ async function materialize(
   // `.git`, so past this they cannot fit and are not worth downloading.
   const mightFit =
     tree.presentBytes + gitBytes + 2 * omit.length * limits.largeFileBytes <= limits.maxBytes;
+  let forSpace = false;
   if (mode === "auto" && reason === "large_files" && mightFit) {
     const before = await packFiles(dir);
     try {
@@ -3117,12 +3150,13 @@ async function materialize(
       ) {
         throw error;
       }
+      forSpace = error.statusCode === 507;
     }
     await abandonDownload(dir, before);
   }
   await setOmissions(dir, omit);
   await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
-  return describeOmissions(reason, omit, request.provider);
+  return describeOmissions(reason, omit, request.provider, forSpace);
 }
 
 function describeRef(ref: { ref: string; isSha: boolean } | null): string {
@@ -3296,8 +3330,8 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
     repoDir,
     full,
     status === "already_current"
-      ? { ...held, omitted: omitted?.reason }
-      : { base_sha: head, prepared: [], ...held, omitted: omitted?.reason },
+      ? { ...held, omitted: savedOmission(omitted) }
+      : { base_sha: head, prepared: [], ...held, omitted: savedOmission(omitted) },
   );
   return {
     status,
