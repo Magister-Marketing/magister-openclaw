@@ -2129,6 +2129,33 @@ describe("the CI guard at push time", () => {
     expect(remoteTip(origin, "magister/readme")).toBe(receipt.commit_sha);
   });
 
+  it("pushes finished work on a volume under its floor: the push's fetch is not held to it", async () => {
+    // Before: the fetch a push makes was stopped with 507 "almost full", and the
+    // only ways out were discarding the work or waiting a day for the sweep.
+    const { origin, repoDir } = checkoutOf({});
+    write(repoDir, "README.md", "edited\n");
+    const receipt = await prepareRepoCommit(prepare());
+    let readings = 0;
+    const statfs = vi.spyOn(fs.promises, "statfs").mockImplementation(
+      async () =>
+        ({
+          files: 64_000,
+          ffree: 60_000,
+          bsize: 4096,
+          bavail: Math.floor(
+            (readings++ === 0 ? VOLUME_BYTE_FLOOR + 50 * 1024 * 1024 : 16 * 1024 * 1024) / 4096,
+          ),
+        }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+    );
+    try {
+      const pushed = await pushRepoBranch(push({ commit_sha: receipt.commit_sha }));
+      expect(pushed.status).toBe("pushed");
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(remoteTip(origin, "magister/readme")).toBe(receipt.commit_sha);
+  });
+
   it("refuses a GitLab project's own pipeline file when the Gateway names it", async () => {
     const { origin, repoDir } = checkoutOf({ provider: "gitlab" });
     write(repoDir, "deploy/Pipeline.yml", "stages: []\n");
@@ -3937,6 +3964,36 @@ describe("making room for a new checkout", () => {
     expect(
       (fs.existsSync(packs) ? fs.readdirSync(packs) : []).filter((name) => name.startsWith("tmp_")),
     ).toEqual([]);
+  });
+
+  it("never stops a refresh while it writes the tree, so the checkout is one commit or the other", async () => {
+    // Before: the floor watch also ran on `git checkout`, so a refresh that grew
+    // existing files could be killed mid-write, leaving files of two commits.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    fs.writeFileSync(path.join(origin, "bundle.js"), "small\n");
+    git(origin, "add", "bundle.js");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    const first = await checkoutRepository(request());
+    fs.writeFileSync(path.join(origin, "bundle.js"), randomBytes(4 * 1024 * 1024).toString("hex"));
+    git(origin, "commit", "--quiet", "-am", "regenerated bundle");
+    setCheckoutLimitsForTests({ volumePollMs: 1, maxBytes: 64 * 1024 * 1024 });
+    // The volume falls under its floor while the tree is being written.
+    const lock = path.join(first.path, ".git", "index.lock");
+    const statfs = volumeWith(() =>
+      fs.existsSync(lock)
+        ? VOLUME_BYTE_FLOOR - 10 * 1024 * 1024
+        : VOLUME_BYTE_FLOOR + 500 * 1024 * 1024,
+    );
+    try {
+      expect((await checkoutRepository(request())).status).toBe("refreshed");
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(git(first.path, "status", "--porcelain")).toBe("");
   });
 
   it("answers a refresh that creates nothing, on a volume already under its inode floor", async () => {

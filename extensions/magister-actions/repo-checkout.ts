@@ -1054,12 +1054,19 @@ async function runGit(
     provider?: RepoProvider;
     timeoutMs: number;
     onTick?: () => Promise<boolean>;
+    /** Hold this command to the volume's floor (default: a size-polled clone
+     *  or fetch). Never a checkout writing the tree, which stopped partway
+     *  leaves files of two commits; never a push's fetch, which is how
+     *  finished work leaves the machine. */
+    floor?: boolean;
   },
 ): Promise<GitResult> {
   const { cwd, token, provider = "github", timeoutMs, onTick } = options;
-  // What a size-polled git command (every download) may not take: the volume's
-  // last free bytes, by the sandbox's own rule. Read before it starts.
-  const freeAtStart = onTick ? await volumeFreeBytes() : null;
+  // What a download may not take: the volume's last free bytes, by the
+  // sandbox's own rule. Read before it starts.
+  const holdsFloor =
+    Boolean(onTick) && (options.floor ?? (args[0] === "clone" || args[0] === "fetch"));
+  const freeAtStart = holdsFloor ? await volumeFreeBytes() : null;
   // An empty HOME plus GIT_CONFIG_NOSYSTEM means git reads no user or system
   // config, so no inherited credential.helper can cache or exfiltrate the
   // token, and no `~/.gitconfig` can rewrite the remote URL.
@@ -1135,7 +1142,7 @@ async function runGit(
       }, SIZE_POLL_INTERVAL_MS)
     : null;
   // The volume on its own timer: a `statfs`, not a walk of the checkout.
-  const floorWatch = onTick
+  const floorWatch = holdsFloor
     ? setInterval(() => {
         void takingLastBytes(freeAtStart).then((taking) => {
           if (taking) {
@@ -1193,15 +1200,8 @@ async function runGit(
       );
     }
     // A download can finish between two readings: one more as it ends, as the
-    // sandbox reads once more when a command exits. Only a download (a clone
-    // or fetch, whose staging or pack is what this stops): a checkout writing
-    // the tree is not undone after the fact.
-    if (
-      code === 0 &&
-      onTick &&
-      (args[0] === "clone" || args[0] === "fetch") &&
-      (await takingLastBytes(freeAtStart))
-    ) {
+    // sandbox reads once more when a command exits.
+    if (code === 0 && holdsFloor && (await takingLastBytes(freeAtStart))) {
       throw volumeFullError();
     }
     return { code, stdout, stderr: token ? scrubToken(stderr, token) : stderr };
@@ -2846,6 +2846,8 @@ async function checkoutCommit(
   ref: { ref: string; isSha: boolean } | null,
   timeoutMs: number,
   budget: () => Promise<boolean>,
+  /** Only for the large files' attempt, which is undone when it stops. */
+  floor = false,
 ): Promise<void> {
   // With the credential: in a partial clone this is what downloads the
   // contents of every file it writes.
@@ -2857,6 +2859,7 @@ async function checkoutCommit(
       provider: request.provider,
       timeoutMs,
       onTick: budget,
+      floor,
     });
   } catch (error) {
     // A checkout stopped by the size poll or the deadline leaves its index
@@ -3137,6 +3140,7 @@ async function materialize(
         ref,
         Math.min(LARGE_FILES_ATTEMPT_MS, remaining(deadline)),
         budget,
+        true,
       );
       if (await budget()) {
         return undefined;
@@ -4072,6 +4076,7 @@ async function pushedPaths(
       provider: request.provider,
       timeoutMs: CLONE_TIMEOUT_MS,
       onTick: () => withinCheckoutBudget(repoDir),
+      floor: false,
     },
   );
   if (fetched.code !== 0) {
