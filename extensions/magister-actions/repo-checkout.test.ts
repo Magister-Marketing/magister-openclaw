@@ -3461,6 +3461,43 @@ describe("a repository larger than the checkout limits", () => {
     }
   });
 
+  it("undoes a refresh's large-files attempt stopped at the floor, leaving the tree at one commit", async () => {
+    // The attempt writes over the brand's tree with the floor on; stopped, it is
+    // undone and the commit checked out again without the large files.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB });
+    const { seed, origin } = filteredOrigin({ "README.md": "hi\n" });
+    const first = await checkoutRepository(request());
+    writeFiles(seed, { "README.md": "two\n", "public/hero.png": randomBytes(256 * KiB) });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "hero");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB, volumePollMs: 1 });
+    const lock = path.join(first.path, ".git", "index.lock");
+    const room = VOLUME_BYTE_FLOOR + 500 * 1024 * 1024;
+    const full = VOLUME_BYTE_FLOOR - 10 * 1024 * 1024;
+    const statfs = vi
+      .spyOn(fs.promises, "statfs")
+      .mockImplementation(
+        async () =>
+          ({
+            files: 64_000,
+            ffree: 60_000,
+            bsize: 4096,
+            bavail: Math.floor((fs.existsSync(lock) ? full : room) / 4096),
+          }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+      );
+    let refreshed: Awaited<ReturnType<typeof checkoutRepository>>;
+    try {
+      refreshed = await checkoutRepository(request());
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(refreshed.status).toBe("refreshed");
+    expect(refreshed.omitted?.note).toContain("almost full");
+    expect(fs.readFileSync(path.join(first.path, "README.md"), "utf8")).toBe("two\n");
+    expect(git(first.path, "status", "--porcelain")).toBe("");
+  });
+
   it("leaves the large files out when they do not fit, keeps the lockfile, and says which", async () => {
     // Before: every checkout of this repository was refused as too large.
     setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });

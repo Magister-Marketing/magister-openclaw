@@ -1055,9 +1055,10 @@ async function runGit(
     timeoutMs: number;
     onTick?: () => Promise<boolean>;
     /** Hold this command to the volume's floor (default: a size-polled clone
-     *  or fetch). Never a checkout writing the tree, which stopped partway
-     *  leaves files of two commits; never a push's fetch, which is how
-     *  finished work leaves the machine. */
+     *  or fetch). A checkout only when stopping it partway is undone: in a new
+     *  clone's staging folder, or the large files' attempt. Never a refresh's
+     *  final checkout, which stopped partway would leave files of two commits;
+     *  never a push's fetch, which is how finished work leaves the machine. */
     floor?: boolean;
   },
 ): Promise<GitResult> {
@@ -2855,7 +2856,8 @@ async function checkoutCommit(
   ref: { ref: string; isSha: boolean } | null,
   timeoutMs: number,
   budget: () => Promise<boolean>,
-  /** Only for the large files' attempt, which is undone when it stops. */
+  /** Where a stop is undone: a new clone's staging folder (`inStaging`) and
+   *  the large files' attempt. Never a refresh's final checkout. */
   floor = false,
 ): Promise<void> {
   // With the credential: in a partial clone this is what downloads the
