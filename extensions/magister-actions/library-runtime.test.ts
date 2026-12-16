@@ -407,7 +407,7 @@ describe("hosted Library tool authority", () => {
         { destination_path: input.destination_path, sha256: digest(changed), attempt_id: "third" },
         changed,
       ),
-    ).rejects.toThrow("precondition_required");
+    ).rejects.toThrow(/precondition_required: .*pass replace_sha256/);
   });
   it("replays a prepared promotion's own receipt, not already_current", async () => {
     const bytes = Buffer.from("# Reviewable report\n");

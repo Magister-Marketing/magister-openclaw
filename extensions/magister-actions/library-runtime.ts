@@ -1322,7 +1322,12 @@ export class LibraryRuntime {
         if (current?.ownership === "managed")
           throw new Error("managed_file: a system-owned Library file is at destination_path");
         if (current && (!input.replace_sha256 || current.sha256 !== input.replace_sha256))
-          throw new Error("precondition_required: promotion overwrite needs the exact hash read");
+          // Named, so the agent can act on it; the hash it needs is the one it read,
+          // never handed over here, which would let it replace a file unread.
+          throw new Error(
+            "precondition_required: a file is already at destination_path; to replace it, " +
+              "pass replace_sha256: the sha256 of that file as you last read it",
+          );
         const operationId = `upload:${digest(`${input.attempt_id}\0${input.destination_path}\0${input.sha256}`)}`;
         const contentType = promotionContentType(input.destination_path);
         const upload = await this.bridge.request<{

@@ -358,7 +358,10 @@ describe("artifact promotion route", () => {
   }
 
   it.each([
-    ["precondition_required: promotion overwrite needs the exact hash read", 409],
+    [
+      "precondition_required: a file is already at destination_path; to replace it, pass replace_sha256: the sha256 of that file as you last read it",
+      409,
+    ],
     ["managed_file: a system-owned Library file is at destination_path", 409],
     ["invalid_path: promote generated files into resources/", 400],
   ])("tells the agent what the Library refused, and pages nobody: %s", async (message, status) => {
