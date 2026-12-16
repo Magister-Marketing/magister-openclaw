@@ -1844,7 +1844,10 @@ setInterval(() => { if (existsSync(${JSON.stringify(started)})) process.exit(${P
       guard.mockReturnValue(undefined);
       const late = await post("/v1/code-run", body);
       expect(late.status).toBe(503);
-      expect(await late.json()).toMatchObject({ code: "not_available" });
+      expect(await late.json()).toMatchObject({
+        code: "not_available",
+        reason: "machine_restarting",
+      });
       const { events } = await follow(first, post, () => ({ items: [] }));
       expect(events.map((event) => event.type)).toEqual(["run", "call", "result"]);
       expect(events.at(-1)?.result).toMatchObject({ ok: true });

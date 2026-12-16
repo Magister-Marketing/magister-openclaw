@@ -1502,6 +1502,7 @@ export function createOutsideRunHandlers(params: {
       accepted ??
       reply(res, 503, {
         code: "not_available",
+        reason: "machine_restarting",
         message: "The brand's machine is restarting. Nothing ran. Try again shortly.",
       })
     );
