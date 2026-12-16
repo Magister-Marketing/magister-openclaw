@@ -1872,6 +1872,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -1985,6 +1986,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -2178,6 +2180,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -2465,6 +2468,7 @@
                   "page",
                   "platform",
                   "campaign",
+                  "ad",
                   "stage",
                   "engine",
                   "brand",
@@ -4282,12 +4286,18 @@
       "action": "find_similar_ads",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Find ad examples like this brand (its brand profile), like one example, or like a public picture or page (those two draw credits at cost).",
+      "description": "Find similar ads from a brand or example (free), or match a Library asset, competitor ad, public photo or page (metered).",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "asset_id": {
+            "description": "Match an image in this brand's Library (metered). Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
           "example_id": {
             "description": "Ads like this library example.",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -4330,6 +4340,11 @@
           "kind": {
             "description": "Only this kind; default ads when matching a brand or page.",
             "enum": ["ad", "email", "landing_page", "popup", "other"],
+            "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board. Metered.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
           },
           "limit": {
@@ -4432,10 +4447,39 @@
       "action": "analyze_ad",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Break an ad down (hook, angle, offer, layout, hierarchy, CTA, what to borrow) and judge its landing page's message match. Draws credits at model cost.",
+      "description": "Inspect an ad or photo and its landing page, or compare 2-4 pictures together with compare_to for visible differences, edits and a test plan. Draws credits at model cost.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
+        "$defs": {
+          "ComparisonPicture": {
+            "additionalProperties": false,
+            "description": "One picture, identified by exactly one field.",
+            "properties": {
+              "asset_id": {
+                "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "example_id": {
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              "image_url": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "library_ad_id": {
+                "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
           "ad_url": {
@@ -4444,17 +4488,27 @@
             "type": "string"
           },
           "asset_id": {
-            "description": "An uploaded or Library asset id.",
-            "maxLength": 300,
+            "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
+          },
+          "compare_to": {
+            "description": "Compare the main picture (A) with B to D in order, one source per picture. Omit landing_url.",
+            "items": {
+              "$ref": "#/$defs/ComparisonPicture"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
           },
           "example_id": {
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "type": "string"
           },
           "focus": {
-            "description": "What to look at especially.",
-            "maxLength": 300,
+            "description": "Specific visual checks. Keep this concise and use objective for the business outcome.",
+            "maxLength": 1000,
             "type": "string"
           },
           "image_url": {
@@ -4465,6 +4519,16 @@
           "landing_url": {
             "description": "The page the ad sends people to, to judge message match.",
             "maxLength": 2000,
+            "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "objective": {
+            "description": "Use purchases for paid ads or store_purchases for a storefront photo test per visitor. Omit when unspecified.",
+            "enum": ["purchases", "store_purchases", "leads", "traffic"],
             "type": "string"
           }
         },
@@ -4480,7 +4544,7 @@
       "action": "create_ad_from_reference",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request exact approval to make 1-4 on-brand ad images modelled on a reference's structure (never its brand, product, people or text), saved to the Library. Each image draws credits at cost.",
+      "description": "Create 1-4 ads or product photos using the brand's product and/or a reference layout. Billed per generated visual. Short headline tests can share one. Check shared_visual on each asset. A separate layout analysis can use credits even if generation fails. For a transparent product PNG on flat colors, background_color keeps the cutout without an image model. Can run immediately. When asked to wait for review or approval, set wait_for_approval=true. Can vary one feature per test. Saves to the Library.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -4493,8 +4557,9 @@
             "type": "string"
           },
           "asset_id": {
-            "description": "An uploaded or Library asset id.",
-            "maxLength": 300,
+            "description": "Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           },
           "brief": {
@@ -4504,13 +4569,24 @@
           },
           "count": {
             "default": 2,
-            "description": "How many variations (each is one image, billed).",
+            "description": "Number of saved variants. Short supported headlines can share one generated visual.",
             "maximum": 4,
             "minimum": 1,
             "type": "integer"
           },
+          "creative_kind": {
+            "default": "ad",
+            "description": "product_photo requires a product and adds no overlays.",
+            "enum": ["ad", "product_photo"],
+            "type": "string"
+          },
           "example_id": {
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "headline_color": {
+            "description": "Use the requested dark or light lettering for a headline test. Omit for automatic contrast.",
+            "enum": ["dark", "light"],
             "type": "string"
           },
           "idempotency_key": {
@@ -4524,6 +4600,38 @@
             "description": "A public picture of the reference ad.",
             "maxLength": 2000,
             "type": "string"
+          },
+          "library_ad_id": {
+            "description": "A competitor ad's library_ad_id from search_ad_library or get_board.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "product_asset_id": {
+            "description": "This brand's own product picture to preserve. A separate layout is optional. Copy the full assets[].id from list_assets, including uploaded: or library: if present. Never pass a URL or a file_id.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "test_values": {
+            "description": "One distinct value per image, A to D, with test_variable.",
+            "items": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "type": "array"
+          },
+          "test_variable": {
+            "description": "The one intended difference. For exact solid colors without an image model, preserve the cutout at original size and pad to fit. For background_color use product_photo, a transparent PNG product_asset_id and two to four distinct #RRGGBB colors in test_values. Omit brief and layout inputs.",
+            "enum": ["headline", "background", "background_color", "framing", "lighting"],
+            "type": "string"
+          },
+          "wait_for_approval": {
+            "default": false,
+            "description": "Set true when asked to wait, show a proposal or get approval before making images. Requires a person's approval even if media normally runs automatically.",
+            "type": "boolean"
           }
         },
         "required": ["idempotency_key"],
@@ -5494,6 +5602,123 @@
       "tool_name": "magister_get_ad_analytics"
     },
     {
+      "action": "list_ads",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Lists the selected project's paid ads as campaigns with their ad sets and ads on Meta Ads, TikTok Ads, LinkedIn Ads, Pinterest Ads, X Ads, Reddit Ads, ChatGPT Ads, and Google Ads, with each one's spend and results for a date range, each ad's text, image and link tags, whether it is spending now, and, where Google Analytics is connected, the site visits, key events and revenue its tagged clicks led to.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "campaign_id": {
+            "description": "One campaign `id` from this tool or list_ad_campaigns. Omit to list campaigns.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "compare_previous": {
+            "default": false,
+            "description": "Also return each row's numbers for the window of the same length just before.",
+            "type": "boolean"
+          },
+          "from_date": {
+            "description": "First day, YYYY-MM-DD. Default: 30 days ending at to_date.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "level": {
+            "default": "ad",
+            "description": "How deep the tree goes: campaigns only, down to ad sets, or down to each ad.",
+            "enum": ["campaign", "ad_set", "ad"],
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "description": "Campaigns a page (at most 25), biggest spenders first; with campaign_id, that campaign's ad sets a page (at most 100), in a fixed order when they take more than one.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "page": {
+            "default": 1,
+            "description": "Which page of campaigns, or with campaign_id of that campaign's ad sets. next_page names the next.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "show": {
+            "default": "delivered",
+            "description": "Which campaigns: `delivered` served in the window, `spending` is running now, `all` is every one.",
+            "enum": ["delivered", "spending", "all"],
+            "type": "string"
+          },
+          "to_date": {
+            "description": "Last day, YYYY-MM-DD. Default: today.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "none",
+      "spend_limited": false,
+      "tool_name": "magister_list_ads"
+    },
+    {
+      "action": "get_ad_breakdown",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Returns one paid ad's, ad set's or campaign's results for a date range in the selected project's connected ad accounts: totals, each day, and the same numbers split by age, gender, country, placement or device where the ad platform reports them.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "breakdowns": {
+            "description": "Up to 4 of: age, gender, country, region, placement, device, or the ad platform's own breakdown name. One the platform cannot report comes back under unsupported_breakdowns.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "from_date": {
+            "description": "First day, YYYY-MM-DD. Default: 30 days ending at to_date.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "An `id` from list_ads: an ad's, an ad set's or a campaign's.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "level": {
+            "default": "ad",
+            "description": "What `id` names.",
+            "enum": ["campaign", "ad_set", "ad"],
+            "type": "string"
+          },
+          "to_date": {
+            "description": "Last day, YYYY-MM-DD. Default: today.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "none",
+      "spend_limited": false,
+      "tool_name": "magister_get_ad_breakdown"
+    },
+    {
       "action": "get_action_approval",
       "approval_policy": "none",
       "async_status_adapter": "action_approval",
@@ -5789,9 +6014,9 @@
         "additionalProperties": false,
         "properties": {
           "job_handle": {
-            "maxLength": 193,
+            "maxLength": 213,
             "minLength": 73,
-            "pattern": "^[A-Za-z0-9_-]{8,128}\\.[a-f0-9]{64}$",
+            "pattern": "^[A-Za-z0-9_-]{8,128}(?:\\.(?:0|[1-9][0-9]{0,18}))?\\.[a-f0-9]{64}$",
             "type": "string"
           },
           "model_id": {
@@ -8232,6 +8457,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "f9821bfd124f29f244e3447d656df5ef629d79e216dafed40c52a63e8b5f2de8",
+  "registry_revision": "dc51a443dc6684d3bebd70c72079ae568c3d7cc6a7bac8b80bc4fcf7a8919635",
   "schema_version": 1
 }
