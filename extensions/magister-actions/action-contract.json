@@ -3424,6 +3424,9 @@
             "properties": {
               "exclude": {
                 "items": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "\\S",
                   "type": "string"
                 },
                 "maxItems": 20,
@@ -3431,6 +3434,9 @@
               },
               "include": {
                 "items": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "\\S",
                   "type": "string"
                 },
                 "maxItems": 20,
@@ -3440,6 +3446,7 @@
               "name": {
                 "maxLength": 80,
                 "minLength": 1,
+                "pattern": "\\S",
                 "type": "string"
               }
             },
@@ -3471,6 +3478,7 @@
             "type": "string"
           },
           "products": {
+            "description": "Replace the product list. Use unique names, ignoring case. An empty list clears all products.",
             "items": {
               "$ref": "#/$defs/Product"
             },
@@ -3478,6 +3486,7 @@
             "type": "array"
           },
           "run_time": {
+            "description": "Local time in HH:MM, 24-hour format. Supply timezone with run_time.",
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
             "type": "string"
           },
@@ -3497,17 +3506,15 @@
                 "openai",
                 "google_ai_overview",
                 "google_ai_mode",
-                "copilot_bing",
                 "xai",
                 "gemini_api",
                 "deepseek",
                 "mistral",
-                "meta",
-                "openai_luna"
+                "meta"
               ],
               "type": "string"
             },
-            "maxItems": 14,
+            "maxItems": 12,
             "minItems": 1,
             "type": "array"
           },
@@ -3516,6 +3523,7 @@
             "type": "string"
           },
           "timezone": {
+            "description": "IANA time zone, for example Europe/Paris. Supply it with run_time.",
             "maxLength": 64,
             "type": "string"
           }
@@ -3647,6 +3655,7 @@
           },
           "remove": {
             "default": false,
+            "description": "Set to true to retire this prompt, or supply prompt to edit it.",
             "type": "boolean"
           },
           "set_id": {
@@ -8739,6 +8748,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "a62f4fd52952b2f05668246edf7358a980e8551808ce380955ae4cd86a079ced",
+  "registry_revision": "5cebb19f5086454394ec2416cc3e5c68b5710ab2f2a43cbbbc4374a3a28d8acd",
   "schema_version": 1
 }
