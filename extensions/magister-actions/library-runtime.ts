@@ -1284,7 +1284,7 @@ export class LibraryRuntime {
       replace_sha256?: string;
     },
     bytes?: Buffer,
-  ): Promise<LibraryReceipt | undefined> {
+  ): Promise<LibraryReceipt | { status: "already_current" } | undefined> {
     const admitted = await this.activeAdmission();
     if (!admitted) return undefined;
     if (!this.managedPath(input.destination_path, admitted.cache))
@@ -1294,63 +1294,76 @@ export class LibraryRuntime {
     return this.lock("exclusive", async () => {
       const cache = await this.store.cache();
       if (!cache) throw new Error("temporarily_unavailable: Library cache missing");
+      const session = `promotion:${input.attempt_id}`;
+      const current = Object.values(cache.files).find(
+        (file) => file.path === input.destination_path && file.lifecycle === "active",
+      );
+      // The same bytes are already there: nothing to commit, which is what a
+      // promotion outside the Library answers too (`destinationState`). Never
+      // in place of a promotion this attempt already prepared: that one
+      // replays its own receipt.
+      if (
+        bytes &&
+        current &&
+        current.ownership !== "managed" &&
+        current.sha256 === input.sha256 &&
+        !(await readJson(this.operationPath(session, input.destination_path)))
+      )
+        return { status: "already_current" as const };
       const stableInput = {
         attempt_id: input.attempt_id,
         destination_path: input.destination_path,
         sha256: input.sha256,
         replace_sha256: input.replace_sha256,
       };
-      return this.commit(
-        `promotion:${input.attempt_id}`,
-        input.destination_path,
-        stableInput,
-        admitted.state,
-        async () => {
-          if (!bytes)
-            throw new Error("not_found: promotion has no staged bytes or persisted request");
-          const current = Object.values(cache.files).find(
-            (file) => file.path === input.destination_path && file.lifecycle === "active",
+      return this.commit(session, input.destination_path, stableInput, admitted.state, async () => {
+        if (!bytes)
+          throw new Error("not_found: promotion has no staged bytes or persisted request");
+        if (current?.ownership === "managed")
+          throw new Error("managed_file: a system-owned Library file is at destination_path");
+        if (current && (!input.replace_sha256 || current.sha256 !== input.replace_sha256))
+          // Named, so the agent can act on it; the hash it needs is the one it read,
+          // never handed over here, which would let it replace a file unread.
+          throw new Error(
+            "precondition_required: a file is already at destination_path; to replace it, " +
+              "pass replace_sha256: the sha256 of that file as you last read it",
           );
-          if (current?.ownership === "managed") throw new Error("managed_file");
-          if (current && (!input.replace_sha256 || current.sha256 !== input.replace_sha256))
-            throw new Error("precondition_required: promotion overwrite needs the exact hash read");
-          const operationId = `upload:${digest(`${input.attempt_id}\0${input.destination_path}\0${input.sha256}`)}`;
-          const contentType = promotionContentType(input.destination_path);
-          const upload = await this.bridge.request<{
-            upload_id: string;
-            upload_url: string;
-            verified?: boolean;
-          }>("POST", "/uploads", {
+        const operationId = `upload:${digest(`${input.attempt_id}\0${input.destination_path}\0${input.sha256}`)}`;
+        const contentType = promotionContentType(input.destination_path);
+        const upload = await this.bridge.request<{
+          upload_id: string;
+          upload_url: string;
+          verified?: boolean;
+        }>("POST", "/uploads", {
+          project_id: admitted.state.project_id,
+          operation_id: operationId,
+          path: input.destination_path,
+          size: bytes.byteLength,
+          sha256: input.sha256,
+          content_type: contentType,
+        });
+        if (!upload.verified) {
+          await this.bridge.upload(upload.upload_url, bytes, contentType);
+          await this.bridge.request("POST", `/uploads/${upload.upload_id}/finalize`, {
             project_id: admitted.state.project_id,
-            operation_id: operationId,
-            path: input.destination_path,
-            size: bytes.byteLength,
-            sha256: input.sha256,
-            content_type: contentType,
           });
-          if (!upload.verified) {
-            await this.bridge.upload(upload.upload_url, bytes, contentType);
-            await this.bridge.request("POST", `/uploads/${upload.upload_id}/finalize`, {
-              project_id: admitted.state.project_id,
-            });
-          }
-          return [
-            current
-              ? {
-                  kind: "replace",
-                  file_id: current.file_id,
-                  expected_revision: current.revision_id,
-                  upload_id: upload.upload_id,
-                }
-              : {
-                  kind: "create",
-                  path: input.destination_path,
-                  expected_absent: true,
-                  upload_id: upload.upload_id,
-                },
-          ];
-        },
-      );
+        }
+        return [
+          current
+            ? {
+                kind: "replace",
+                file_id: current.file_id,
+                expected_revision: current.revision_id,
+                upload_id: upload.upload_id,
+              }
+            : {
+                kind: "create",
+                path: input.destination_path,
+                expected_absent: true,
+                upload_id: upload.upload_id,
+              },
+        ];
+      });
     });
   }
 
@@ -1364,6 +1377,8 @@ export class LibraryRuntime {
       !(await readJson(this.operationPath(`promotion:${input.attempt_id}`, input.destination_path)))
     )
       return undefined;
-    return this.promote(input);
+    // With no bytes, only the prepared promotion's own receipt comes back.
+    const receipt = await this.promote(input);
+    return receipt?.status === "already_current" ? undefined : receipt;
   }
 }
