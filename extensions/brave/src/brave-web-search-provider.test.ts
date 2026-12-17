@@ -218,6 +218,62 @@ describe("brave web search provider", () => {
     expect(requestUrl.pathname).toBe("/proxy/res/v1/web/search");
   });
 
+  it("carries the message of an error answer, such as the Gateway's credits refusal", async () => {
+    vi.stubEnv("BRAVE_API_KEY", "");
+    const creditsMessage = "Your organization's credits are used up.";
+    global.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 402,
+      statusText: "Payment Required",
+      text: async () => JSON.stringify({ error: "budget_exhausted", message: creditsMessage }),
+    })) as unknown as typeof global.fetch;
+
+    const tool = createBraveWebSearchProvider().createTool({
+      config: {},
+      searchConfig: {
+        apiKey: "brave-test-key",
+        brave: { baseUrl: "https://api.search.brave.com/credits-402/", mode: "web" },
+      },
+    });
+    if (!tool) {
+      throw new Error("Expected tool definition");
+    }
+
+    const error = await tool
+      .execute({ query: "out of credits" })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("(402)");
+    expect((error as { providerMessage?: unknown }).providerMessage).toBe(creditsMessage);
+  });
+
+  it("carries no message when an error answer has none", async () => {
+    vi.stubEnv("BRAVE_API_KEY", "");
+    global.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 500,
+      statusText: "Internal Server Error",
+      text: async () => "<html>upstream broke</html>",
+    })) as unknown as typeof global.fetch;
+
+    const tool = createBraveWebSearchProvider().createTool({
+      config: {},
+      searchConfig: {
+        apiKey: "brave-test-key",
+        brave: { baseUrl: "https://api.search.brave.com/plain-500/", mode: "web" },
+      },
+    });
+    if (!tool) {
+      throw new Error("Expected tool definition");
+    }
+
+    const error = await tool
+      .execute({ query: "upstream broke" })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as { providerMessage?: unknown }).providerMessage).toBeUndefined();
+  });
+
   it("uses configured Brave baseUrl for llm-context requests", async () => {
     vi.stubEnv("BRAVE_API_KEY", "");
     const mockFetch = installBraveLlmContextFetch();

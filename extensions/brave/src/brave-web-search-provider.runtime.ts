@@ -96,6 +96,22 @@ function resolveBraveBaseUrl(braveConfig: { baseUrl?: unknown } | undefined): st
   return configured?.replace(/\/+$/u, "") || DEFAULT_BRAVE_BASE_URL;
 }
 
+// An error answer whose JSON body carries a `message` (the Gateway search
+// proxy's 402 when credits are used up) keeps that message on the error, so
+// web_search can tell the agent why when its keyless fallback fails too.
+function braveErrorWithMessage(text: string, body: string): Error {
+  const error = new Error(text);
+  try {
+    const parsed = JSON.parse(body) as { message?: unknown } | null;
+    if (typeof parsed?.message === "string" && parsed.message.trim()) {
+      return Object.assign(error, { providerMessage: parsed.message.trim() });
+    }
+  } catch {
+    // Not JSON: no message to carry.
+  }
+  return error;
+}
+
 function buildBraveEndpointUrl(params: { baseUrl: string; endpointPath: string }): URL {
   const url = new URL(params.baseUrl);
   const basePath = url.pathname.replace(/\/+$/u, "");
@@ -226,8 +242,9 @@ async function runBraveLlmContextSearch(params: {
       });
       if (!response.ok) {
         const detail = await response.text();
-        throw new Error(
+        throw braveErrorWithMessage(
           `Brave LLM Context API error (${response.status}): ${detail || response.statusText}`,
+          detail,
         );
       }
 
@@ -310,8 +327,9 @@ async function runBraveWebSearch(params: {
       });
       if (!response.ok) {
         const detail = await response.text();
-        throw new Error(
+        throw braveErrorWithMessage(
           `Brave Search API error (${response.status}): ${detail || response.statusText}`,
+          detail,
         );
       }
 
