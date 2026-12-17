@@ -65,6 +65,19 @@ export const OMITTED_PATHS_LISTED = 20;
  *  `add -A` take 5 s and 30,000 over 60,000 took 11 s, against a 30 s limit. */
 export const MAX_OMITTED_FILES = 10_000;
 const INODE_FLOOR_DEFAULT = 2_000;
+/** Free bytes a checkout must leave on the volume, counted as what a user who
+ *  is not root may write (`bavail`; ext4 keeps 5% for root, which this process
+ *  cannot use): room for the machine's heartbeats, config writes, transcripts
+ *  and a boot. The same number as the sandbox's `VOLUME_BYTE_FLOOR` in
+ *  `openclaw-image/sandbox_supervisor.py`, which says why it is 128 MiB, and as
+ *  the corpus's reserved headroom. On 2026-12-16 checkouts and installs filled
+ *  a 5 GB volume and every write on the machine failed with ENOSPC after. */
+export const VOLUME_BYTE_FLOOR = 128 * 1024 * 1024;
+/** Below the floor, a download may still take this much before it is stopped
+ *  (other writes land on the volume meanwhile), and below `VOLUME_BYTE_RESERVE`
+ *  nothing: the sandbox's `BYTE_CHARGE_SLACK` and `VOLUME_BYTE_RESERVE`. */
+export const BYTE_CHARGE_SLACK = 4 * 1024 * 1024;
+export const VOLUME_BYTE_RESERVE = 32 * 1024 * 1024;
 /** Never left out, whatever their size: installing dependencies needs them. */
 const NEVER_OMITTED = new Set([
   "package.json",
@@ -168,6 +181,10 @@ const MEDIA_EXTENSIONS = new Set([
  *  checkout. */
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 
+/** How often a download reads the volume's free bytes: one `statfs`, so far
+ *  more often than the size walk. At 3 s a download faster than about 43 MiB/s
+ *  went through the whole 128 MiB floor between two readings. */
+const VOLUME_POLL_INTERVAL_MS = 250;
 /** The size limits in force. Tests shrink them with `setCheckoutLimitsForTests`
  *  rather than writing hundreds of megabytes to disk. */
 const limits = {
@@ -177,6 +194,8 @@ const limits = {
   maxTotalBytes: MAX_TOTAL_BYTES,
   maxOmitted: MAX_OMITTED_FILES,
   inodeFloor: INODE_FLOOR_DEFAULT,
+  byteFloor: VOLUME_BYTE_FLOOR,
+  volumePollMs: VOLUME_POLL_INTERVAL_MS,
 };
 
 /** Tests only: replace some of the size limits; `null` restores them all. */
@@ -188,6 +207,8 @@ export function setCheckoutLimitsForTests(overrides: Partial<typeof limits> | nu
     maxTotalBytes: MAX_TOTAL_BYTES,
     maxOmitted: MAX_OMITTED_FILES,
     inodeFloor: INODE_FLOOR_DEFAULT,
+    byteFloor: VOLUME_BYTE_FLOOR,
+    volumePollMs: VOLUME_POLL_INTERVAL_MS,
     ...overrides,
   });
 }
@@ -1033,9 +1054,20 @@ async function runGit(
     provider?: RepoProvider;
     timeoutMs: number;
     onTick?: () => Promise<boolean>;
+    /** Hold this command to the volume's floor (default: a size-polled clone
+     *  or fetch). A checkout only when stopping it partway is undone: in a new
+     *  clone's staging folder, or the large files' attempt. Never a refresh's
+     *  final checkout, which stopped partway would leave files of two commits;
+     *  never a push's fetch, which is how finished work leaves the machine. */
+    floor?: boolean;
   },
 ): Promise<GitResult> {
   const { cwd, token, provider = "github", timeoutMs, onTick } = options;
+  // What a download may not take: the volume's last free bytes, by the
+  // sandbox's own rule. Read before it starts.
+  const holdsFloor =
+    Boolean(onTick) && (options.floor ?? (args[0] === "clone" || args[0] === "fetch"));
+  const freeAtStart = holdsFloor ? await volumeFreeBytes() : null;
   // An empty HOME plus GIT_CONFIG_NOSYSTEM means git reads no user or system
   // config, so no inherited credential.helper can cache or exfiltrate the
   // token, and no `~/.gitconfig` can rewrite the remote URL.
@@ -1110,13 +1142,25 @@ async function runGit(
         });
       }, SIZE_POLL_INTERVAL_MS)
     : null;
+  // The volume on its own timer: a `statfs`, not a walk of the checkout.
+  const floorWatch = holdsFloor
+    ? setInterval(() => {
+        void takingLastBytes(freeAtStart).then((taking) => {
+          if (taking) {
+            kill("volume");
+          }
+        });
+      }, limits.volumePollMs)
+    : null;
 
   try {
     const code = await new Promise<number>((resolve, reject) => {
       child.on("error", reject);
       child.on("close", (value) => resolve(value ?? -1));
     });
-    if (abortReason && cwd) {
+    // Out of space mid-write is the volume's floor too, whatever git was doing.
+    const outOfSpace = code !== 0 && /No space left on device/i.test(stderr);
+    if ((abortReason || outOfSpace) && cwd) {
       // A git command killed mid-write leaves its locks (the index, a
       // shallow fetch's, HEAD's, the config's), which would refuse every
       // later command in this checkout.
@@ -1130,6 +1174,14 @@ async function runGit(
         await fs.promises.rm(path.join(cwd, ".git", lock), { force: true });
       }
       await removeRefLocks(path.join(cwd, ".git", "refs"));
+      // And the pack it was receiving: left there, each retry on a volume at
+      // its floor would leave another, and nothing else removes them.
+      const packs = path.join(cwd, ".git", "objects", "pack");
+      for (const name of await fs.promises.readdir(packs).catch(() => [] as string[])) {
+        if (name.startsWith("tmp_")) {
+          await fs.promises.rm(path.join(packs, name), { force: true });
+        }
+      }
     }
     if (abortReason === "timeout") {
       throw new CheckoutError(
@@ -1138,6 +1190,9 @@ async function runGit(
         "Retry with a smaller repository, or narrow the ref.",
       );
     }
+    if (abortReason === "volume" || outOfSpace) {
+      throw volumeFullError();
+    }
     if (abortReason === "quota") {
       throw new CheckoutError(
         "The repository passed the checkout size limit while it was being downloaded.",
@@ -1145,11 +1200,19 @@ async function runGit(
         "This repository is too large for a brokered checkout. Read the files you need one at a time through the integration API instead.",
       );
     }
+    // A download can finish between two readings: one more as it ends, as the
+    // sandbox reads once more when a command exits.
+    if (code === 0 && holdsFloor && (await takingLastBytes(freeAtStart))) {
+      throw volumeFullError();
+    }
     return { code, stdout, stderr: token ? scrubToken(stderr, token) : stderr };
   } finally {
     clearTimeout(timer);
     if (poll) {
       clearInterval(poll);
+    }
+    if (floorWatch) {
+      clearInterval(floorWatch);
     }
   }
 }
@@ -1956,13 +2019,26 @@ export async function sweepExpiredCheckouts(now = Date.now()): Promise<{ removed
       continue;
     }
     if ((await markerAge(repoDir, now)) > CHECKOUT_TTL_MS) {
+      const remove = async () => {
+        // The layer goes first, while the marker still exists to name it.
+        await workLayerControl(repoDir, "remove-work-layer");
+        await fs.promises.rm(repoDir, { recursive: true, force: true });
+      };
       try {
         // Taken with no wait: a command running in a day-old checkout keeps
         // it alive for one more sweep rather than losing its tree.
-        await withCheckoutLock(repoDir, "host:sweep", async () => {
-          // The layer goes first, while the marker still exists to name it.
+        await withCheckoutLock(repoDir, "host:sweep", remove).catch(async (error: unknown) => {
+          // The lock is a folder and a file, which a volume with no bytes left
+          // for this user refuses, so the one sweep that would free it never
+          // ran (2026-12-16: a brand's full volume stayed full). The supervisor
+          // takes the same lock as root, who keeps ext4's 5%, and removes the
+          // layer, where installs live: the sweep removes it first anyway, and
+          // a command still running there refuses it. Then the lock fits.
+          if ((error as NodeJS.ErrnoException).code !== "ENOSPC") {
+            throw error;
+          }
           await workLayerControl(repoDir, "remove-work-layer");
-          await fs.promises.rm(repoDir, { recursive: true, force: true });
+          await withCheckoutLock(repoDir, "host:sweep", remove);
         });
       } catch {
         // Busy (409) or not removable right now: try again next sweep. The
@@ -2498,6 +2574,8 @@ type TreeInventory = {
   missing: Set<string>;
   /** What the files whose contents are on disk take. */
   presentBytes: number;
+  /** Each downloaded file's size, by object id. */
+  sizes: Map<string, number>;
 };
 
 /** Every file of `commit`, and which of them a partial clone did not download.
@@ -2561,7 +2639,7 @@ async function treeInventory(dir: string, commit: string): Promise<TreeInventory
       presentBytes += sizes.get(entry.oid) ?? 0;
     }
   }
-  return { entries, missing, presentBytes };
+  return { entries, missing, presentBytes, sizes };
 }
 
 function extensionOf(file: string): string {
@@ -2762,6 +2840,15 @@ async function leftOutInRemovedFolders(repoDir: string): Promise<string[]> {
   });
 }
 
+/** A new clone's folder, removed whole on any failure: there, a checkout
+ *  stopped partway leaves nothing behind, so in a partial clone (where the
+ *  checkout downloads the files' contents) it is held to the volume's floor.
+ *  A refresh's checkout writes over the brand's tree and is not. */
+function inStaging(dir: string): boolean {
+  const staging = path.join(repoRoot(), STAGING_DIR_NAME) + path.sep;
+  return path.resolve(dir).startsWith(staging);
+}
+
 async function checkoutCommit(
   dir: string,
   commit: string,
@@ -2769,6 +2856,9 @@ async function checkoutCommit(
   ref: { ref: string; isSha: boolean } | null,
   timeoutMs: number,
   budget: () => Promise<boolean>,
+  /** Where a stop is undone: a new clone's staging folder (`inStaging`) and
+   *  the large files' attempt. Never a refresh's final checkout. */
+  floor = false,
 ): Promise<void> {
   // With the credential: in a partial clone this is what downloads the
   // contents of every file it writes.
@@ -2780,6 +2870,7 @@ async function checkoutCommit(
       provider: request.provider,
       timeoutMs,
       onTick: budget,
+      floor,
     });
   } catch (error) {
     // A checkout stopped by the size poll or the deadline leaves its index
@@ -2833,26 +2924,44 @@ function largestFolders(entries: TreeEntry[]): string {
     .join(", ");
 }
 
+/** The omission mode a checkout keeps for its next refresh: none for one made
+ *  for space, so that refresh tries the large files again. */
+function savedOmission(omitted: OmittedFiles | undefined): OmittedFiles["reason"] | undefined {
+  return omitted && !leftOutForSpace.has(omitted) ? omitted.reason : undefined;
+}
+
+/** Omissions made because the volume was at its floor, not for the size
+ *  limit: never saved as the checkout's mode, so a later refresh tries the
+ *  large files again once there is room. */
+const leftOutForSpace = new WeakSet<OmittedFiles>();
+
 function describeOmissions(
   reason: OmittedFiles["reason"],
   omit: TreeEntry[],
   provider: RepoProvider,
+  forSpace = false,
 ): OmittedFiles {
   const files = `file${omit.length === 1 ? "" : "s"}`;
   const what =
     reason === "large_files"
       ? `${omit.length} ${files} over ${limits.largeFileBytes / (1024 * 1024)} MiB`
       : `${omit.length} image, video, audio, font, archive and large ${files}`;
-  return {
+  const why = forSpace
+    ? `because the brand's volume is almost full (a later refresh tries them again once there is room)`
+    : `so the checkout fits its ${limits.maxBytes / (1024 * 1024)} MiB limit`;
+  const described: OmittedFiles = {
     reason,
     count: omit.length,
     paths: omit.slice(0, OMITTED_PATHS_LISTED).map((entry) => entry.path),
     note:
-      `${what} were left out of the working tree so the checkout fits its ` +
-      `${limits.maxBytes / (1024 * 1024)} MiB limit. They are still in the repository, and ` +
+      `${what} were left out of the working tree ${why}. They are still in the repository, and ` +
       `every commit made here keeps them unchanged; they cannot be changed from this checkout. Read one through the ` +
       `${REPO_PROVIDERS[provider].label} integration if you need it; a build that needs them can fail.`,
   };
+  if (forSpace) {
+    leftOutForSpace.add(described);
+  }
+  return described;
 }
 
 /** Inodes a checkout must leave free on the volume: the sandbox refuses
@@ -2860,26 +2969,45 @@ function describeOmissions(
  *  has about 64,000 inodes in all, which bytes alone never grow. */
 export const INODE_FLOOR = INODE_FLOOR_DEFAULT;
 
+const MIB = 1024 * 1024;
+
+/** Bytes a user who is not root may still write, as `statfs` reads them;
+ *  `null` if it does not say. */
+function freeBytes(stats: fs.StatsFs | null): number | null {
+  return stats && Number.isFinite(stats.bavail) && stats.bsize > 0
+    ? stats.bavail * stats.bsize
+    : null;
+}
+
 /** Refuse a checkout whose files and folders would take the volume's last
- *  inodes, instead of failing partway with "No space left on device". */
-async function ensureFreeInodes(
+ *  inodes, or the free bytes it keeps for the machine (`VOLUME_BYTE_FLOOR`),
+ *  instead of failing partway with "No space left on device". */
+async function ensureFreeSpace(
   dir: string,
-  entries: TreeEntry[],
+  tree: TreeInventory,
   omit: TreeEntry[],
   repo: string,
 ): Promise<void> {
+  const stats = await fs.promises.statfs(dir).catch(() => null);
+  const free = freeBytes(stats);
+  const block = stats && stats.bsize > 0 ? stats.bsize : 4096;
   // Only what this checkout will create takes inodes: on a refresh, a file
-  // already in the index and a folder already on disk reuse their own.
+  // already in the index and a folder already on disk reuse their own. Bytes
+  // are counted for the same files: what each takes on disk, a whole block at
+  // least, and one block per folder. A file not downloaded yet counts one
+  // block, so this is the least it needs; the size budget bounds the rest.
   const listed = await runGit(["ls-files", "-z"], { cwd: dir, timeoutMs: GIT_COMMAND_TIMEOUT_MS });
   const indexed = new Set(listed.code === 0 ? listed.stdout.split("\0").filter(Boolean) : []);
   const skipped = new Set(omit.map((entry) => entry.path));
   let files = 0;
+  let bytes = 0;
   const folders = new Set<string>();
-  for (const entry of entries) {
+  for (const entry of tree.entries) {
     if (skipped.has(entry.path) || indexed.has(entry.path)) {
       continue;
     }
     files += 1;
+    bytes += Math.max(1, Math.ceil((tree.sizes.get(entry.oid) ?? block) / block)) * block;
     for (
       let slash = entry.path.indexOf("/");
       slash > 0;
@@ -2894,16 +3022,60 @@ async function ensureFreeInodes(
       newFolders += 1;
     }
   }
+  bytes += newFolders * block;
   const needed = files + newFolders + limits.inodeFloor;
-  const stats = await fs.promises.statfs(dir).catch(() => null);
-  // A filesystem that does not count inodes reports none at all.
-  if (stats && stats.files > 0 && stats.ffree < needed) {
+  // A filesystem that does not count inodes reports none at all. A refresh
+  // that creates nothing is never refused (a command stopped at the inode
+  // floor leaves the volume just under it, by design).
+  if (stats && stats.files > 0 && files + newFolders > 0 && stats.ffree < needed) {
     throw new CheckoutError(
       `${repo} needs about ${needed - limits.inodeFloor} new files and folders, and the brand's volume has ${stats.ffree} left.`,
       507,
       "Finish or abandon other repository work on this brand, or use the integration to read individual files.",
     );
   }
+  // A refresh that writes nothing is never refused, even on a volume already
+  // under the floor (a command stopped there leaves it so).
+  if (free !== null && bytes > 0 && free < bytes + limits.byteFloor) {
+    throw new CheckoutError(
+      `${repo} needs about ${Math.ceil(bytes / MIB)} MiB, and the brand's volume has ${Math.floor(free / MIB)} MiB free, ` +
+        `of which it keeps ${Math.round(limits.byteFloor / MIB)} MiB for the machine itself.`,
+      507,
+      "Finish or abandon other repository work on this brand (unused checkouts are removed after a day), or use the integration to read individual files.",
+    );
+  }
+}
+
+/** Whether the repository volume still has the free bytes it keeps for the
+ *  machine; an unreadable volume reads as yes. */
+async function volumeHasFloor(): Promise<boolean> {
+  const free = await volumeFreeBytes();
+  return free === null || free >= limits.byteFloor;
+}
+
+async function volumeFreeBytes(): Promise<number | null> {
+  return freeBytes(await fs.promises.statfs(repoRoot()).catch(() => null));
+}
+
+/** Whether a download is taking the volume's last free bytes: under the floor
+ *  and below where it started, past a little slack (none under the reserve).
+ *  The sandbox's rule for a command (`taking_last_bytes`), so a refresh on a
+ *  volume already under the floor is not stopped for what others write. */
+export async function takingLastBytes(freeAtStart: number | null): Promise<boolean> {
+  const free = await volumeFreeBytes();
+  if (free === null || freeAtStart === null || free >= limits.byteFloor) {
+    return false;
+  }
+  const slack = free < VOLUME_BYTE_RESERVE ? 0 : BYTE_CHARGE_SLACK;
+  return free < freeAtStart - slack;
+}
+
+function volumeFullError(): CheckoutError {
+  return new CheckoutError(
+    `The brand's volume is almost full: under the ${Math.round(limits.byteFloor / MIB)} MiB it keeps for the machine itself.`,
+    507,
+    "Finish or abandon other repository work on this brand (unused checkouts are removed after a day), or use the integration to read individual files.",
+  );
 }
 
 /** Make the working tree `commit`, leaving out what does not fit (see
@@ -2956,17 +3128,18 @@ async function materialize(
         `Use the ${REPO_PROVIDERS[request.provider].label} integration to read individual files.`,
     );
   }
-  await ensureFreeInodes(dir, tree.entries, omit, request.repo);
+  await ensureFreeSpace(dir, tree, omit, request.repo);
 
   if (omit.length === 0) {
     await setOmissions(dir, []);
-    await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
+    await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget, inStaging(dir));
     return undefined;
   }
   // Each large file is at least LARGE_FILE_BYTES, once in the tree and once in
   // `.git`, so past this they cannot fit and are not worth downloading.
   const mightFit =
     tree.presentBytes + gitBytes + 2 * omit.length * limits.largeFileBytes <= limits.maxBytes;
+  let forSpace = false;
   if (mode === "auto" && reason === "large_files" && mightFit) {
     const before = await packFiles(dir);
     try {
@@ -2978,25 +3151,27 @@ async function materialize(
         ref,
         Math.min(LARGE_FILES_ATTEMPT_MS, remaining(deadline)),
         budget,
+        true,
       );
       if (await budget()) {
         return undefined;
       }
     } catch (error) {
-      // Over the size limit (413) or out of time (504): leave them out
-      // instead. Anything else is a real failure.
+      // Over the size limit (413), out of time (504) or at the volume's floor
+      // (507): leave them out instead. Anything else is a real failure.
       if (
         !(error instanceof CheckoutError) ||
-        (error.statusCode !== 413 && error.statusCode !== 504)
+        (error.statusCode !== 413 && error.statusCode !== 504 && error.statusCode !== 507)
       ) {
         throw error;
       }
+      forSpace = error.statusCode === 507;
     }
     await abandonDownload(dir, before);
   }
   await setOmissions(dir, omit);
-  await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget);
-  return describeOmissions(reason, omit, request.provider);
+  await checkoutCommit(dir, commit, request, ref, remaining(deadline), budget, inStaging(dir));
+  return describeOmissions(reason, omit, request.provider, forSpace);
 }
 
 function describeRef(ref: { ref: string; isSha: boolean } | null): string {
@@ -3170,8 +3345,8 @@ async function performCheckout(request: CheckoutRequest): Promise<CheckoutReceip
     repoDir,
     full,
     status === "already_current"
-      ? { ...held, omitted: omitted?.reason }
-      : { base_sha: head, prepared: [], ...held, omitted: omitted?.reason },
+      ? { ...held, omitted: savedOmission(omitted) }
+      : { base_sha: head, prepared: [], ...held, omitted: savedOmission(omitted) },
   );
   return {
     status,
@@ -3195,12 +3370,19 @@ async function withinCheckoutBudget(dir: string): Promise<boolean> {
   return !stats.exceeded;
 }
 
+/** Whether a new checkout has room: within the repositories' budget, on a
+ *  volume that still has the bytes it keeps for the machine. A clone writes
+ *  up to the checkout size limit into `.git` before its files are counted. */
+async function roomForNewCheckout(): Promise<boolean> {
+  return (await totalBytes()) < limits.maxTotalBytes && (await volumeHasFloor());
+}
+
 async function ensureRoomForNewCheckout(): Promise<void> {
-  if ((await totalBytes()) < limits.maxTotalBytes) {
+  if (await roomForNewCheckout()) {
     return;
   }
   await sweepExpiredCheckouts();
-  if ((await totalBytes()) < limits.maxTotalBytes) {
+  if (await roomForNewCheckout()) {
     return;
   }
   await evictIdleCheckouts();
@@ -3211,6 +3393,9 @@ async function ensureRoomForNewCheckout(): Promise<void> {
       "Finish or abandon the current repository work; unused checkouts are removed automatically after 24 hours.",
     );
   }
+  if (!(await volumeHasFloor())) {
+    throw volumeFullError();
+  }
 }
 
 /** A checkout nobody has used for this long, with nothing in it that is not
@@ -3219,7 +3404,7 @@ export const EVICT_IDLE_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Make room for a new checkout by removing idle ones, least recently used
- * first, until the budget has room.
+ * first, until the budget has room and the volume its free-byte floor.
  *
  * Without this a machine that had checked out two repositories and installed
  * their dependencies refused every other repository until the 24-hour TTL,
@@ -3242,7 +3427,7 @@ export async function evictIdleCheckouts(now = Date.now()): Promise<{ removed: s
   }
   const removed: string[] = [];
   for (const { repoDir } of idle.toSorted((a, b) => b.age - a.age)) {
-    if ((await totalBytes()) < limits.maxTotalBytes) {
+    if (await roomForNewCheckout()) {
       break;
     }
     try {
@@ -3902,6 +4087,7 @@ async function pushedPaths(
       provider: request.provider,
       timeoutMs: CLONE_TIMEOUT_MS,
       onTick: () => withinCheckoutBudget(repoDir),
+      floor: false,
     },
   );
   if (fetched.code !== 0) {
