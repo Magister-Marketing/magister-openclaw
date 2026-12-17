@@ -5026,6 +5026,11 @@
             "pattern": "^[0-9a-fA-F-]{36}$",
             "type": "string"
           },
+          "example_id": {
+            "description": "An inspiration example, from search_ad_examples.",
+            "pattern": "^[0-9a-fA-F-]{36}$",
+            "type": "string"
+          },
           "library_ad_id": {
             "description": "From search_ad_library.",
             "pattern": "^[0-9a-fA-F-]{36}$",
@@ -5036,7 +5041,6 @@
             "type": "string"
           }
         },
-        "required": ["library_ad_id"],
         "type": "object"
       },
       "retry_policy": "backoff",
@@ -8457,6 +8461,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "dc51a443dc6684d3bebd70c72079ae568c3d7cc6a7bac8b80bc4fcf7a8919635",
+  "registry_revision": "fad3f434488b9373faea83472f00f7c81dfb59d2219ffc69be7317324d183fb1",
   "schema_version": 1
 }
