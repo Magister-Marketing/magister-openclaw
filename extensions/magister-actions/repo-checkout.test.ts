@@ -53,7 +53,10 @@ import {
   reviewUrls,
   scrubToken,
   sweepExpiredCheckouts,
+  takingLastBytes,
   trackRepoCall,
+  VOLUME_BYTE_FLOOR,
+  VOLUME_BYTE_RESERVE,
   workLayer,
 } from "./repo-checkout.js";
 
@@ -545,6 +548,44 @@ describe("TTL sweeping", () => {
     expect(swept.removed).toContain(repoDir);
     expect(fs.existsSync(repoDir)).toBe(false);
     expect(fs.existsSync(path.join(root, "acme"))).toBe(false);
+  });
+
+  it("frees a full volume: an expired checkout goes even when its lock cannot be written", async () => {
+    // Before: the lock's folder failed with ENOSPC, the sweep skipped the
+    // checkout as busy, and the volume it would have freed stayed full.
+    const { repoDir } = upstreamAndCheckout();
+    fs.writeFileSync(
+      path.join(repoDir, ".git", "magister-checkout.json"),
+      JSON.stringify({
+        last_used_at: new Date(Date.now() - CHECKOUT_TTL_MS - 60_000).toISOString(),
+        repo: "acme/site",
+      }),
+    );
+    const layer = workLayer(repoDir);
+    fs.mkdirSync(path.join(layer.upper, "node_modules"), { recursive: true });
+    fs.writeFileSync(path.join(layer.upper, "node_modules", "index.js"), "installed\n");
+    const mkdir = fs.promises.mkdir;
+    // Full until the layer's installs are gone.
+    const full = vi.spyOn(fs.promises, "mkdir").mockImplementation((async (
+      target: fs.PathLike,
+      options?: fs.MakeDirectoryOptions,
+    ) => {
+      if (String(target) === layer.lock && fs.existsSync(layer.upper)) {
+        throw Object.assign(new Error("ENOSPC: no space left on device, mkdir"), {
+          code: "ENOSPC",
+        });
+      }
+      return mkdir(target, options);
+    }) as typeof fs.promises.mkdir);
+    try {
+      const swept = await sweepExpiredCheckouts();
+
+      expect(swept.removed).toContain(repoDir);
+      expect(fs.existsSync(repoDir)).toBe(false);
+      expect(fs.existsSync(layer.root)).toBe(false);
+    } finally {
+      full.mockRestore();
+    }
   });
 
   it("keeps a checkout that is still inside its TTL", async () => {
@@ -2088,6 +2129,33 @@ describe("the CI guard at push time", () => {
     expect(remoteTip(origin, "magister/readme")).toBe(receipt.commit_sha);
   });
 
+  it("pushes finished work on a volume under its floor: the push's fetch is not held to it", async () => {
+    // Before: the fetch a push makes was stopped with 507 "almost full", and the
+    // only ways out were discarding the work or waiting a day for the sweep.
+    const { origin, repoDir } = checkoutOf({});
+    write(repoDir, "README.md", "edited\n");
+    const receipt = await prepareRepoCommit(prepare());
+    let readings = 0;
+    const statfs = vi.spyOn(fs.promises, "statfs").mockImplementation(
+      async () =>
+        ({
+          files: 64_000,
+          ffree: 60_000,
+          bsize: 4096,
+          bavail: Math.floor(
+            (readings++ === 0 ? VOLUME_BYTE_FLOOR + 50 * 1024 * 1024 : 16 * 1024 * 1024) / 4096,
+          ),
+        }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+    );
+    try {
+      const pushed = await pushRepoBranch(push({ commit_sha: receipt.commit_sha }));
+      expect(pushed.status).toBe("pushed");
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(remoteTip(origin, "magister/readme")).toBe(receipt.commit_sha);
+  });
+
   it("refuses a GitLab project's own pipeline file when the Gateway names it", async () => {
     const { origin, repoDir } = checkoutOf({ provider: "gitlab" });
     write(repoDir, "deploy/Pipeline.yml", "stages: []\n");
@@ -3320,6 +3388,116 @@ describe("a repository larger than the checkout limits", () => {
     expect(notDownloaded(receipt.path)).toBe(0);
   });
 
+  it("leaves the large files out for now when the volume reaches its floor, and fetches them once there is room", async () => {
+    // Before: a 507 during the attempt was recorded as "over the size limit",
+    // kept as the checkout's mode, and no later refresh tried them again.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB, volumePollMs: 1 });
+    filteredOrigin({ "README.md": "hi\n", "public/hero.png": randomBytes(32 * KiB) });
+    const root = process.env.MAGISTER_REPO_ROOT as string;
+    const room = VOLUME_BYTE_FLOOR + 500 * 1024 * 1024;
+    const full = VOLUME_BYTE_FLOOR - 10 * 1024 * 1024;
+    // Room until the checkout has counted its files; then the large files'
+    // download starts with room and takes the volume under its floor.
+    let counted = false;
+    let afterCounting = 0;
+    const statfs = vi.spyOn(fs.promises, "statfs").mockImplementation(async (target) => {
+      let free = room;
+      if (String(target) !== root) {
+        counted = true;
+      } else if (counted) {
+        free = afterCounting++ === 0 ? room : full;
+      }
+      return {
+        files: 64_000,
+        ffree: 60_000,
+        bsize: 4096,
+        bavail: Math.floor(free / 4096),
+      } as Awaited<ReturnType<typeof fs.promises.statfs>>;
+    });
+    let receipt: Awaited<ReturnType<typeof checkoutRepository>>;
+    try {
+      receipt = await checkoutRepository(request());
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(receipt.status).toBe("checked_out");
+    expect(receipt.omitted?.note).toContain("almost full");
+    expect(present(receipt.path, "public/hero.png")).toBe(false);
+    expect(readMarkerFile(receipt.path).omitted).toBeUndefined();
+
+    // With room again, the next refresh tries them, and they fit.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB });
+    const refreshed = await checkoutRepository(request());
+    expect(refreshed.omitted).toBeUndefined();
+    expect(fs.statSync(path.join(refreshed.path, "public/hero.png")).size).toBe(32 * KiB);
+  });
+
+  it("stops a clone that took the volume under its floor between two readings", async () => {
+    // Before: a download that finished before the next reading was never checked.
+    setCheckoutLimitsForTests({ volumePollMs: 60_000 });
+    filteredOrigin({ "README.md": "hi\n", "src/a.ts": randomBytes(8 * KiB) });
+    let readings = 0;
+    const statfs = vi.spyOn(fs.promises, "statfs").mockImplementation(
+      async () =>
+        ({
+          files: 64_000,
+          ffree: 60_000,
+          bsize: 4096,
+          // The room check and the clone's start: room. As it ends: under the floor.
+          bavail: Math.floor(
+            (readings++ < 2
+              ? VOLUME_BYTE_FLOOR + 50 * 1024 * 1024
+              : VOLUME_BYTE_FLOOR - 10 * 1024 * 1024) / 4096,
+          ),
+        }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+    );
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("undoes a refresh's large-files attempt stopped at the floor, leaving the tree at one commit", async () => {
+    // The attempt writes over the brand's tree with the floor on; stopped, it is
+    // undone and the commit checked out again without the large files.
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB });
+    const { seed, origin } = filteredOrigin({ "README.md": "hi\n" });
+    const first = await checkoutRepository(request());
+    writeFiles(seed, { "README.md": "two\n", "public/hero.png": randomBytes(256 * KiB) });
+    git(seed, "add", "-A");
+    git(seed, "commit", "--quiet", "-m", "hero");
+    git(seed, "push", "--quiet", `file://${origin}`, "main");
+    setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 4096 * KiB, volumePollMs: 1 });
+    const lock = path.join(first.path, ".git", "index.lock");
+    const room = VOLUME_BYTE_FLOOR + 500 * 1024 * 1024;
+    const full = VOLUME_BYTE_FLOOR - 10 * 1024 * 1024;
+    const statfs = vi
+      .spyOn(fs.promises, "statfs")
+      .mockImplementation(
+        async () =>
+          ({
+            files: 64_000,
+            ffree: 60_000,
+            bsize: 4096,
+            bavail: Math.floor((fs.existsSync(lock) ? full : room) / 4096),
+          }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+      );
+    let refreshed: Awaited<ReturnType<typeof checkoutRepository>>;
+    try {
+      refreshed = await checkoutRepository(request());
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(refreshed.status).toBe("refreshed");
+    expect(refreshed.omitted?.note).toContain("almost full");
+    expect(fs.readFileSync(path.join(first.path, "README.md"), "utf8")).toBe("two\n");
+    expect(git(first.path, "status", "--porcelain")).toBe("");
+  });
+
   it("leaves the large files out when they do not fit, keeps the lockfile, and says which", async () => {
     // Before: every checkout of this repository was refused as too large.
     setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
@@ -3584,6 +3762,28 @@ describe("a repository larger than the checkout limits", () => {
     statfs.mockRestore();
   });
 
+  it("refuses a checkout that would take the bytes the volume keeps for the machine", async () => {
+    // Before: nothing counted bytes, so a checkout on a nearly full volume
+    // wrote until ENOSPC, and then so did every write on the machine (2026-12-16).
+    filteredOrigin({ "README.md": "hi\n", "src/a.ts": randomBytes(20 * KiB), "src/b.ts": "b\n" });
+    const block = 4096;
+    // Room for the floor and two blocks: the clone fits, its files do not.
+    const statfs = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+      files: 64_000,
+      ffree: 60_000,
+      bsize: block,
+      bavail: VOLUME_BYTE_FLOOR / block + 2,
+    } as Awaited<ReturnType<typeof fs.promises.statfs>>);
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("keeps 128 MiB for the machine itself"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
   it("refuses a commit that empties a folder of its visible files while left-out ones stay", async () => {
     setCheckoutLimitsForTests({ largeFileBytes: 4 * KiB, maxBytes: 400 * KiB });
     filteredOrigin({
@@ -3714,6 +3914,228 @@ describe("making room for a new checkout", () => {
     expect(receipt.status).toBe("checked_out");
     expect(fs.existsSync(idle)).toBe(false);
     expect(fs.existsSync(recent)).toBe(true);
+  });
+
+  /** `statfs` with `free` bytes for a user who is not root, plenty of inodes. */
+  function volumeWith(free: () => number) {
+    return vi.spyOn(fs.promises, "statfs").mockImplementation(
+      async () =>
+        ({
+          files: 64_000,
+          ffree: 60_000,
+          bsize: 4096,
+          bavail: Math.floor(free() / 4096),
+        }) as Awaited<ReturnType<typeof fs.promises.statfs>>,
+    );
+  }
+
+  it("removes an idle checkout when the volume is under its byte floor, then checks out", async () => {
+    // Before: only the repositories' own budget made room, so a clone started
+    // on a volume with no bytes left and failed partway with ENOSPC.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const idle = existingCheckout(root, "idle", EVICT_IDLE_MS + 60_000);
+    const recent = existingCheckout(root, "recent", 60_000);
+    newUpstream();
+    const statfs = volumeWith(() => (fs.existsSync(idle) ? 0 : 2 * VOLUME_BYTE_FLOOR));
+    try {
+      const receipt = await checkoutRepository(request());
+
+      expect(receipt.status).toBe("checked_out");
+      expect(fs.existsSync(idle)).toBe(false);
+      expect(fs.existsSync(recent)).toBe(true);
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("answers a refresh that writes nothing, on a volume already under its byte floor", async () => {
+    // A command stopped at the floor leaves the volume just under it, by
+    // design. Before: every refresh there was refused with 507 for "about 0 MiB".
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    newUpstream();
+    expect((await checkoutRepository(request())).status).toBe("checked_out");
+    const statfs = volumeWith(() => VOLUME_BYTE_FLOOR - 1024 * 1024);
+    try {
+      expect((await checkoutRepository(request())).status).toBe("already_current");
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("stops a refresh's download at the volume's floor, and leaves no partial pack", async () => {
+    // Before: the floor was read with the 3 s size walk, and a refresh's fetch
+    // ran on to the end; on main it was not read at all while git downloaded.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    fs.writeFileSync(path.join(origin, "README.md"), "site\n");
+    git(origin, "add", "README.md");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    expect((await checkoutRepository(request())).status).toBe("checked_out");
+    for (let i = 0; i < 8; i += 1) {
+      fs.writeFileSync(path.join(origin, `asset-${i}.bin`), randomBytes(512 * 1024));
+    }
+    git(origin, "add", ".");
+    git(origin, "commit", "--quiet", "-m", "assets");
+    setCheckoutLimitsForTests({ volumePollMs: 1 });
+    // Room when the fetch starts, under the floor from then on: this download took it.
+    let readings = 0;
+    const statfs = volumeWith(() =>
+      readings++ === 0
+        ? VOLUME_BYTE_FLOOR + 100 * 1024 * 1024
+        : VOLUME_BYTE_FLOOR - 10 * 1024 * 1024,
+    );
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+    const packs = path.join(root, "acme", "site", ".git", "objects", "pack");
+    expect(
+      (fs.existsSync(packs) ? fs.readdirSync(packs) : []).filter((name) => name.startsWith("tmp_")),
+    ).toEqual([]);
+  });
+
+  it("stops a new clone whose checkout downloads the files' contents past the floor, and leaves no staging", async () => {
+    // A blob:none ("media") clone downloads nothing; its checkout downloads every
+    // kept file. In the new clone's staging folder that checkout is held to the floor.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    for (let i = 0; i < 6; i += 1) {
+      fs.writeFileSync(path.join(origin, `src-${i}.txt`), randomBytes(256 * 1024).toString("hex"));
+    }
+    fs.writeFileSync(path.join(origin, "hero.mp4"), randomBytes(64 * 1024));
+    git(origin, "add", ".");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    // The small files alone are over the limit, so it clones blob:none and leaves media out.
+    setCheckoutLimitsForTests({
+      largeFileBytes: 1024 * 1024,
+      maxBytes: 2 * 1024 * 1024,
+      volumePollMs: 1,
+    });
+    const staging = path.join(root, ".staging");
+    const lockInStaging = () =>
+      fs.existsSync(staging) &&
+      fs
+        .readdirSync(staging)
+        .some((name) => fs.existsSync(path.join(staging, name, ".git", "index.lock")));
+    const statfs = volumeWith(() =>
+      lockInStaging()
+        ? VOLUME_BYTE_FLOOR - 10 * 1024 * 1024
+        : VOLUME_BYTE_FLOOR + 500 * 1024 * 1024,
+    );
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(fs.existsSync(path.join(root, "acme", "site"))).toBe(false);
+    expect(
+      fs.existsSync(staging) ? fs.readdirSync(staging).filter((n) => n.startsWith("clone-")) : [],
+    ).toEqual([]);
+  });
+
+  it("never stops a refresh while it writes the tree, so the checkout is one commit or the other", async () => {
+    // Before: the floor watch also ran on `git checkout`, so a refresh that grew
+    // existing files could be killed mid-write, leaving files of two commits.
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const origin = scratch("magister-origin-");
+    git(origin, "init", "--quiet", "--initial-branch=main");
+    fs.writeFileSync(path.join(origin, "bundle.js"), "small\n");
+    git(origin, "add", "bundle.js");
+    git(origin, "commit", "--quiet", "-m", "first");
+    setRemoteUrlForTests(() => `file://${origin}`);
+    const first = await checkoutRepository(request());
+    fs.writeFileSync(path.join(origin, "bundle.js"), randomBytes(4 * 1024 * 1024).toString("hex"));
+    git(origin, "commit", "--quiet", "-am", "regenerated bundle");
+    setCheckoutLimitsForTests({ volumePollMs: 1, maxBytes: 64 * 1024 * 1024 });
+    // The volume falls under its floor while the tree is being written.
+    const lock = path.join(first.path, ".git", "index.lock");
+    const statfs = volumeWith(() =>
+      fs.existsSync(lock)
+        ? VOLUME_BYTE_FLOOR - 10 * 1024 * 1024
+        : VOLUME_BYTE_FLOOR + 500 * 1024 * 1024,
+    );
+    try {
+      expect((await checkoutRepository(request())).status).toBe("refreshed");
+    } finally {
+      statfs.mockRestore();
+    }
+    expect(git(first.path, "status", "--porcelain")).toBe("");
+  });
+
+  it("answers a refresh that creates nothing, on a volume already under its inode floor", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    newUpstream();
+    expect((await checkoutRepository(request())).status).toBe("checked_out");
+    const statfs = vi.spyOn(fs.promises, "statfs").mockResolvedValue({
+      files: 64_000,
+      ffree: 1_500,
+      bsize: 4096,
+      bavail: (2 * VOLUME_BYTE_FLOOR) / 4096,
+    } as Awaited<ReturnType<typeof fs.promises.statfs>>);
+    try {
+      expect((await checkoutRepository(request())).status).toBe("already_current");
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("stops a download only once it takes the volume's last free bytes, as the sandbox does", async () => {
+    const MiB = 1024 * 1024;
+    const floor = VOLUME_BYTE_FLOOR;
+    let free = 0;
+    const statfs = volumeWith(() => free);
+    try {
+      const cases: Array<[number, number | null, boolean]> = [
+        [floor + MiB, floor + 100 * MiB, false], // still above the floor
+        [floor - MiB, floor - MiB, false], // under it already, taking nothing
+        [floor - 3 * MiB, floor - MiB, false], // within the slack: others write meanwhile
+        [floor - 10 * MiB, floor + 50 * MiB, true], // this download took it under
+        [VOLUME_BYTE_RESERVE - MiB, VOLUME_BYTE_RESERVE, true], // under the reserve: no slack
+        [floor - 10 * MiB, null, false], // no reading at the start: never stopped
+      ];
+      for (const [now, atStart, stopped] of cases) {
+        free = now;
+        expect(await takingLastBytes(atStart), `${now} free, ${atStart} at start`).toBe(stopped);
+      }
+    } finally {
+      statfs.mockRestore();
+    }
+  });
+
+  it("refuses a new checkout on a volume under its byte floor when nothing can go", async () => {
+    const root = scratch("magister-repos-");
+    process.env.MAGISTER_REPO_ROOT = root;
+    const recent = existingCheckout(root, "recent", 60_000);
+    newUpstream();
+    const statfs = volumeWith(() => VOLUME_BYTE_FLOOR - 1);
+    try {
+      await expect(checkoutRepository(request())).rejects.toMatchObject({
+        statusCode: 507,
+        message: expect.stringContaining("almost full"),
+      });
+      expect(fs.existsSync(recent)).toBe(true);
+      expect(fs.existsSync(path.join(root, "acme", "site"))).toBe(false);
+    } finally {
+      statfs.mockRestore();
+    }
   });
 
   it("never removes a checkout with uncommitted work, and refuses instead", async () => {

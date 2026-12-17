@@ -41,6 +41,28 @@ export class ArtifactPromotionError extends Error {
   }
 }
 
+/** Library refusals the agent can act on, by the code the runtime puts first
+ *  in its message. Each was a bare 500 "promotion failed" that paged
+ *  (MAGISTER-MACHINES-X): an agent saving a file over one already in the
+ *  Library could not learn it needed `replace_sha256`. Anything else
+ *  (temporarily_unavailable, a bridge failure) stays a failure. */
+const LIBRARY_REFUSAL_STATUS = new Map([
+  ["invalid_path", 400],
+  ["managed_file", 409],
+  ["operation_key_reused", 409],
+  ["precondition_required", 409],
+]);
+
+async function libraryCall<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    const code = error instanceof Error ? /^[a-z_]+(?=:|$)/.exec(error.message)?.[0] : undefined;
+    const status = code ? LIBRARY_REFUSAL_STATUS.get(code) : undefined;
+    throw status ? new ArtifactPromotionError((error as Error).message, status) : error;
+  }
+}
+
 function normalizedRelative(value: unknown, label: string): string {
   if (typeof value !== "string" || !value || value.includes("\0") || value.includes("\\")) {
     throw new ArtifactPromotionError(`${label} is invalid`);
@@ -278,7 +300,7 @@ export async function promoteArtifact(
   }
 
   const library = hostedLibraryRuntime(workspace);
-  const replay = await library?.replayPromotion(request);
+  const replay = library && (await libraryCall(() => library.replayPromotion(request)));
   if (replay) {
     return {
       ...replay,
@@ -319,9 +341,10 @@ export async function promoteArtifact(
   // The staged file is untrusted until ownership/size/hash validation above.
   // Active Library commits bytes first; local installation is its projection.
   if (library) {
-    const receipt = await library.promote(request, await fs.promises.readFile(staged));
+    const bytes = await fs.promises.readFile(staged);
+    const receipt = await libraryCall(() => library.promote(request, bytes));
     if (receipt) {
-      if (receipt.status === "committed") await cleanUpPromotedStaging(staged, attemptRoot);
+      if (receipt.status !== "rejected") await cleanUpPromotedStaging(staged, attemptRoot);
       return {
         ...receipt,
         destination_path: request.destination_path,
