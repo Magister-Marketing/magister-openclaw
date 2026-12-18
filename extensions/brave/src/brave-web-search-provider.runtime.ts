@@ -96,6 +96,33 @@ function resolveBraveBaseUrl(braveConfig: { baseUrl?: unknown } | undefined): st
   return configured?.replace(/\/+$/u, "") || DEFAULT_BRAVE_BASE_URL;
 }
 
+// The Gateway search proxy refuses a search with 402 and one of these codes
+// once credits are used up or the plan's standing stops it. Only that refusal's
+// `message` is kept on the error, so web_search can tell the agent why when its
+// keyless fallback fails too; any other error answer's text stays internal.
+const GATEWAY_SEARCH_REFUSAL_CODES = new Set(["budget_exhausted", "entitlement_unavailable"]);
+
+function braveErrorWithMessage(text: string, status: number, body: string): Error {
+  const error = new Error(text);
+  if (status !== 402) {
+    return error;
+  }
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown; message?: unknown } | null;
+    if (
+      typeof parsed?.error === "string" &&
+      GATEWAY_SEARCH_REFUSAL_CODES.has(parsed.error) &&
+      typeof parsed.message === "string" &&
+      parsed.message.trim()
+    ) {
+      return Object.assign(error, { providerMessage: parsed.message.trim() });
+    }
+  } catch {
+    // Not JSON: no message to carry.
+  }
+  return error;
+}
+
 function buildBraveEndpointUrl(params: { baseUrl: string; endpointPath: string }): URL {
   const url = new URL(params.baseUrl);
   const basePath = url.pathname.replace(/\/+$/u, "");
@@ -226,8 +253,10 @@ async function runBraveLlmContextSearch(params: {
       });
       if (!response.ok) {
         const detail = await response.text();
-        throw new Error(
+        throw braveErrorWithMessage(
           `Brave LLM Context API error (${response.status}): ${detail || response.statusText}`,
+          response.status,
+          detail,
         );
       }
 
@@ -310,8 +339,10 @@ async function runBraveWebSearch(params: {
       });
       if (!response.ok) {
         const detail = await response.text();
-        throw new Error(
+        throw braveErrorWithMessage(
           `Brave Search API error (${response.status}): ${detail || response.statusText}`,
+          response.status,
+          detail,
         );
       }
 

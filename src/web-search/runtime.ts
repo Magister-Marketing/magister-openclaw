@@ -405,6 +405,19 @@ function isStructuredAvailabilityError(result: unknown): result is { error: stri
   return typeof error === "string" && /^missing_[a-z0-9_]*api_key$/i.test(error);
 }
 
+const PROVIDER_MESSAGE_MAX_CHARS = 300;
+
+// A provider that answered with an error carrying a message (the Gateway search
+// proxy's 402 when credits are used up) sets `providerMessage` on the error.
+function readProviderMessage(error: unknown): string | undefined {
+  const message = (error as { providerMessage?: unknown } | null)?.providerMessage;
+  if (typeof message !== "string") {
+    return undefined;
+  }
+  const plain = message.replace(/\s+/g, " ").trim();
+  return plain ? plain.slice(0, PROVIDER_MESSAGE_MAX_CHARS) : undefined;
+}
+
 export async function runWebSearch(params: RunWebSearchParams): Promise<RunWebSearchResult> {
   const config = resolveWebSearchRuntimeConfig(params.config);
   const search = resolveSearchConfig(config);
@@ -425,6 +438,7 @@ export async function runWebSearch(params: RunWebSearchParams): Promise<RunWebSe
     providers: candidates,
   });
   let lastError: unknown;
+  let firstProviderMessage: string | undefined;
   let sawUnavailableProvider = false;
 
   for (const candidate of candidates) {
@@ -452,6 +466,7 @@ export async function runWebSearch(params: RunWebSearchParams): Promise<RunWebSe
       };
     } catch (error) {
       lastError = error;
+      firstProviderMessage ??= readProviderMessage(error);
       if (!allowFallback) {
         throw error;
       }
@@ -460,6 +475,11 @@ export async function runWebSearch(params: RunWebSearchParams): Promise<RunWebSe
 
   if (sawUnavailableProvider && lastError === undefined) {
     throw new Error("web_search is enabled but no provider is currently available.");
+  }
+  // When a fallback fails after a provider said why it refused, the agent gets
+  // that reason rather than the fallback's own failure (often "fetch failed").
+  if (firstProviderMessage && readProviderMessage(lastError) === undefined) {
+    throw new Error(`Web search is unavailable: ${firstProviderMessage}`, { cause: lastError });
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }

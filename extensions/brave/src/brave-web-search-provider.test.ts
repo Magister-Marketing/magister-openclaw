@@ -218,6 +218,94 @@ describe("brave web search provider", () => {
     expect(requestUrl.pathname).toBe("/proxy/res/v1/web/search");
   });
 
+  async function braveErrorFor(params: {
+    mode: "web" | "llm-context";
+    status: number;
+    body: string;
+    caseId: string;
+  }): Promise<Error & { providerMessage?: unknown }> {
+    vi.stubEnv("BRAVE_API_KEY", "");
+    global.fetch = vi.fn(async () => ({
+      ok: false,
+      status: params.status,
+      statusText: "Error",
+      text: async () => params.body,
+    })) as unknown as typeof global.fetch;
+    const tool = createBraveWebSearchProvider().createTool({
+      config: {},
+      searchConfig: {
+        apiKey: "brave-test-key",
+        brave: {
+          baseUrl: `https://api.search.brave.com/${params.caseId}/`,
+          mode: params.mode,
+        },
+      },
+    });
+    if (!tool) {
+      throw new Error("Expected tool definition");
+    }
+    const error = await tool
+      .execute({ query: `error answer ${params.caseId}` })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    return error as Error & { providerMessage?: unknown };
+  }
+
+  const creditsMessage = "Your organization's credits are used up.";
+
+  it.each([
+    ["web", "budget_exhausted"],
+    ["llm-context", "budget_exhausted"],
+    ["web", "entitlement_unavailable"],
+  ] as const)("carries the Gateway's %s credits refusal message (%s)", async (mode, code) => {
+    const error = await braveErrorFor({
+      mode,
+      status: 402,
+      body: JSON.stringify({ error: code, message: creditsMessage }),
+      caseId: `refusal-${mode}-${code}`,
+    });
+    expect(error.message).toContain("(402)");
+    expect(error.providerMessage).toBe(creditsMessage);
+  });
+
+  it.each([
+    ["a body that is not JSON", 500, "<html>upstream broke</html>"],
+    [
+      "a non-402 answer with a message",
+      409,
+      JSON.stringify({
+        detail: "gateway_ownership_mismatch",
+        message: "Unclassified Gateway RPC: x",
+      }),
+    ],
+    [
+      "a 402 with another error code",
+      402,
+      JSON.stringify({ error: "something_else", message: creditsMessage }),
+    ],
+    ["a 402 with no error code", 402, JSON.stringify({ message: creditsMessage })],
+    [
+      "a 402 with a blank message",
+      402,
+      JSON.stringify({ error: "budget_exhausted", message: "   " }),
+    ],
+    [
+      "a 402 with a non-string message",
+      402,
+      JSON.stringify({ error: "budget_exhausted", message: { text: creditsMessage } }),
+    ],
+  ] as const)("carries no message for %s", async (label, status, body) => {
+    for (const mode of ["web", "llm-context"] as const) {
+      const error = await braveErrorFor({
+        mode,
+        status,
+        body,
+        caseId: `none-${mode}-${label.replace(/\W+/g, "-")}`,
+      });
+      expect(error.providerMessage).toBeUndefined();
+    }
+  });
+
   it("uses configured Brave baseUrl for llm-context requests", async () => {
     vi.stubEnv("BRAVE_API_KEY", "");
     const mockFetch = installBraveLlmContextFetch();
