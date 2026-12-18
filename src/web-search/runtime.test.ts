@@ -791,6 +791,68 @@ describe("web search runtime", () => {
     });
   });
 
+  it("tells the agent the first provider's message when the fallback also fails", async () => {
+    const creditsMessage = "Your organization's credits are used up. Buy more to keep searching.";
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createGoogleSearchProvider({
+        requiresCredential: false,
+        createTool: () => ({
+          description: "google",
+          parameters: {},
+          execute: async () => {
+            throw Object.assign(new Error(`Search API error (402): {"message":"..."}`), {
+              providerMessage: creditsMessage,
+            });
+          },
+        }),
+      }),
+      createDuckDuckGoSearchProvider({
+        createTool: () => ({
+          description: "duckduckgo",
+          parameters: {},
+          execute: async () => {
+            throw new TypeError("fetch failed");
+          },
+        }),
+      }),
+    ]);
+
+    const error = await runWebSearch({ config: {}, args: { query: "out-of-credits" } }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(creditsMessage);
+    expect((error as Error).message).not.toContain("fetch failed");
+  });
+
+  it("keeps the last error when no provider gave a message", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createGoogleSearchProvider({
+        requiresCredential: false,
+        createTool: () => ({
+          description: "google",
+          parameters: {},
+          execute: async () => {
+            throw new Error("google aborted");
+          },
+        }),
+      }),
+      createDuckDuckGoSearchProvider({
+        createTool: () => ({
+          description: "duckduckgo",
+          parameters: {},
+          execute: async () => {
+            throw new TypeError("fetch failed");
+          },
+        }),
+      }),
+    ]);
+
+    await expect(runWebSearch({ config: {}, args: { query: "no-message" } })).rejects.toThrow(
+      "fetch failed",
+    );
+  });
+
   it("returns a clear error when every fallback-capable provider is unavailable", async () => {
     resolveRuntimeWebSearchProvidersMock.mockReturnValue([
       createGoogleSearchProvider({

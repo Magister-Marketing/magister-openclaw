@@ -3522,6 +3522,307 @@
       "tool_name": "magister_get_aeo_audit"
     },
     {
+      "action": "update_ai_visibility_set",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Changes a prompt set's name, schedule, assistants (sources), grading rule or products. Set status to paused or active to stop or resume future checks. Only supplied fields change. An empty grading_rule clears it. No scoring round starts now.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "$defs": {
+          "Product": {
+            "additionalProperties": false,
+            "properties": {
+              "exclude": {
+                "items": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "include": {
+                "items": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              "name": {
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": ["name", "include"],
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cadence": {
+            "enum": ["daily", "weekly", "monthly"],
+            "type": "string"
+          },
+          "grading_rule": {
+            "description": "Use an empty string to clear the rule.",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "products": {
+            "description": "Replace the product list. Use unique names, ignoring case. An empty list clears all products.",
+            "items": {
+              "$ref": "#/$defs/Product"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "run_time": {
+            "description": "Local time in HH:MM, 24-hour format. Supply timezone with run_time.",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "type": "string"
+          },
+          "set_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sources": {
+            "description": "Replace assistants for the current prompts. The next round uses the new assistants.",
+            "items": {
+              "enum": [
+                "chatgpt",
+                "claude",
+                "gemini",
+                "perplexity",
+                "openai",
+                "google_ai_overview",
+                "google_ai_mode",
+                "xai",
+                "gemini_api",
+                "deepseek",
+                "mistral",
+                "meta"
+              ],
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "type": "array"
+          },
+          "status": {
+            "enum": ["active", "paused"],
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA time zone, for example Europe/Paris. Supply it with run_time.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "set_id"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_update_ai_visibility_set"
+    },
+    {
+      "action": "archive_ai_visibility_set",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Set archived to true to stop future checks and exclude this set from current scores. Past answers remain available by set ID. Set archived to false to restore the previous active or paused schedule. list_ai_visibility_sets includes archived_sets.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "description": "True archives the set. False restores its previous active or paused state.",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "set_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "set_id", "archived"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_archive_ai_visibility_set"
+    },
+    {
+      "action": "add_ai_visibility_prompts",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Adds distinct buyer questions to an existing set. Each prompt uses the set's assistants and is asked, and priced, in the set's next scoring rounds. Adding prompts charges nothing and does not start a round.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "$defs": {
+          "Prompt": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "maxLength": 50,
+                "type": "string"
+              },
+              "prompt": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["prompt"],
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "prompts": {
+            "items": {
+              "$ref": "#/$defs/Prompt"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "set_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "set_id", "prompts"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_add_ai_visibility_prompts"
+    },
+    {
+      "action": "update_ai_visibility_prompt",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Changes one tracked question by set_id and tracker_id. Supply new prompt text or set remove to true to stop future checks for this question. Past answers remain available.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "remove": {
+            "default": false,
+            "description": "Set to true to retire this prompt, or supply prompt to edit it.",
+            "type": "boolean"
+          },
+          "set_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tracker_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "set_id", "tracker_id"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_update_ai_visibility_prompt"
+    },
+    {
+      "action": "delete_ai_visibility_set",
+      "approval_policy": "exact_payload",
+      "async_status_adapter": "synchronous",
+      "description": "Requests an owner or admin's approval to permanently erase an archived set, all its questions and all its answers. This cannot be undone. Archive instead to retain history.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "The service resolves the archived version. A caller cannot supply it.",
+        "properties": {
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "set_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "set_id"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "delete",
+      "spend_limited": false,
+      "tool_name": "magister_delete_ai_visibility_set"
+    },
+    {
       "action": "list_ai_visibility_sets",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
@@ -8558,6 +8859,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "11e27401df78bd25a89f997ee491cfaea0a398887e462bc40aa43316f6e9cc5d",
+  "registry_revision": "532952b37d8f9324d2be2e4752d1b28dd1e1996b784f1e7be6de82d0854fd40c",
   "schema_version": 1
 }
