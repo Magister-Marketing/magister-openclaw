@@ -16,7 +16,10 @@ import {
 import { resolveDdgRegion, resolveDdgSafeSearch, type DdgSafeSearch } from "./config.js";
 
 const DDG_HTML_ENDPOINT = "https://html.duckduckgo.com/html";
-const DEFAULT_TIMEOUT_SECONDS = 20;
+// A normal answer takes under a second (0.6-0.8 s from Fly hosts, measured
+// 2026-12-17). DuckDuckGo refuses some hosts outright, and there the old 20 s
+// made every keyless fallback search hang before saying "fetch failed".
+const DEFAULT_TIMEOUT_SECONDS = 5;
 const DDG_SAFE_SEARCH_PARAM: Record<DdgSafeSearch, string> = {
   strict: "1",
   moderate: "-1",
