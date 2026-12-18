@@ -3577,7 +3577,7 @@
       "action": "add_ai_visibility_prompts",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Adds distinct buyer questions to an existing set. Each prompt uses the set's assistants and costs credits from its next scoring round. Adding prompts does not start a round.",
+      "description": "Adds distinct buyer questions to an existing set. Each prompt uses the set's assistants and is asked, and priced, in the set's next scoring rounds. Adding prompts charges nothing and does not start a round.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -8748,6 +8748,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "5cebb19f5086454394ec2416cc3e5c68b5710ab2f2a43cbbbc4374a3a28d8acd",
+  "registry_revision": "c0166ac56b6a92b1040bfe7e584ab71368c367ce26111296e35589ae36281123",
   "schema_version": 1
 }
