@@ -164,6 +164,8 @@
       "magister_delete_social_post",
       "magister_create_ad_campaign",
       "magister_activate_ad_campaign",
+      "magister_set_ad_campaign_budget",
+      "magister_add_negative_keywords",
       "magister_pause_ad_campaign",
       "magister_create_blog_post",
       "magister_update_blog_post",
