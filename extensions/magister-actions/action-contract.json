@@ -1661,6 +1661,117 @@
       "tool_name": "magister_list_marketing_events"
     },
     {
+      "action": "record_marketing_change",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Record marketing work done outside Magister, such as a press release, a site change or a campaign, on the brand's timeline: charts of the sources it can move mark it, and list_marketing_events returns it. One change per idempotency key.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "One change on the brand's timeline. The brand comes from the caller's connection.",
+        "properties": {
+          "affects": {
+            "description": "The chart sources to mark it on, replacing the change type's default.",
+            "items": {
+              "enum": [
+                "ai_visibility",
+                "ga4",
+                "gsc",
+                "posthog",
+                "shopify",
+                "stripe",
+                "social",
+                "google_ads",
+                "zernio_ads",
+                "klaviyo",
+                "mailchimp"
+              ],
+              "type": "string"
+            },
+            "maxItems": 11,
+            "minItems": 1,
+            "type": "array"
+          },
+          "change_type": {
+            "description": "press_release, website_change, campaign, pricing_change or other. It decides which charts mark the change unless affects is given.",
+            "enum": ["press_release", "website_change", "campaign", "pricing_change", "other"],
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional detail, at most 1,000 characters.",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "occurred_on": {
+            "description": "The day it happened, YYYY-MM-DD. Not in the future.",
+            "format": "date",
+            "type": "string"
+          },
+          "title": {
+            "description": "What happened, in a few words, e.g. 'Press release: Reddit and X Ads launch'.",
+            "maxLength": 140,
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "description": "A public link to the change, such as the published release.",
+            "maxLength": 2000,
+            "pattern": "^https?://\\S+$",
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "occurred_on", "change_type", "title"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_record_marketing_change"
+    },
+    {
+      "action": "remove_marketing_change",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Remove a recorded marketing change by its id from list_marketing_events. Magister's own timeline rows cannot be removed.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "description": "The id of a recorded change, from list_marketing_events.",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-fA-F-]{36}$",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "event_id"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_remove_marketing_change"
+    },
+    {
       "action": "fetch_integration_data",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
@@ -8762,6 +8873,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "f9f02937778923ae1f27b110a7a6a5f12fe22f3ed45435b15e05014634290c55",
+  "registry_revision": "0f329915f5691bd5abc05f67395b68fcd74b2e851a68099a27a082608367902f",
   "schema_version": 1
 }
