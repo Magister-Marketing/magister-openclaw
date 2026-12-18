@@ -1037,6 +1037,8 @@ describe("typed gateway execution", () => {
       expect(actionTimeoutMs(action, 45_000)).toBe(330_000);
       expect(actionTimeoutMs(action, 360_000)).toBe(360_000);
     }
+    expect(actionTimeoutMs("search_ad_library", 45_000)).toBe(330_000);
+    expect(actionTimeoutMs("top_competitor_ads", 45_000)).toBe(330_000);
   });
 
   it.each(["list_ads", "get_ad_breakdown"])(
