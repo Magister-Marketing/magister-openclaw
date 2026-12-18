@@ -49,8 +49,6 @@
       "magister_read_analytics_snapshots",
       "magister_read_analytics_breakdown",
       "magister_list_marketing_events",
-      "magister_record_marketing_change",
-      "magister_remove_marketing_change",
       "magister_fetch_integration_data",
       "magister_list_analytics_metrics",
       "magister_list_analytics_views",
