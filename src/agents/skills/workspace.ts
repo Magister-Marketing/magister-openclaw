@@ -1076,13 +1076,62 @@ function trimSkillDescription(description: string, cap: number): string {
   return `${description.slice(0, Math.max(0, cap - 1)).trimEnd()}…`;
 }
 
+// Only put literal, conventional absolute paths in the shared instruction.
+// All other paths (including overrides, nested names and control characters)
+// stay inside the JSON row. Never infer a path from the display name alone.
+function catalogDirectory(skill: Skill): string | undefined {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(skill.name)) {
+    return undefined;
+  }
+  const suffix = `/${skill.name}/SKILL.md`;
+  if (!skill.filePath.endsWith(suffix)) {
+    return undefined;
+  }
+  const dir = skill.filePath.slice(0, -suffix.length);
+  if (!/^\/[A-Za-z0-9._/-]+$/.test(dir) || dir.endsWith("/") || path.posix.normalize(dir) !== dir) {
+    return undefined;
+  }
+  return dir;
+}
+
 /** Lossless catalog rows; keep the upstream XML formatter unchanged. */
 export function formatSkillsCatalogRows(skills: Skill[]): string {
-  return [
-    "When a skill references a relative path, resolve it against the directory containing that skill's SKILL.md.",
-    "Available skills: each JSON row is [name, description, location].",
-    ...skills.map((skill) => JSON.stringify([skill.name, skill.description ?? "", skill.filePath])),
-  ].join("\n");
+  const relativePaths =
+    "When a skill references a relative path, resolve it against the directory containing that skill's SKILL.md.";
+  const header = "Available skills: each JSON row is [name, description, location].";
+  const dirs = skills.map(catalogDirectory);
+  const counts = new Map<string, number>();
+  let root: string | undefined;
+  for (const dir of dirs) {
+    if (dir) {
+      const count = (counts.get(dir) ?? 0) + 1;
+      counts.set(dir, count);
+      if (!root || count > (counts.get(root) ?? 0)) {
+        root = dir;
+      }
+    }
+  }
+  const lines = skills.map((skill) =>
+    JSON.stringify([skill.name, skill.description ?? "", skill.filePath]),
+  );
+  if (root && (counts.get(root) ?? 0) > 1) {
+    const shared =
+      "Available skills: each JSON row is [name, description] or [name, description, location].\n" +
+      `For two-field rows the exact location is ${root}/<name>/SKILL.md. Replace <name> with the first field verbatim.`;
+    let saved = header.length - shared.length;
+    const compact = skills.map((skill, i) => {
+      if (dirs[i] !== root) {
+        return lines[i];
+      }
+      const row = JSON.stringify([skill.name, skill.description ?? ""]);
+      saved += lines[i].length - row.length;
+      return row;
+    });
+    if (saved > 0) {
+      return [relativePaths, shared, ...compact].join("\n");
+    }
+  }
+  return [relativePaths, header, ...lines].join("\n");
 }
 
 /**
