@@ -8118,7 +8118,7 @@
       "action": "activate_ad_campaign",
       "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Request approval to activate one exact campaign and begin spending.",
+      "description": "Request approval to turn on one exact campaign and begin spending: a campaign just created, or one paused earlier (also the way to resume a paused campaign).",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -8146,6 +8146,116 @@
       "side_effect": "spend",
       "spend_limited": true,
       "tool_name": "magister_activate_ad_campaign"
+    },
+    {
+      "action": "set_ad_campaign_budget",
+      "approval_policy": "exact_payload",
+      "async_status_adapter": "synchronous",
+      "description": "Changes one paid-ad campaign's budget (or one ad set's, where the ad set holds the budget) on Meta Ads, Pinterest Ads, Reddit Ads, ChatGPT Ads or Google Ads, keeping its daily or lifetime kind. The person approves the exact new amount first; a budget above 50.00 a day is always approved by a person in Magister, and one above the brand's ad budget limit is refused. TikTok, LinkedIn and X budgets are changed in the network's own Ads Manager.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "ad_set_id": {
+            "description": "Only when the ad sets hold the budget (Meta ad set budgets, Reddit): the ad set's `id` from list_ads. Leave out when the campaign holds it.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "budget_amount": {
+            "description": "The new budget in the ad account's own currency units (20 is 20.00), at most two decimals. It keeps the campaign's current kind: a daily budget stays daily, a lifetime budget stays a lifetime total.",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000,
+            "type": "number"
+          },
+          "campaign_id": {
+            "description": "One campaign `id` from list_ads or list_ad_campaigns.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          }
+        },
+        "required": ["idempotency_key", "campaign_id", "budget_amount"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "spend",
+      "spend_limited": true,
+      "tool_name": "magister_set_ad_campaign_budget"
+    },
+    {
+      "action": "add_negative_keywords",
+      "approval_policy": "exact_payload",
+      "async_status_adapter": "synchronous",
+      "description": "Adds negative keywords to one Google Ads Search campaign, so its ads stop showing for those searches. The person approves the exact keywords and match types first; keywords the campaign already has are skipped, so asking again adds nothing twice. Other networks and campaign types are not supported.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "idempotency_key",
+      "input_schema": {
+        "$defs": {
+          "NegativeKeyword": {
+            "additionalProperties": false,
+            "properties": {
+              "match_type": {
+                "description": "EXACT, PHRASE or BROAD. Required, so the approval shows exactly what is added.",
+                "enum": ["EXACT", "PHRASE", "BROAD"],
+                "type": "string"
+              },
+              "text": {
+                "description": "The plain search term, with no quotes or brackets.",
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["text", "match_type"],
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "campaign_id": {
+            "description": "A Google Ads Search campaign `id` (googleads-...) from list_ads or list_ad_campaigns.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^googleads-\\d{6,12}-\\d{1,20}$",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Use one fresh key for each new logical operation. Reuse that key only when retrying the exact same arguments; a later user request, even with identical content, needs a new key.",
+            "maxLength": 256,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "keywords": {
+            "description": "The searches to stop showing for, 1 to 20.",
+            "items": {
+              "$ref": "#/$defs/NegativeKeyword"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": ["idempotency_key", "campaign_id", "keywords"],
+        "type": "object"
+      },
+      "retry_policy": "read_after_timeout",
+      "schema_delivery": "deferred",
+      "side_effect": "external_write",
+      "spend_limited": false,
+      "tool_name": "magister_add_negative_keywords"
     },
     {
       "action": "pause_ad_campaign",
@@ -8873,6 +8983,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "0f329915f5691bd5abc05f67395b68fcd74b2e851a68099a27a082608367902f",
+  "registry_revision": "7c46ebd3a874305bd97397021a5c112bd9d921f771bea52254679e4392f32d34",
   "schema_version": 1
 }
