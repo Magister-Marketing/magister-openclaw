@@ -8293,9 +8293,9 @@
     },
     {
       "action": "pause_ad_campaign",
-      "approval_policy": "none",
+      "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Pause a project-owned campaign to stop spend; this protective action needs no approval.",
+      "description": "Pause a project-owned campaign to stop spend. It pauses at once when a person asked; in a run nobody is watching (a schedule, an Autopilot task) it asks the owner on a card.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -9017,6 +9017,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "68c7305e2f3776ac73d81e58c9464c9a59e4bd766a8d7471f1489281b80b31b6",
+  "registry_revision": "8ec8b9bf675b9e20a77d4f3483c6f1b24cac27157e85f02bbadfd64e885ca79a",
   "schema_version": 1
 }
