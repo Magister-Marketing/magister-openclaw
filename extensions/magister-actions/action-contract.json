@@ -1664,38 +1664,53 @@
       "action": "record_marketing_change",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Record marketing work done outside Magister, such as a press release, a site change or a campaign, on the brand's timeline: charts of the sources it can move mark it, and list_marketing_events returns it. One change per idempotency key.",
+      "description": "Record an event on the brand's timeline: anything that happened outside Magister's own tracked work that can move its numbers (a site change, a launched or changed campaign, a post, a release, new prices). Record one without being asked right after you make such a change, or when the user says they did; check list_marketing_events first. change_type is your own few words; affects (optional) names the sources it can move. Measure it later with query_metric. One event per idempotency key.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
+        "$defs": {
+          "EventSubject": {
+            "additionalProperties": false,
+            "description": "The one thing the event is about, in query_metric's terms: a campaign,\na post, a page. Lets a before-and-after read just that thing.",
+            "properties": {
+              "dimension": {
+                "description": "The dimension that names it, e.g. campaign, post, page.",
+                "type": "string"
+              },
+              "source": {
+                "description": "The catalog source it lives in, e.g. google_ads, ga4, social.",
+                "maxLength": 40,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                "type": "string"
+              },
+              "value": {
+                "description": "Its id or value in that dimension: a campaign id, a post id, a page path.",
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["source", "dimension", "value"],
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
-        "description": "One change on the brand's timeline. The brand comes from the caller's connection.",
+        "description": "One event on the brand's timeline. The brand comes from the caller's connection.",
         "properties": {
           "affects": {
-            "description": "The chart sources to mark it on, replacing the change type's default.",
+            "description": "The catalog sources it can move (ai_visibility, gsc, ga4, google_ads, social, stripe, ...): only their charts mark it. Omit when unsure: it then marks every chart.",
             "items": {
-              "enum": [
-                "ai_visibility",
-                "ga4",
-                "gsc",
-                "posthog",
-                "shopify",
-                "stripe",
-                "social",
-                "google_ads",
-                "zernio_ads",
-                "klaviyo",
-                "mailchimp"
-              ],
               "type": "string"
             },
-            "maxItems": 11,
+            "maxItems": 19,
             "minItems": 1,
             "type": "array"
           },
           "change_type": {
-            "description": "press_release, website_change, campaign, pricing_change or other. It decides which charts mark the change unless affects is given.",
-            "enum": ["press_release", "website_change", "campaign", "pricing_change", "other"],
+            "description": "What kind of event, in a few words of your own: 'website change', 'Google Ads campaign launched', 'LinkedIn post', 'press release', 'pricing change'.",
+            "maxLength": 60,
+            "minLength": 1,
             "type": "string"
           },
           "idempotency_key": {
@@ -1710,16 +1725,35 @@
             "maxLength": 1000,
             "type": "string"
           },
+          "occurred_at": {
+            "description": "The exact time it happened, ISO-8601 with an offset, when known. Not in the future.",
+            "format": "date-time",
+            "type": "string"
+          },
           "occurred_on": {
-            "description": "The day it happened, YYYY-MM-DD. Not in the future.",
+            "description": "The day it happened, YYYY-MM-DD. Not in the future. Give this or occurred_at.",
             "format": "date",
             "type": "string"
           },
+          "subject": {
+            "$ref": "#/$defs/EventSubject",
+            "description": "The one campaign, post or page it is about, so its before and after can read just that."
+          },
           "title": {
-            "description": "What happened, in a few words, e.g. 'Press release: Reddit and X Ads launch'.",
+            "description": "What happened, in a few words, e.g. 'Launched Reddit Ads campaign B'.",
             "maxLength": 140,
             "minLength": 1,
             "type": "string"
+          },
+          "tracker_ids": {
+            "description": "The experiments (trackers) it belongs to, from list_trackers.",
+            "items": {
+              "pattern": "^[0-9a-fA-F-]{36}$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
           },
           "url": {
             "description": "A public link to the change, such as the published release.",
@@ -1728,7 +1762,7 @@
             "type": "string"
           }
         },
-        "required": ["idempotency_key", "occurred_on", "change_type", "title"],
+        "required": ["idempotency_key", "change_type", "title"],
         "type": "object"
       },
       "retry_policy": "backoff",
@@ -8983,6 +9017,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "7c46ebd3a874305bd97397021a5c112bd9d921f771bea52254679e4392f32d34",
+  "registry_revision": "68c7305e2f3776ac73d81e58c9464c9a59e4bd766a8d7471f1489281b80b31b6",
   "schema_version": 1
 }
