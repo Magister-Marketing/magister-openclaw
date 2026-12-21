@@ -1,3 +1,4 @@
+import { registerAgentRunCancel, releaseAgentRunCancel } from "../agents/agent-run-cancel.js";
 import { isAbortRequestText } from "../auto-reply/reply/abort-primitives.js";
 import { emitAgentEvent } from "../infra/agent-events.js";
 
@@ -85,6 +86,7 @@ export function registerChatAbortController(params: {
     if (entry?.controller === controller) {
       params.chatAbortControllers.delete(params.runId);
     }
+    releaseAgentRunCancel(params.runId, controller);
   };
 
   if (!params.sessionKey || params.chatAbortControllers.has(params.runId)) {
@@ -104,6 +106,9 @@ export function registerChatAbortController(params: {
     kind: params.kind,
   };
   params.chatAbortControllers.set(params.runId, entry);
+  if (params.kind === "agent") {
+    registerAgentRunCancel(params.runId, controller);
+  }
   return { controller, registered: true, entry, cleanup };
 }
 

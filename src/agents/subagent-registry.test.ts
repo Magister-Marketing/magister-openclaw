@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerChatAbortController } from "../gateway/chat-abort.js";
 
 const noop = () => {};
 const waitForFast = <T>(callback: () => T | Promise<T>) =>
@@ -697,6 +698,24 @@ describe("subagent registry seam flow", () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(mocks.runSubagentAnnounceFlow).not.toHaveBeenCalled();
+    });
+
+    it("cancels the run itself, even one that is still starting", async () => {
+      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
+        request.method === "agent.wait" ? await new Promise(() => {}) : {},
+      );
+      const run = registerChatAbortController({
+        chatAbortControllers: new Map(),
+        runId: "run-stop",
+        sessionId: "not-in-the-store-yet",
+        sessionKey: "agent:main:subagent:child",
+        timeoutMs: 60_000,
+        kind: "agent",
+      });
+      registerChild();
+      mod.markSubagentRunTerminated({ runId: "run-stop", initiatedBy: "requester" });
+      expect(run.controller.signal.aborted).toBe(true);
+      run.cleanup();
     });
 
     it("tells the completion webhook the person did it, so no failure card appears", async () => {

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { releaseAgentRunCancel } from "../../agents/agent-run-cancel.js";
 import {
   listAgentIds,
   resolveDefaultAgentId,
@@ -594,6 +595,7 @@ function dispatchAgentRunFromGateway(params: {
       if (entry?.controller === params.abortController) {
         params.context.chatAbortControllers.delete(params.runId);
       }
+      releaseAgentRunCancel(params.runId, params.abortController);
     });
 }
 

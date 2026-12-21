@@ -6,6 +6,7 @@ import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
 import { createRunningTaskRun } from "../tasks/detached-task-runtime.js";
 import { normalizeDeliveryContext } from "../utils/delivery-context.shared.js";
 import type { DeliveryContext } from "../utils/delivery-context.types.js";
+import { cancelAgentRun } from "./agent-run-cancel.js";
 import { isRecoverableAgentWaitError, waitForAgentRun } from "./run-wait.js";
 import type { ensureRuntimePluginsLoaded as ensureRuntimePluginsLoadedFn } from "./runtime-plugins.js";
 import { type SubagentRunOutcome, withSubagentOutcomeTiming } from "./subagent-announce-output.js";
@@ -518,6 +519,8 @@ export function createSubagentRunManager(params: {
         },
       );
       entry.endedReason = SUBAGENT_ENDED_REASON_KILLED;
+      // By run id: a child still starting has no session to look it up by.
+      cancelAgentRun(runId);
       entry.cleanupHandled = true;
       entry.cleanupCompletedAt = now;
       entry.suppressAnnounceReason = markParams.initiatedBy ? "stopped" : "killed";
