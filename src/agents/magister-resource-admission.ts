@@ -47,8 +47,10 @@ async function memoryRatio(cgroupRoot: string, meminfoPath: string): Promise<num
     readIfPresent(path.join(cgroupRoot, "memory.stat")),
   ]);
   const cache = Number(stat?.match(/^inactive_file (\d+)/m)?.[1] ?? 0);
+  const current = Number(currentRaw.trim());
   return shareOf(
-    Math.max(0, Number(currentRaw.trim()) - cache),
+    // A negative reading is broken telemetry, not an empty machine.
+    current < 0 ? current : Math.max(0, current - cache),
     maximumRaw.trim() === "max" ? os.totalmem() : Number(maximumRaw.trim()),
   );
 }
@@ -70,7 +72,7 @@ export async function resolveMagisterResourceAdmission(params?: {
   }
   try {
     const ratio = await memoryRatio(
-      params?.cgroupRoot ?? "/sys/fs/cgroup",
+      params?.cgroupRoot ?? env.MAGISTER_CGROUP_ROOT ?? "/sys/fs/cgroup",
       params?.meminfoPath ?? "/proc/meminfo",
     );
     return {

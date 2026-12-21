@@ -66,6 +66,17 @@ describe("Magister resource admission", () => {
     expect(result.memoryRatio).toBeCloseTo(0.4);
   });
 
+  it("refuses a negative reading instead of taking it for an empty machine", async () => {
+    const result = await resolveMagisterResourceAdmission({
+      env: { MAGISTER_RESOURCE_ADMISSION_ENABLED: "1" },
+      cgroupRoot: cgroup(-1, 1000),
+    });
+    expect(result).toMatchObject({
+      allowChild: false,
+      reason: "machine_memory_telemetry_unavailable",
+    });
+  });
+
   it("pauses children and preprocessing at 70 percent", async () => {
     const result = await resolveMagisterResourceAdmission({
       env: { MAGISTER_RESOURCE_ADMISSION_ENABLED: "1" },

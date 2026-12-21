@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AnnounceQueueItem,
+  dropQueuedAnnounces,
   enqueueAnnounce,
   resetAnnounceQueuesForTests,
 } from "./subagent-announce-queue.js";
@@ -273,6 +274,53 @@ describe("subagent-announce-queue", () => {
     parentBusy = false;
     await vi.advanceTimersByTimeAsync(250);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets what waits for a stopped session, and only that", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(async () => {});
+    let busy = true;
+    for (const session of ["agent:main:stopped", "agent:main:other"]) {
+      enqueueAnnounce({
+        key: session,
+        item: { prompt: session, enqueuedAt: Date.now(), sessionKey: session },
+        settings: { mode: "followup", debounceMs: 0 },
+        send,
+        shouldDefer: () => busy,
+      });
+    }
+    dropQueuedAnnounces("agent:main:stopped");
+    busy = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ sessionKey: "agent:main:other" }));
+  });
+
+  it("still sends a report that arrives while a stopped session's last one is being sent", async () => {
+    vi.useFakeTimers();
+    const sent: string[] = [];
+    let finishFirst = () => {};
+    const add = (prompt: string) =>
+      enqueueAnnounce({
+        key: "agent:main:chat",
+        item: { prompt, enqueuedAt: Date.now(), sessionKey: "agent:main:chat" },
+        settings: { mode: "followup", debounceMs: 0 },
+        send: async (item) => {
+          sent.push(item.prompt);
+          if (item.prompt === "before stop") {
+            await new Promise<void>((resolve) => (finishFirst = resolve));
+          }
+        },
+      });
+    add("before stop");
+    await vi.advanceTimersByTimeAsync(1_000);
+    dropQueuedAnnounces("agent:main:chat");
+    add("after stop");
+    finishFirst();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(sent).toEqual(["before stop", "after stop"]);
   });
 
   it("polls deferred items at the configured cadence after the first debounce", async () => {

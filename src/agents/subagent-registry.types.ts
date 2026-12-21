@@ -45,7 +45,8 @@ export type SubagentRunRecord = {
   archiveAtMs?: number;
   cleanupCompletedAt?: number;
   cleanupHandled?: boolean;
-  suppressAnnounceReason?: "steer-restart" | "killed";
+  /** "stopped": the person stopped the chat. Unlike "killed", a late result never undoes it. */
+  suppressAnnounceReason?: "steer-restart" | "killed" | "stopped";
   expectsCompletionMessage?: boolean;
   announceRetryCount?: number;
   lastAnnounceRetryAt?: number;

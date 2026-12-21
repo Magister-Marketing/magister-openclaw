@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { resolveMagisterResourceAdmission } from "openclaw/plugin-sdk/process-runtime";
 import {
   type IngestionResult,
   IngestionError,
@@ -9,7 +10,7 @@ import {
   fsyncPath,
 } from "./corpus-contract.js";
 import { extractSource } from "./corpus-extraction.js";
-import { corpusDiskState, corpusPreprocessingAllowed } from "./corpus-index.js";
+import { corpusDiskState } from "./corpus-index.js";
 import { assertMimeAgreement, detectMime } from "./corpus-mime.js";
 import { assertCorpusPathQuotas, corpusStagingDir } from "./corpus-quota.js";
 import { CorpusStore, type CorpusSource } from "./corpus-store.js";
@@ -237,7 +238,7 @@ export async function ingestOne(params: {
   if (params.extract && !disk.extractionAllowed) {
     throw new IngestionError("disk usage is above the 85% extraction watermark", 507);
   }
-  if (params.extract && !(await corpusPreprocessingAllowed())) {
+  if (params.extract && !(await resolveMagisterResourceAdmission()).allowPreprocessing) {
     throw new IngestionError("extraction is paused by machine memory admission", 503);
   }
   const stagingDir = corpusStagingDir(params.workspace);

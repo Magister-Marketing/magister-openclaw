@@ -360,6 +360,9 @@ export function createSubagentRegistryLifecycleController(params: {
     };
   };
 
+  /** Reports being delivered now, so that stopping the chat can call them off. */
+  const announcesInFlight = new Map<string, AbortController>();
+
   const markPendingFinalDelivery = (args: { entry: SubagentRunRecord; error?: string }) => {
     const now = Date.now();
     const payload: PendingFinalDeliveryPayload = loadPendingFinalDeliveryPayload(args.entry);
@@ -376,7 +379,7 @@ export function createSubagentRegistryLifecycleController(params: {
   const finalizeResumedAnnounceGiveUp = async (giveUpParams: {
     runId: string;
     entry: SubagentRunRecord;
-    reason: "retry-limit" | "expiry";
+    reason: "retry-limit" | "expiry" | "stopped";
   }) => {
     clearPendingFinalDelivery(giveUpParams.entry);
     safeSetSubagentTaskDeliveryStatus({
@@ -404,6 +407,30 @@ export function createSubagentRegistryLifecycleController(params: {
       completedAt: Date.now(),
     });
     await emitCompletionEndedHookIfNeeded(giveUpParams.entry, completionReason);
+  };
+
+  const dropSubagentReport = (runId: string): boolean => {
+    const entry = params.runs.get(runId);
+    if (!entry || typeof entry.endedAt !== "number") {
+      return false;
+    }
+    if (entry.cleanupCompletedAt) {
+      // Killed earlier: a late result would undo that, but not a stop.
+      if (entry.suppressAnnounceReason === "killed") {
+        entry.suppressAnnounceReason = "stopped";
+        params.persist();
+      }
+      return false;
+    }
+    entry.suppressAnnounceReason = "stopped";
+    entry.cleanupHandled = true;
+    entry.cleanupCompletedAt = Date.now();
+    params.persist();
+    announcesInFlight.get(runId)?.abort();
+    void finalizeResumedAnnounceGiveUp({ runId, entry, reason: "stopped" }).catch((err) => {
+      defaultRuntime.log(`[warn] subagent stop cleanup failed (${runId}): ${String(err)}`);
+    });
+    return true;
   };
 
   const beginSubagentCleanup = (runId: string) => {
@@ -537,7 +564,9 @@ export function createSubagentRegistryLifecycleController(params: {
     },
   ) => {
     const entry = params.runs.get(runId);
-    if (!entry) {
+    // A stopped chat's report was already settled by dropSubagentReport: the
+    // attempt it interrupted must not schedule another.
+    if (!entry || entry.suppressAnnounceReason === "stopped") {
       return;
     }
     if (didAnnounce) {
@@ -714,8 +743,11 @@ export function createSubagentRegistryLifecycleController(params: {
       });
     };
 
+    const inFlight = new AbortController();
+    announcesInFlight.set(runId, inFlight);
     void params
       .runSubagentAnnounceFlow({
+        signal: inFlight.signal,
         childSessionKey: pendingPayload.childSessionKey,
         childRunId: pendingPayload.childRunId,
         requesterSessionKey: pendingPayload.requesterSessionKey,
@@ -758,6 +790,11 @@ export function createSubagentRegistryLifecycleController(params: {
           `[warn] Subagent announce flow failed during cleanup for run ${runId}: ${String(error)}`,
         );
         finalizeAnnounceCleanup(false);
+      })
+      .finally(() => {
+        if (announcesInFlight.get(runId) === inFlight) {
+          announcesInFlight.delete(runId);
+        }
       });
     return true;
   };
@@ -889,6 +926,7 @@ export function createSubagentRegistryLifecycleController(params: {
     clearScheduledResumeTimers,
     completeCleanupBookkeeping,
     completeSubagentRun,
+    dropSubagentReport,
     finalizeResumedAnnounceGiveUp,
     refreshFrozenResultFromSession,
     startSubagentAnnounceCleanupFlow,

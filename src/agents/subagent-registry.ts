@@ -1155,10 +1155,17 @@ export function markSubagentRunTerminated(params: {
   runId?: string;
   childSessionKey?: string;
   reason?: string;
-  /** "requester" when the owning session killed its own child (subagents kill). */
-  initiatedBy?: "requester";
+  /** "requester": the owning session killed its own child (subagents kill).
+   * "stop": the person stopped the chat the child worked for. */
+  initiatedBy?: "requester" | "stop";
 }): number {
   return subagentRunManager.markSubagentRunTerminated(params);
+}
+
+/** The chat a finished child worked for was stopped: its report must not start a
+ * new turn there. Returns whether a report was still on its way. */
+export function dropSubagentReport(runId: string): boolean {
+  return subagentLifecycleController.dropSubagentReport(runId);
 }
 
 export function listSubagentRunsForRequester(

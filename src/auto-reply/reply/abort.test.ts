@@ -40,6 +40,7 @@ const subagentRegistryMocks = vi.hoisted(() => ({
   getLatestSubagentRunByChildSessionKey: vi.fn<
     (childSessionKey: string) => SubagentRunRecord | null
   >(() => null),
+  dropSubagentReport: vi.fn(() => true),
   markSubagentRunTerminated: vi.fn(() => 1),
 }));
 
@@ -48,6 +49,7 @@ vi.mock("../../agents/subagent-registry.js", () => ({
     subagentRegistryMocks.getLatestSubagentRunByChildSessionKey,
   listSubagentRunsForRequester: subagentRegistryMocks.listSubagentRunsForRequester,
   listSubagentRunsForController: subagentRegistryMocks.listSubagentRunsForRequester,
+  dropSubagentReport: subagentRegistryMocks.dropSubagentReport,
   markSubagentRunTerminated: subagentRegistryMocks.markSubagentRunTerminated,
 }));
 
@@ -180,6 +182,7 @@ describe("abort detection", () => {
       getLatestSubagentRunByChildSessionKey:
         subagentRegistryMocks.getLatestSubagentRunByChildSessionKey,
       listSubagentRunsForController: subagentRegistryMocks.listSubagentRunsForRequester,
+      dropSubagentReport: subagentRegistryMocks.dropSubagentReport,
       markSubagentRunTerminated: subagentRegistryMocks.markSubagentRunTerminated,
     });
     queueCleanupTesting.setDepsForTests({
@@ -675,8 +678,11 @@ describe("abort detection", () => {
     expect(result.stoppedSubagents).toBe(1);
     expectSessionLaneCleared(depth2Key);
     expect(subagentRegistryMocks.markSubagentRunTerminated).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: "run-2", childSessionKey: depth2Key }),
+      expect.objectContaining({ runId: "run-2", childSessionKey: depth2Key, initiatedBy: "stop" }),
     );
+    // The ended one may still have a report on its way to the stopped chat.
+    expect(subagentRegistryMocks.dropSubagentReport).toHaveBeenCalledWith("run-1");
+    expect(subagentRegistryMocks.dropSubagentReport).not.toHaveBeenCalledWith("run-2");
   });
 
   it("cascade stop still traverses an ended current parent when a stale older active row exists", async () => {

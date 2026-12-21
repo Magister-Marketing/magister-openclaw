@@ -1,7 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PARSER_VERSION } from "./corpus-contract.js";
 import { corpusQuotaConfig } from "./corpus-quota.js";
@@ -377,30 +375,4 @@ export async function corpusDiskState(workspace: string): Promise<{
     }
   }
   return { usedPercent, extractionAllowed: usedPercent < 85, cacheEvicted };
-}
-
-export async function corpusPreprocessingAllowed(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> {
-  if (env.MAGISTER_RESOURCE_ADMISSION_ENABLED !== "1") {
-    return true;
-  }
-  const root = env.MAGISTER_CGROUP_ROOT ?? "/sys/fs/cgroup";
-  try {
-    const [currentRaw, maximumRaw] = await Promise.all([
-      fs.promises.readFile(path.join(root, "memory.current"), "utf8"),
-      fs.promises.readFile(path.join(root, "memory.max"), "utf8"),
-    ]);
-    const current = Number(currentRaw.trim());
-    const maximum = maximumRaw.trim() === "max" ? os.totalmem() : Number(maximumRaw.trim());
-    return (
-      Number.isFinite(current) &&
-      current >= 0 &&
-      Number.isFinite(maximum) &&
-      maximum > 0 &&
-      current / maximum < 0.7
-    );
-  } catch {
-    return false;
-  }
 }

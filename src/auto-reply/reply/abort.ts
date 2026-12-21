@@ -1,7 +1,9 @@
 import { getAcpSessionManager } from "../../acp/control-plane/manager.js";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { abortEmbeddedPiRun } from "../../agents/pi-embedded-runner/runs.js";
+import { dropQueuedAnnounces } from "../../agents/subagent-announce-queue.js";
 import {
+  dropSubagentReport,
   getLatestSubagentRunByChildSessionKey,
   listSubagentRunsForController,
   markSubagentRunTerminated,
@@ -58,6 +60,7 @@ export {
 const defaultAbortDeps = {
   getAcpSessionManager,
   abortEmbeddedPiRun,
+  dropSubagentReport,
   getLatestSubagentRunByChildSessionKey,
   listSubagentRunsForController,
   markSubagentRunTerminated,
@@ -72,6 +75,7 @@ export const __testing = {
     abortDeps.getAcpSessionManager =
       deps?.getAcpSessionManager ?? defaultAbortDeps.getAcpSessionManager;
     abortDeps.abortEmbeddedPiRun = deps?.abortEmbeddedPiRun ?? defaultAbortDeps.abortEmbeddedPiRun;
+    abortDeps.dropSubagentReport = deps?.dropSubagentReport ?? defaultAbortDeps.dropSubagentReport;
     abortDeps.getLatestSubagentRunByChildSessionKey =
       deps?.getLatestSubagentRunByChildSessionKey ??
       defaultAbortDeps.getLatestSubagentRunByChildSessionKey;
@@ -83,6 +87,7 @@ export const __testing = {
   resetDepsForTests(): void {
     abortDeps.getAcpSessionManager = defaultAbortDeps.getAcpSessionManager;
     abortDeps.abortEmbeddedPiRun = defaultAbortDeps.abortEmbeddedPiRun;
+    abortDeps.dropSubagentReport = defaultAbortDeps.dropSubagentReport;
     abortDeps.getLatestSubagentRunByChildSessionKey =
       defaultAbortDeps.getLatestSubagentRunByChildSessionKey;
     abortDeps.listSubagentRunsForController = defaultAbortDeps.listSubagentRunsForController;
@@ -133,6 +138,8 @@ function normalizeRequesterSessionKey(
   return resolveInternalSessionKey({ key: cleaned, alias, mainKey });
 }
 
+/** A stopped chat stays stopped: its running children end, and the reports of the
+ * finished ones no longer start a turn. */
 export function stopSubagentsForRequester(params: {
   cfg: OpenClawConfig;
   requesterSessionKey?: string;
@@ -141,6 +148,7 @@ export function stopSubagentsForRequester(params: {
   if (!requesterKey) {
     return { stopped: 0 };
   }
+  dropQueuedAnnounces(requesterKey);
   const dedupedRunsByChildKey = new Map<string, SubagentRunRecord>();
   for (const run of abortDeps.listSubagentRunsForController(requesterKey)) {
     const childKey = normalizeOptionalString(run.childSessionKey);
@@ -201,11 +209,14 @@ export function stopSubagentsForRequester(params: {
           runId: run.runId,
           childSessionKey: childKey,
           reason: "killed",
+          initiatedBy: "stop",
         }) > 0;
 
       if (markedTerminated || aborted || cleared.followupCleared > 0 || cleared.laneCleared > 0) {
         stopped += 1;
       }
+    } else {
+      abortDeps.dropSubagentReport(run.runId);
     }
 
     // Cascade: also stop any sub-sub-agents spawned by this child.

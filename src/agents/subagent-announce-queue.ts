@@ -268,12 +268,27 @@ function scheduleAnnounceDrain(key: string) {
     } finally {
       queue.draining = false;
       if (queue.items.length === 0 && queue.droppedCount === 0) {
-        ANNOUNCE_QUEUES.delete(key);
+        if (ANNOUNCE_QUEUES.get(key) === queue) {
+          ANNOUNCE_QUEUES.delete(key);
+        }
       } else {
         scheduleAnnounceDrain(key);
       }
     }
   })();
+}
+
+/** Forget what waits to be reported to a session that was stopped. */
+export function dropQueuedAnnounces(sessionKey: string): void {
+  for (const [key, queue] of ANNOUNCE_QUEUES) {
+    if (queue.items.some((item) => item.sessionKey === sessionKey)) {
+      // Later reports get a queue of their own: this one's drain loop may be
+      // sending, and removes its first item when that ends.
+      ANNOUNCE_QUEUES.delete(key);
+      queue.items.length = 0;
+      clearQueueSummaryState(queue);
+    }
+  }
 }
 
 export function enqueueAnnounce(params: {

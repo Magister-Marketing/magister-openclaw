@@ -478,8 +478,9 @@ export function createSubagentRunManager(params: {
     runId?: string;
     childSessionKey?: string;
     reason?: string;
-    /** "requester" when the owning session killed its own child (subagents kill). */
-    initiatedBy?: "requester";
+    /** "requester": the owning session killed its own child (subagents kill).
+     * "stop": the person stopped the chat the child worked for. */
+    initiatedBy?: "requester" | "stop";
   }): number => {
     const runIds = new Set<string>();
     if (typeof markParams.runId === "string" && markParams.runId.trim()) {
@@ -520,7 +521,7 @@ export function createSubagentRunManager(params: {
       entry.endedReason = SUBAGENT_ENDED_REASON_KILLED;
       entry.cleanupHandled = true;
       entry.cleanupCompletedAt = now;
-      entry.suppressAnnounceReason = "killed";
+      entry.suppressAnnounceReason = markParams.initiatedBy === "stop" ? "stopped" : "killed";
       if (!entriesByChildSessionKey.has(entry.childSessionKey)) {
         entriesByChildSessionKey.set(entry.childSessionKey, entry);
       }
@@ -537,7 +538,7 @@ export function createSubagentRunManager(params: {
             accountId: entry.requesterOrigin?.accountId,
             outcome: SUBAGENT_ENDED_OUTCOME_KILLED,
             error: reason,
-            killedByRequester: markParams.initiatedBy === "requester" ? true : undefined,
+            killedByRequester: markParams.initiatedBy ? true : undefined,
             inFlightRunIds: params.endedHookInFlightRunIds,
             persist: () => params.persist(),
           });

@@ -681,6 +681,21 @@ describe("Magister corpus ingestion", () => {
     expect(JSON.parse(response.body).message).toContain("machine memory admission");
   });
 
+  it("reads files on a machine without a memory cgroup, as every Fly machine is", async () => {
+    const root = workspace();
+    process.env.MAGISTER_RESOURCE_ADMISSION_ENABLED = "1";
+    process.env.MAGISTER_CGROUP_ROOT = path.join(root, "no-cgroup");
+    const readFile = fs.promises.readFile;
+    vi.spyOn(fs.promises, "readFile").mockImplementation((async (file: string, ...rest: never[]) =>
+      file === "/proc/meminfo"
+        ? "MemTotal: 1000 kB\nMemAvailable: 660 kB\n"
+        : await (readFile as (...args: unknown[]) => Promise<unknown>)(file, ...rest)) as never);
+
+    const response = await request({ files: [file("read.txt", "bounded")], extract: true });
+
+    expect(response.statusCode).toBe(200);
+  });
+
   it("reserves disk headroom for checkpoints and the durable outbox", async () => {
     process.env.MAGISTER_CORPUS_RESERVED_HEADROOM_BYTES = String(1024 * 1024);
     vi.mocked(fs.promises.statfs).mockResolvedValue({
