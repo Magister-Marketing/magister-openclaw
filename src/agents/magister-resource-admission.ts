@@ -11,22 +11,52 @@ export type MagisterResourceAdmission = {
   reason?: string;
 };
 
-async function memoryRatio(cgroupRoot: string): Promise<number> {
-  const [currentRaw, maximumRaw] = await Promise.all([
-    fs.readFile(path.join(cgroupRoot, "memory.current"), "utf8"),
-    fs.readFile(path.join(cgroupRoot, "memory.max"), "utf8"),
-  ]);
-  const current = Number(currentRaw.trim());
-  const maximum = maximumRaw.trim() === "max" ? os.totalmem() : Number(maximumRaw.trim());
-  if (!Number.isFinite(current) || current < 0 || !Number.isFinite(maximum) || maximum <= 0) {
-    throw new Error("invalid cgroup memory telemetry");
+async function readIfPresent(file: string): Promise<string | null> {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
   }
-  return Math.min(1, current / maximum);
+}
+
+function shareOf(used: number, total: number): number {
+  if (!Number.isFinite(used) || used < 0 || !Number.isFinite(total) || total <= 0) {
+    throw new Error("invalid memory telemetry");
+  }
+  return Math.min(1, used / total);
+}
+
+/** The memory in use that cannot be taken back, as a share of what there is.
+ * The file cache is not counted: the kernel gives it up when memory is needed. */
+async function memoryRatio(cgroupRoot: string, meminfoPath: string): Promise<number> {
+  const currentRaw = await readIfPresent(path.join(cgroupRoot, "memory.current"));
+  if (currentRaw === null) {
+    // A Fly machine is a whole VM with no memory cgroup at this path: its own
+    // memory is the limit.
+    const meminfo = await fs.readFile(meminfoPath, "utf8");
+    const kilobytes = (name: string) =>
+      Number(meminfo.match(new RegExp(`^${name}:\\s+(\\d+) kB`, "m"))?.[1] ?? Number.NaN);
+    const total = kilobytes("MemTotal");
+    return shareOf(total - kilobytes("MemAvailable"), total);
+  }
+  const [maximumRaw, stat] = await Promise.all([
+    fs.readFile(path.join(cgroupRoot, "memory.max"), "utf8"),
+    readIfPresent(path.join(cgroupRoot, "memory.stat")),
+  ]);
+  const cache = Number(stat?.match(/^inactive_file (\d+)/m)?.[1] ?? 0);
+  return shareOf(
+    Math.max(0, Number(currentRaw.trim()) - cache),
+    maximumRaw.trim() === "max" ? os.totalmem() : Number(maximumRaw.trim()),
+  );
 }
 
 export async function resolveMagisterResourceAdmission(params?: {
   env?: NodeJS.ProcessEnv;
   cgroupRoot?: string;
+  meminfoPath?: string;
 }): Promise<MagisterResourceAdmission> {
   const env = params?.env ?? process.env;
   if (env.MAGISTER_RESOURCE_ADMISSION_ENABLED !== "1") {
@@ -39,7 +69,10 @@ export async function resolveMagisterResourceAdmission(params?: {
     };
   }
   try {
-    const ratio = await memoryRatio(params?.cgroupRoot ?? "/sys/fs/cgroup");
+    const ratio = await memoryRatio(
+      params?.cgroupRoot ?? "/sys/fs/cgroup",
+      params?.meminfoPath ?? "/proc/meminfo",
+    );
     return {
       enabled: true,
       memoryRatio: ratio,
