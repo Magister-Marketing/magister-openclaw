@@ -1155,9 +1155,8 @@ export function markSubagentRunTerminated(params: {
   runId?: string;
   childSessionKey?: string;
   reason?: string;
-  /** "requester": the owning session killed its own child (subagents kill).
-   * "stop": the person stopped the chat the child worked for. */
-  initiatedBy?: "requester" | "stop";
+  /** "requester": the chat ended its own child, or was stopped by the person. */
+  initiatedBy?: "requester";
 }): number {
   return subagentRunManager.markSubagentRunTerminated(params);
 }

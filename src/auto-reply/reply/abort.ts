@@ -209,7 +209,7 @@ export function stopSubagentsForRequester(params: {
           runId: run.runId,
           childSessionKey: childKey,
           reason: "killed",
-          initiatedBy: "stop",
+          initiatedBy: "requester",
         }) > 0;
 
       if (markedTerminated || aborted || cleared.followupCleared > 0 || cleared.laneCleared > 0) {

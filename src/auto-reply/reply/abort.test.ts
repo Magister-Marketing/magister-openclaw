@@ -678,7 +678,11 @@ describe("abort detection", () => {
     expect(result.stoppedSubagents).toBe(1);
     expectSessionLaneCleared(depth2Key);
     expect(subagentRegistryMocks.markSubagentRunTerminated).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: "run-2", childSessionKey: depth2Key, initiatedBy: "stop" }),
+      expect.objectContaining({
+        runId: "run-2",
+        childSessionKey: depth2Key,
+        initiatedBy: "requester",
+      }),
     );
     // The ended one may still have a report on its way to the stopped chat.
     expect(subagentRegistryMocks.dropSubagentReport).toHaveBeenCalledWith("run-1");

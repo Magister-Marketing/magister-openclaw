@@ -679,30 +679,19 @@ describe("subagent registry seam flow", () => {
       expect(mocks.runSubagentAnnounceFlow).toHaveBeenCalledTimes(tries);
     });
 
-    it("keeps a stopped child quiet when its result still arrives", async () => {
+    it("keeps a child its chat ended quiet when its result still arrives", async () => {
       let finish: (value: unknown) => void = () => {};
       mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
         request.method === "agent.wait" ? await new Promise((resolve) => (finish = resolve)) : {},
       );
       registerChild();
       expect(
-        mod.markSubagentRunTerminated({ runId: "run-stop", reason: "killed", initiatedBy: "stop" }),
+        mod.markSubagentRunTerminated({
+          runId: "run-stop",
+          reason: "killed",
+          initiatedBy: "requester",
+        }),
       ).toBe(1);
-
-      finish({ status: "ok", startedAt: 111, endedAt: 222 });
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mocks.runSubagentAnnounceFlow).not.toHaveBeenCalled();
-    });
-
-    it("keeps a child the agent had ended itself quiet too", async () => {
-      let finish: (value: unknown) => void = () => {};
-      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
-        request.method === "agent.wait" ? await new Promise((resolve) => (finish = resolve)) : {},
-      );
-      registerChild();
-      mod.markSubagentRunTerminated({ runId: "run-stop", initiatedBy: "requester" });
-      mod.dropSubagentReport("run-stop");
 
       finish({ status: "ok", startedAt: 111, endedAt: 222 });
       await vi.advanceTimersByTimeAsync(60_000);
@@ -719,7 +708,11 @@ describe("subagent registry seam flow", () => {
         request.method === "agent.wait" ? await new Promise(() => {}) : {},
       );
       registerChild();
-      mod.markSubagentRunTerminated({ runId: "run-stop", reason: "killed", initiatedBy: "stop" });
+      mod.markSubagentRunTerminated({
+        runId: "run-stop",
+        reason: "killed",
+        initiatedBy: "requester",
+      });
 
       await waitForFast(() =>
         expect(mocks.runSubagentEnded).toHaveBeenCalledWith(

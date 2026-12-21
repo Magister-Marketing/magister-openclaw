@@ -411,15 +411,7 @@ export function createSubagentRegistryLifecycleController(params: {
 
   const dropSubagentReport = (runId: string): boolean => {
     const entry = params.runs.get(runId);
-    if (!entry || typeof entry.endedAt !== "number") {
-      return false;
-    }
-    if (entry.cleanupCompletedAt) {
-      // Killed earlier: a late result would undo that, but not a stop.
-      if (entry.suppressAnnounceReason === "killed") {
-        entry.suppressAnnounceReason = "stopped";
-        params.persist();
-      }
+    if (!entry || typeof entry.endedAt !== "number" || entry.cleanupCompletedAt) {
       return false;
     }
     entry.suppressAnnounceReason = "stopped";
