@@ -2164,8 +2164,8 @@ export async function runEmbeddedAttempt(
 
       const innerStreamFn = activeSession.agent.streamFn;
       activeSession.agent.streamFn = (model, context, options) => {
-        const signal = runAbortController.signal as AbortSignal & { reason?: unknown };
-        if (yieldDetected && signal.aborted && signal.reason === "sessions_yield") {
+        // Yielded or stopped: this run makes no further model call.
+        if (runAbortController.signal.aborted) {
           return createYieldAbortedResponse(model) as unknown as Awaited<
             ReturnType<typeof innerStreamFn>
           >;
@@ -2435,8 +2435,8 @@ export async function runEmbeddedAttempt(
         idleTimedOut = true;
         abortRun(true, error);
       };
-      const abortable = <T>(promise: Promise<T>): Promise<T> =>
-        abortableWithSignal(runAbortController.signal, promise);
+      const abortable = <T>(work: Promise<T> | (() => Promise<T>)): Promise<T> =>
+        abortableWithSignal(runAbortController.signal, work);
       let promptPresence: PendingPromptPresence | undefined;
 
       const subscription = subscribeEmbeddedPiSession(
@@ -3208,17 +3208,17 @@ export async function runEmbeddedAttempt(
               });
               if (promptSubmission.runtimeOnly) {
                 await markPromptRequestStarted(promptPresence);
-                await abortable(activeSession.prompt(promptForModel));
+                await abortable(() => activeSession.prompt(promptForModel));
               } else {
                 // Only pass images option if there are actually images to pass
                 // This avoids potential issues with models that don't expect the images parameter
                 await markPromptRequestStarted(promptPresence);
                 if (imageResult.images.length > 0) {
-                  await abortable(
+                  await abortable(() =>
                     activeSession.prompt(promptForModel, { images: imageResult.images }),
                   );
                 } else {
-                  await abortable(activeSession.prompt(promptForModel));
+                  await abortable(() => activeSession.prompt(promptForModel));
                 }
               }
             } finally {

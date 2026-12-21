@@ -14,10 +14,15 @@ function makeAbortError(signal: AbortSignal): Error {
   return err;
 }
 
-export function abortable<T>(signal: AbortSignal, promise: Promise<T>): Promise<T> {
+/** Work passed as a function is not started at all once the signal has fired. */
+export function abortable<T>(
+  signal: AbortSignal,
+  work: Promise<T> | (() => Promise<T>),
+): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(makeAbortError(signal));
   }
+  const promise = typeof work === "function" ? work() : work;
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
       signal.removeEventListener("abort", onAbort);
