@@ -159,11 +159,9 @@ describe("Magister action manifest contract", () => {
       }
       expect(JSON.stringify(row.input_schema)).not.toContain("project_id");
       // Prompt composition reviewed Gateway-side; the runtime only reads it.
-      expect(["eager", "deferred"]).toContain(row.schema_delivery);
+      expect(["eager", "found"]).toContain(row.schema_delivery);
     }
-    expect(nativeActionContract.actions.some((row) => row.schema_delivery === "deferred")).toBe(
-      true,
-    );
+    expect(nativeActionContract.actions.some((row) => row.schema_delivery === "found")).toBe(true);
   });
 
   it("routes exact inline permissions through the trusted server-owned card", () => {

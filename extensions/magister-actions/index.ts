@@ -22,6 +22,13 @@ import {
 } from "./corpus-index.js";
 import { handleCorpusIngestion } from "./corpus.js";
 import {
+  createFindTool,
+  createUseTool,
+  FIND_TOOL_NAME,
+  type RankActions,
+  USE_TOOL_NAME,
+} from "./found-tools.js";
+import {
   handleLibraryReconcile,
   hostedLibraryRuntime,
   registerHostedLibraryAuthority,
@@ -184,7 +191,7 @@ type ActionContract = {
   retry_policy?: string;
   approval_policy: "none" | "exact_payload";
   /** Gateway-reviewed prompt composition (gateway/app/actions/schema_delivery.py). */
-  schema_delivery: "eager" | "deferred";
+  schema_delivery: "eager" | "deferred" | "found";
 };
 
 type Contract = {
@@ -1636,6 +1643,56 @@ export function createMagisterActionTool(
   };
 }
 
+/** How long magister_find waits for the Gateway's ranking before ranking by keywords. */
+const FIND_RANKING_TIMEOUT_MS = 12_000;
+
+/**
+ * The Gateway's ranking of contract actions for a query
+ * (`POST /api/agent/actions/find`, gateway/app/routes/native_actions.py),
+ * or null whenever it cannot answer: magister_find then ranks by keywords.
+ */
+export function gatewayActionRanker(
+  api: OpenClawPluginApi,
+  fetchImpl: FetchLike = fetch,
+): RankActions {
+  return async (query, actions, limit) => {
+    const brokerEnabled = process.env.MAGISTER_BROKER_BASE_URL === "http://127.0.0.1:18796";
+    const gatewayToken = process.env.GATEWAY_TOKEN ?? (brokerEnabled ? "broker-local" : undefined);
+    if (!gatewayToken) {
+      return null;
+    }
+    let config: Required<PluginConfig>;
+    try {
+      config = resolveConfig(api);
+    } catch {
+      return null;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), FIND_RANKING_TIMEOUT_MS);
+    try {
+      const response = await fetchImpl(`${config.endpoint}/find`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${gatewayToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ query, actions, limit }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const body = JSON.parse(await readBoundedBody(response, config.maxResponseBytes)) as {
+        actions?: unknown;
+      };
+      return Array.isArray(body.actions)
+        ? body.actions.filter((name): name is string => typeof name === "string")
+        : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+}
+
 export function createContextualMagisterActionTool(
   api: OpenClawPluginApi,
   action: ActionContract,
@@ -1654,6 +1711,8 @@ export const magisterStandaloneToolNames = [
   "move_file",
   "trash_file",
   RUN_CODE_TOOL_NAME,
+  FIND_TOOL_NAME,
+  USE_TOOL_NAME,
 ] as const;
 
 export default definePluginEntry({
@@ -1767,6 +1826,15 @@ export default definePluginEntry({
         },
       );
     }
+    // The actions whose contract delivery is "found" are in neither the tool
+    // list nor the prompt: the model finds them with magister_find and runs
+    // them with magister_use (found-tools.ts). The run's delivery plan gives
+    // both the found actions its policy allows.
+    const rank = gatewayActionRanker(api);
+    api.registerTool(() => createFindTool({ rank }), { name: FIND_TOOL_NAME });
+    api.registerTool(() => createUseTool({ sharedPromptGuidance: MAGISTER_APPROVAL_GUIDANCE }), {
+      name: USE_TOOL_NAME,
+    });
     // Code the agent writes calls the same action tools, through the tools
     // socket (run-code.ts): one call can read, filter and loop over many. The
     // same on every surface (web chat, Slack, workflows); a subagent's own
@@ -1792,6 +1860,7 @@ export default definePluginEntry({
                   );
             },
             (request) => requestStepsApproval(api, context, request),
+            rank,
           ),
           policyPlain: () => plainToolDenyList(api.config) !== null,
           bridge: toolsBridge,

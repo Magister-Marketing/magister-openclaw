@@ -55,6 +55,7 @@ import { setImmediate as yieldToIO } from "node:timers/promises";
 import { jsonResult, type OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { runWithGatewayDrain } from "openclaw/plugin-sdk/process-runtime";
 import { Type } from "typebox";
+import { rankActions, rankByKeywords, type RankActions } from "./found-tools.js";
 
 export const RUN_CODE_TOOL_NAME = "run_code";
 export const SANDBOX_LAUNCHER = "/usr/local/bin/magister-tool-sandbox";
@@ -520,6 +521,8 @@ export function hostedRunner(
   ) => ActionTool | null,
   /** The approval envelope for a run's queued steps, or null when it could not be asked. */
   ask: (request: StepsRequest) => Promise<unknown>,
+  /** The Gateway's ranking, as magister_find uses it; keywords when absent or unanswered. */
+  rank?: RankActions,
 ): Runner {
   const byName = new Map<string, CodeAction>();
   for (const action of actions) {
@@ -566,7 +569,11 @@ export function hostedRunner(
       return { status: 200, answer };
     },
     async search(query, limit) {
-      return searchActions(actions, query, limit);
+      const ranked = await rankActions(actions, query, limit, rank);
+      return ranked.flatMap((name) => {
+        const action = byName.get(name);
+        return action ? [searchEntry(action)] : [];
+      });
     },
     needsApproval(name) {
       const action = byName.get(name);
@@ -578,33 +585,24 @@ export function hostedRunner(
   };
 }
 
-function words(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 1);
+/** What a script's search shows for one action. */
+function searchEntry(action: CodeAction) {
+  return {
+    name: action.action,
+    side_effect: action.side_effect,
+    needs_approval: needsApproval(action),
+    summary: action.description.split(/(?<=\.)\s/)[0],
+    parameters: action.input_schema,
+  };
 }
 
 /** Actions ranked by how many of the query's words their name and summary hold (name counts double). */
 export function searchActions(actions: CodeAction[], query: string, limit: number) {
-  const wanted = new Set(words(query));
-  return actions
-    .map((action) => {
-      const name = new Set(words(action.action));
-      const text = new Set(words(action.description));
-      let score = 0;
-      for (const word of wanted) {
-        score += (name.has(word) ? 2 : 0) + (text.has(word) ? 1 : 0);
-      }
-      return { action, score };
-    })
-    .filter((hit) => hit.score > 0)
-    .toSorted((a, b) => b.score - a.score || a.action.action.localeCompare(b.action.action))
-    .slice(0, limit)
-    .map(({ action }) => ({
-      name: action.action,
-      side_effect: action.side_effect,
-      needs_approval: needsApproval(action),
-      summary: action.description.split(/(?<=\.)\s/)[0],
-      parameters: action.input_schema,
-    }));
+  const byName = new Map(actions.map((action) => [action.action, action] as const));
+  return rankByKeywords(actions, query, limit).flatMap((name) => {
+    const action = byName.get(name);
+    return action ? [searchEntry(action)] : [];
+  });
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown) {

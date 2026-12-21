@@ -12,6 +12,8 @@
       "move_file",
       "trash_file",
       "run_code",
+      "magister_find",
+      "magister_use",
       "magister_list_assets",
       "magister_read_asset",
       "magister_get_brand",
