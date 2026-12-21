@@ -528,6 +528,22 @@ function cachedDescriptorsCoverToolNames(params: {
   return params.toolNames.every((name) => descriptorNames.has(normalizeToolName(name)));
 }
 
+/**
+ * A cached tool's call runs a tool the plugin builds afresh, whose found-tool
+ * catalog is empty: give it what the run's plan put in the wrapper's.
+ */
+function shareFoundToolCatalog(wrapper: AnyAgentTool, runtimeTool: AnyAgentTool): void {
+  const planned = (wrapper as { foundToolCatalog?: unknown }).foundToolCatalog;
+  const fresh = (runtimeTool as { foundToolCatalog?: unknown }).foundToolCatalog;
+  if (!(planned instanceof Map) || !(fresh instanceof Map) || planned === fresh) {
+    return;
+  }
+  fresh.clear();
+  for (const [name, tool] of planned) {
+    fresh.set(name, tool);
+  }
+}
+
 function createCachedDescriptorPluginTool(params: {
   descriptor: CachedPluginToolDescriptor;
   ctx: OpenClawPluginToolContext;
@@ -572,6 +588,7 @@ function createCachedDescriptorPluginTool(params: {
         }
         const runtimeTool = toolRaw as AnyAgentTool;
         if (normalizeToolName(runtimeTool.name) === normalizeToolName(toolName)) {
+          shareFoundToolCatalog(tool, runtimeTool);
           return runtimeTool.execute(toolCallId, executeParams, signal, onUpdate);
         }
       }
@@ -592,6 +609,12 @@ function createCachedDescriptorPluginTool(params: {
   }
   if (params.descriptor.schemaDelivery) {
     tool.schemaDelivery = params.descriptor.schemaDelivery;
+  }
+  if (params.descriptor.foundToolCatalog) {
+    Object.assign(tool, {
+      foundToolCatalog: new Map<string, AnyAgentTool>(),
+      ...(params.descriptor.foundToolInvoker ? { foundToolInvoker: true } : {}),
+    });
   }
   setPluginToolMeta(tool, {
     pluginId,

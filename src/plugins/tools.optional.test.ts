@@ -1622,6 +1622,48 @@ describe("resolvePluginTools optional tools", () => {
     expect(factory).toHaveBeenCalledTimes(2);
   });
 
+  it("hands the run's found-tool catalog to the tool a cached call builds", async () => {
+    const factory = vi.fn(() => {
+      const catalog = new Map<string, unknown>();
+      return {
+        ...makeTool("found_invoker"),
+        foundToolCatalog: catalog,
+        foundToolInvoker: true,
+        async execute() {
+          return { content: [{ type: "text", text: [...catalog.keys()].join(",") || "empty" }] };
+        },
+      };
+    });
+    setRegistry([
+      {
+        pluginId: "found-test",
+        optional: false,
+        source: "/tmp/found-test.js",
+        names: ["found_invoker"],
+        factory,
+      },
+    ]);
+
+    resolvePluginTools(createResolveToolsParams({ context: createContext() }));
+    const [cached] = resolvePluginTools(createResolveToolsParams({ context: createContext() }));
+    const holder = cached as unknown as {
+      foundToolCatalog?: Map<string, unknown>;
+      foundToolInvoker?: boolean;
+    };
+
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(holder.foundToolCatalog).toBeInstanceOf(Map);
+    expect(holder.foundToolInvoker).toBe(true);
+    // What the run's delivery plan does: fill the wrapper (or a spread copy of it).
+    const spread = { ...holder };
+    spread.foundToolCatalog?.set("magister_create_blog_post", {});
+
+    await expect(cached?.execute("call", {}, undefined)).resolves.toEqual({
+      content: [{ type: "text", text: "magister_create_blog_post" }],
+    });
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
   it("reuses cached plugin tool descriptors across session identity changes", async () => {
     const factory = vi.fn((rawCtx: unknown) => {
       const ctx = rawCtx as { sessionId?: string };

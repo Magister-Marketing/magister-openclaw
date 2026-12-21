@@ -433,3 +433,93 @@ describe("requested eager schemas (x-magister-eager-schemas)", () => {
     expect([...plan.deferredToolNames]).toEqual(["image_generate"]);
   });
 });
+
+describe("found tools", () => {
+  const found = () => makeTool("magister_create_blog_post", { schemaDelivery: "found" });
+  const holder = (name: string, invoker: boolean) =>
+    makeTool(name, {
+      foundToolCatalog: new Map(),
+      ...(invoker ? { foundToolInvoker: true } : {}),
+    } as Partial<AnyAgentTool>) as AnyAgentTool & { foundToolCatalog: Map<string, AnyAgentTool> };
+
+  it("keeps found tools out of the prompt and the directory and gives them to finder and invoker", () => {
+    const use = holder("magister_use", true);
+    const find = holder("magister_find", false);
+    const describeTool = createToolDescribeTool();
+    const plan = planToolSchemaDelivery([describeTool, eager(), deferred(), found(), use, find]);
+
+    expect(plan.promptTools.map((tool) => tool.name)).toEqual([
+      TOOL_DESCRIBE_TOOL_NAME,
+      "magister_get_brand",
+      "magister_use",
+      "magister_find",
+    ]);
+    expect(plan.deferredTools.map((tool) => tool.name)).toEqual(["magister_send_brief"]);
+    expect(plan.tools.map((tool) => tool.name)).toContain("magister_create_blog_post");
+    expect([...plan.foundTools.keys()]).toEqual(["magister_create_blog_post"]);
+    expect(plan.foundToolInvokerName).toBe("magister_use");
+    expect([...use.foundToolCatalog.keys()]).toEqual(["magister_create_blog_post"]);
+    expect([...find.foundToolCatalog.keys()]).toEqual(["magister_create_blog_post"]);
+  });
+
+  it.each([
+    ["the invoker", ["magister_find"]],
+    ["the finder", ["magister_use"]],
+  ])("ships found tools eagerly when policy denied %s", (_missing, holders) => {
+    const tools = [
+      eager(),
+      found(),
+      ...holders.map((name) => holder(name, name === "magister_use")),
+    ];
+    const plan = planToolSchemaDelivery(tools);
+
+    expect(plan.promptTools.map((tool) => [tool.name, tool.schemaDelivery])).toEqual([
+      ["magister_get_brand", "eager"],
+      ["magister_create_blog_post", "eager"],
+    ]);
+    expect(plan.foundTools.size).toBe(0);
+    expect(plan.foundToolInvokerName).toBeUndefined();
+  });
+
+  it("is made eager by the session's eager-schema header and never deferred by config", () => {
+    const requested = applyRequestedEagerSchemas([found()], ["magister_create_blog_post"]);
+    expect(requested[0]?.schemaDelivery).toBe("eager");
+    const configured = applyConfiguredSchemaDeferral([found()], ["magister_create_blog_post"]);
+    expect(configured[0]?.schemaDelivery).toBe("found");
+  });
+
+  it("never activates a found tool and answers a direct call with the invoker and the schema", async () => {
+    const registry = [
+      eager(),
+      found(),
+      holder("magister_use", true),
+      holder("magister_find", false),
+    ];
+    const session = fakeSession(registry);
+    const plan = planToolSchemaDelivery(registry);
+    const activation = activateToolSchemaDeferral({
+      session,
+      plan,
+      registeredToolNames: registry.map((tool) => tool.name),
+      transcriptEntries: [assistantToolCall("magister_create_blog_post")],
+    });
+    expect(activation.activeToolNames).toEqual([
+      "magister_get_brand",
+      "magister_use",
+      "magister_find",
+    ]);
+    const liveTools = [...session.state.tools];
+
+    const override = await session.agent.afterToolCall?.(
+      afterToolCallContext({ name: "magister_create_blog_post", isError: true, tools: liveTools }),
+    );
+
+    expect(override?.isError).toBe(true);
+    const text = (override?.content?.[0] as { text: string }).text;
+    expect(text).toContain('Run it with magister_use, giving "tool": "magister_create_blog_post"');
+    expect(text).toContain('{"type":"object","properties":{"id":{"type":"string"}}}');
+    // The tool list, and with it the cached prefix, is untouched.
+    expect(liveTools.map((tool) => tool.name)).not.toContain("magister_create_blog_post");
+    expect(session.getActiveToolNames()).not.toContain("magister_create_blog_post");
+  });
+});

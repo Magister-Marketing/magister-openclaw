@@ -5,7 +5,7 @@ import type { JsonObject, ToolDescriptor } from "../tools/types.js";
 import type { PluginLoadOptions } from "./loader.js";
 import type { OpenClawPluginToolContext } from "./types.js";
 
-const PLUGIN_TOOL_DESCRIPTOR_CACHE_VERSION = 4;
+const PLUGIN_TOOL_DESCRIPTOR_CACHE_VERSION = 5;
 const PLUGIN_TOOL_DESCRIPTOR_CACHE_LIMIT = 256;
 
 export type CachedPluginToolDescriptor = {
@@ -15,6 +15,13 @@ export type CachedPluginToolDescriptor = {
   ownerOnly?: boolean;
   sideEffect?: AnyAgentTool["sideEffect"];
   schemaDelivery?: AnyAgentTool["schemaDelivery"];
+  /**
+   * The tool finds or runs found tools (tool-schema-deferral.ts): its wrapper
+   * gets an empty catalog for the run's plan to fill, and each call hands that
+   * catalog to the tool the plugin builds for it.
+   */
+  foundToolCatalog?: true;
+  foundToolInvoker?: true;
   optional: boolean;
 };
 
@@ -171,6 +178,7 @@ export function capturePluginToolDescriptor(params: {
 }): CachedPluginToolDescriptor {
   const label = (params.tool as { label?: unknown }).label;
   const title = typeof label === "string" && label.trim() ? label.trim() : undefined;
+  const found = params.tool as { foundToolCatalog?: unknown; foundToolInvoker?: unknown };
   return {
     ...(params.tool.displaySummary ? { displaySummary: params.tool.displaySummary } : {}),
     ...(params.tool.sharedPromptGuidance
@@ -179,6 +187,10 @@ export function capturePluginToolDescriptor(params: {
     ...(params.tool.ownerOnly === true ? { ownerOnly: true } : {}),
     ...(params.tool.sideEffect ? { sideEffect: params.tool.sideEffect } : {}),
     ...(params.tool.schemaDelivery ? { schemaDelivery: params.tool.schemaDelivery } : {}),
+    ...(found.foundToolCatalog instanceof Map ? { foundToolCatalog: true as const } : {}),
+    ...(found.foundToolCatalog instanceof Map && found.foundToolInvoker === true
+      ? { foundToolInvoker: true as const }
+      : {}),
     optional: params.optional,
     descriptor: {
       name: params.tool.name,

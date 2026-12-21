@@ -22,10 +22,12 @@ export type AgentToolWithMeta<TParameters extends TSchema, TResult> = AgentTool<
   sideEffect?: "none" | "draft" | "internal_write" | "external_write" | "spend" | "delete";
   /**
    * "deferred": the prompt lists the name and a summary; the schema ships only
-   * after `tool_describe` loads it (see tool-schema-deferral.ts). Prompt
-   * composition only, never availability.
+   * after `tool_describe` loads it. "found": neither name nor schema is in the
+   * prompt; the model finds the tool with a finder and runs it through the
+   * found-tool invoker (see tool-schema-deferral.ts). Prompt composition only,
+   * never availability.
    */
-  schemaDelivery?: "eager" | "deferred";
+  schemaDelivery?: "eager" | "deferred" | "found";
 };
 
 type ErasedAgentToolExecute = {
@@ -47,7 +49,7 @@ export type AnyAgentTool = Omit<AgentTool<TSchema, unknown>, "execute"> &
     /** Trusted runtime metadata; never derived from model-provided arguments. */
     sideEffect?: "none" | "draft" | "internal_write" | "external_write" | "spend" | "delete";
     /** See the `AgentTool` extension above. */
-    schemaDelivery?: "eager" | "deferred";
+    schemaDelivery?: "eager" | "deferred" | "found";
   };
 
 export function asToolParamsRecord(params: unknown): Record<string, unknown> {

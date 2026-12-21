@@ -23,6 +23,17 @@ import { jsonResult, ToolInputError, type AnyAgentTool } from "./tools/common.js
  * Policy runs before the split (`createOpenClawCodingTools`), so a denied tool
  * is never describable, and a run that denies `tool_describe` itself, or has
  * nothing deferred, ships every schema exactly as before.
+ *
+ * Found tools. A tool whose `schemaDelivery` is "found" is in neither the tool
+ * list nor the prompt: the model finds it with a finder tool and runs it
+ * through the found-tool invoker, an ordinary tool that takes the found tool's
+ * name and arguments and calls that tool's own `execute`. Nothing found during
+ * a conversation enters the tool list, so the provider's cached prefix (tools,
+ * then the system prompt) stays the same for the whole session, where each
+ * `tool_describe` promotion rewrote it. A tool carrying `foundToolCatalog` is
+ * given the found tools that survived this run's policy, so neither the finder
+ * nor the invoker reaches a tool the run denies; when no invoker survived
+ * policy, found tools ship eagerly.
  */
 
 export const TOOL_DESCRIBE_TOOL_NAME = "tool_describe";
@@ -49,6 +60,28 @@ export function isDeferredSchemaTool(tool: Pick<AnyAgentTool, "name" | "schemaDe
   return tool.schemaDelivery === "deferred" && tool.name !== TOOL_DESCRIBE_TOOL_NAME;
 }
 
+/** The found tools one run may reach, by name; filled by planToolSchemaDelivery. */
+export type FoundToolCatalog = Map<string, AnyAgentTool>;
+
+/**
+ * A finder or the invoker. The catalog is an own property, so the wrappers
+ * that spread a tool into a new object keep the Map its `execute` closes over.
+ * `foundToolInvoker` marks the tool that runs found tools: without it in the
+ * run, nothing is found and every found tool ships eagerly.
+ */
+export type FoundToolCatalogHolder = AnyAgentTool & {
+  foundToolCatalog: FoundToolCatalog;
+  foundToolInvoker?: boolean;
+};
+
+export function holdsFoundToolCatalog(tool: AnyAgentTool): tool is FoundToolCatalogHolder {
+  return (tool as Partial<FoundToolCatalogHolder>).foundToolCatalog instanceof Map;
+}
+
+export function isFoundTool(tool: AnyAgentTool): boolean {
+  return tool.schemaDelivery === "found" && !holdsFoundToolCatalog(tool);
+}
+
 /**
  * Defer the tools `tools.deferredSchemas` names. Hosted Magister actions carry
  * their delivery in the action contract; native and bundled tools have no
@@ -66,7 +99,7 @@ export function applyConfiguredSchemaDeferral(
 ): AnyAgentTool[] {
   const names = new Set((deferredNames ?? []).filter((name) => name !== TOOL_DESCRIBE_TOOL_NAME));
   return tools.map((tool) =>
-    names.has(tool.name) && tool.schemaDelivery !== "deferred"
+    names.has(tool.name) && (tool.schemaDelivery ?? "eager") === "eager"
       ? { ...tool, schemaDelivery: "deferred" as const }
       : tool,
   );
@@ -107,7 +140,7 @@ export function parseEagerSchemaTools(raw: string | null | undefined): string[] 
 }
 
 /**
- * Make the named deferred tools eager for this run. Applied after
+ * Make the named deferred or found tools eager for this run. Applied after
  * applyConfiguredSchemaDeferral, so the request wins over both the contract
  * and the image config for exactly the tools it names.
  */
@@ -120,7 +153,7 @@ export function applyRequestedEagerSchemas(
     return [...tools];
   }
   return tools.map((tool) =>
-    names.has(tool.name) && tool.schemaDelivery === "deferred"
+    names.has(tool.name) && (tool.schemaDelivery === "deferred" || tool.schemaDelivery === "found")
       ? { ...tool, schemaDelivery: "eager" as const }
       : tool,
   );
@@ -191,7 +224,47 @@ export type ToolSchemaDeliveryPlan = {
   /** Tools named in the prompt whose schema loads on demand. Empty when deferral is off for this run. */
   deferredTools: AnyAgentTool[];
   deferredToolNames: ReadonlySet<string>;
+  /** Tools reached through the invoker only. Empty when no invoker survived policy. */
+  foundTools: ReadonlyMap<string, AnyAgentTool>;
+  /** The invoker's name, for the answer to a direct call; undefined when nothing is found. */
+  foundToolInvokerName?: string;
 };
+
+/**
+ * Fill every catalog holder with the found tools this run may reach. With no
+ * invoker, no finder (nothing could be discovered), or nothing found, found
+ * tools become eager and the holders are dropped: they would offer nothing.
+ */
+function planFoundTools(tools: readonly AnyAgentTool[]): {
+  tools: AnyAgentTool[];
+  foundTools: Map<string, AnyAgentTool>;
+  invokerName?: string;
+} {
+  const holders = tools.filter(holdsFoundToolCatalog);
+  const invoker = holders.find((tool) => tool.foundToolInvoker === true);
+  const finder = holders.find((tool) => tool.foundToolInvoker !== true);
+  const found = tools.filter(isFoundTool);
+  for (const holder of holders) {
+    holder.foundToolCatalog.clear();
+  }
+  if (!invoker || !finder || found.length === 0) {
+    return {
+      tools: tools
+        .filter((tool) => !holdsFoundToolCatalog(tool))
+        .map((tool) =>
+          tool.schemaDelivery === "found" ? { ...tool, schemaDelivery: "eager" as const } : tool,
+        ),
+      foundTools: new Map(),
+    };
+  }
+  const foundTools = new Map(found.map((tool) => [tool.name, tool] as const));
+  for (const holder of holders) {
+    for (const [name, tool] of foundTools) {
+      holder.foundToolCatalog.set(name, tool);
+    }
+  }
+  return { tools: [...tools], foundTools, invokerName: invoker.name };
+}
 
 /**
  * Split policy-filtered tools into the schemas that ship on every request and
@@ -199,12 +272,21 @@ export type ToolSchemaDeliveryPlan = {
  * policy, or nothing is deferred, every schema ships and the describe tool is
  * dropped as pure overhead.
  */
-export function planToolSchemaDelivery(tools: readonly AnyAgentTool[]): ToolSchemaDeliveryPlan {
+export function planToolSchemaDelivery(planned: readonly AnyAgentTool[]): ToolSchemaDeliveryPlan {
+  const found = planFoundTools(planned);
+  const tools = found.tools;
+  const foundPlan = { foundTools: found.foundTools, foundToolInvokerName: found.invokerName };
+  const offered = tools.filter((tool) => !found.foundTools.has(tool.name));
   const describeTool = tools.find(isToolDescribeTool);
   const deferredTools = tools.filter(isDeferredSchemaTool);
   if (!describeTool || deferredTools.length === 0) {
-    const eager = tools.filter((tool) => tool.name !== TOOL_DESCRIBE_TOOL_NAME);
-    return { tools: eager, promptTools: eager, deferredTools: [], deferredToolNames: new Set() };
+    return {
+      tools: tools.filter((tool) => tool.name !== TOOL_DESCRIBE_TOOL_NAME),
+      promptTools: offered.filter((tool) => tool.name !== TOOL_DESCRIBE_TOOL_NAME),
+      deferredTools: [],
+      deferredToolNames: new Set(),
+      ...foundPlan,
+    };
   }
   describeTool.deferredSchemaCatalog.clear();
   for (const tool of deferredTools) {
@@ -213,9 +295,10 @@ export function planToolSchemaDelivery(tools: readonly AnyAgentTool[]): ToolSche
   const deferredToolNames = new Set(deferredTools.map((tool) => tool.name));
   return {
     tools: [...tools],
-    promptTools: tools.filter((tool) => !deferredToolNames.has(tool.name)),
+    promptTools: offered.filter((tool) => !deferredToolNames.has(tool.name)),
     deferredTools,
     deferredToolNames,
+    ...foundPlan,
   };
 }
 
@@ -355,13 +438,50 @@ function promoteTool(
   return tool;
 }
 
+/**
+ * The answer to a direct call of a found tool the loop refused ("Tool <name>
+ * not found"): how to run it through the invoker, with its schema, so one
+ * retry succeeds and the tool list never changes.
+ */
+function foundToolRedirect(
+  ctx: AfterToolCallContext,
+  override: AfterToolCallResult | undefined,
+  plan: Pick<ToolSchemaDeliveryPlan, "foundTools" | "foundToolInvokerName">,
+): AfterToolCallResult | undefined {
+  const name = ctx.toolCall.name;
+  const tool = plan.foundTools.get(name);
+  if (
+    !tool ||
+    !plan.foundToolInvokerName ||
+    !(override?.isError ?? ctx.isError) ||
+    (ctx.context.tools ?? []).some((candidate) => candidate.name === name)
+  ) {
+    return undefined;
+  }
+  return {
+    ...override,
+    content: [
+      {
+        type: "text",
+        text: `${name} is not in your tool list. Run it with ${plan.foundToolInvokerName}, giving "tool": "${name}" and its arguments under "arguments". ${name}'s input schema: ${JSON.stringify(tool.parameters ?? {})}`,
+      },
+    ],
+    isError: true,
+  };
+}
+
 function installPromotionHook(
   session: ToolSchemaDeferralSession,
-  deferredToolNames: ReadonlySet<string>,
+  plan: ToolSchemaDeliveryPlan,
 ): void {
+  const { deferredToolNames } = plan;
   const prior = session.agent.afterToolCall;
   session.agent.afterToolCall = async (ctx, signal) => {
     const override = prior ? await prior(ctx, signal) : undefined;
+    const redirect = foundToolRedirect(ctx, override, plan);
+    if (redirect) {
+      return redirect;
+    }
     const promotion = resolvePromotion(ctx, override, deferredToolNames);
     if (!promotion) {
       return override;
@@ -394,8 +514,8 @@ export function activateToolSchemaDeferral(params: {
   registeredToolNames: readonly string[];
   transcriptEntries: readonly unknown[];
 }): { activeToolNames: string[]; promotedFromTranscript: string[] } {
-  const { deferredToolNames } = params.plan;
-  if (deferredToolNames.size === 0) {
+  const { deferredToolNames, foundTools } = params.plan;
+  if (deferredToolNames.size === 0 && foundTools.size === 0) {
     return { activeToolNames: [...params.registeredToolNames], promotedFromTranscript: [] };
   }
   const promoted = collectPromotedToolNames({
@@ -408,10 +528,12 @@ export function activateToolSchemaDeferral(params: {
   // the cache a second time for one loaded tool.
   const registered = new Set(params.registeredToolNames);
   const activeToolNames = [
-    ...params.registeredToolNames.filter((name) => !deferredToolNames.has(name)),
+    ...params.registeredToolNames.filter(
+      (name) => !deferredToolNames.has(name) && !foundTools.has(name),
+    ),
     ...[...promoted].filter((name) => registered.has(name)),
   ];
   params.session.setActiveToolsByName(activeToolNames);
-  installPromotionHook(params.session, deferredToolNames);
+  installPromotionHook(params.session, params.plan);
   return { activeToolNames, promotedFromTranscript: [...promoted].toSorted() };
 }
