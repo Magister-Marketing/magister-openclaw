@@ -37,6 +37,7 @@ describe("a turn and the child agents working for it", () => {
     expect(stopSubagentsForRequester).toHaveBeenCalledWith({
       cfg: {},
       requesterSessionKey: KEY,
+      startedSince: expect.any(Number),
     });
   });
 

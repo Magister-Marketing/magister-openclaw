@@ -1,7 +1,6 @@
 import { getAcpSessionManager } from "../../acp/control-plane/manager.js";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { abortEmbeddedPiRun } from "../../agents/pi-embedded-runner/runs.js";
-import { dropQueuedAnnounces } from "../../agents/subagent-announce-queue.js";
 import {
   dropSubagentReport,
   getLatestSubagentRunByChildSessionKey,
@@ -139,20 +138,20 @@ function normalizeRequesterSessionKey(
 }
 
 /** A stopped chat stays stopped: its running children end, and the reports of the
- * finished ones no longer start a turn. */
+ * finished ones no longer start a turn. `startedSince` leaves the older ones. */
 export function stopSubagentsForRequester(params: {
   cfg: OpenClawConfig;
   requesterSessionKey?: string;
+  startedSince?: number;
 }): { stopped: number } {
   const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
   if (!requesterKey) {
     return { stopped: 0 };
   }
-  dropQueuedAnnounces(requesterKey);
   const dedupedRunsByChildKey = new Map<string, SubagentRunRecord>();
   for (const run of abortDeps.listSubagentRunsForController(requesterKey)) {
     const childKey = normalizeOptionalString(run.childSessionKey);
-    if (!childKey) {
+    if (!childKey || run.createdAt < (params.startedSince ?? 0)) {
       continue;
     }
     const latest = abortDeps.getLatestSubagentRunByChildSessionKey(childKey);

@@ -689,6 +689,42 @@ describe("abort detection", () => {
     expect(subagentRegistryMocks.dropSubagentReport).not.toHaveBeenCalledWith("run-2");
   });
 
+  it("leaves the children an earlier turn started when only one turn is closed", async () => {
+    subagentRegistryMocks.markSubagentRunTerminated.mockClear();
+    subagentRegistryMocks.dropSubagentReport.mockClear();
+    const child = (runId: string, createdAt: number, endedAt?: number) => ({
+      runId,
+      childSessionKey: `agent:main:subagent:${runId}`,
+      requesterSessionKey: "agent:main:chat",
+      requesterDisplayKey: "chat",
+      task: runId,
+      cleanup: "keep" as const,
+      createdAt,
+      endedAt,
+    });
+    subagentRegistryMocks.listSubagentRunsForRequester
+      .mockReturnValueOnce([
+        child("earlier", 100),
+        child("earlier-done", 100, 150),
+        child("own", 200),
+        child("own-done", 200, 250),
+      ])
+      .mockReturnValue([]);
+
+    stopSubagentsForRequester({
+      cfg: {} as OpenClawConfig,
+      requesterSessionKey: "agent:main:chat",
+      startedSince: 200,
+    });
+
+    expect(
+      subagentRegistryMocks.markSubagentRunTerminated.mock.calls.map(
+        (call) => (call as unknown as [{ runId: string }])[0].runId,
+      ),
+    ).toEqual(["own"]);
+    expect(subagentRegistryMocks.dropSubagentReport.mock.calls).toEqual([["own-done"]]);
+  });
+
   it("cascade stop still traverses an ended current parent when a stale older active row exists", async () => {
     subagentRegistryMocks.listSubagentRunsForRequester.mockClear();
     subagentRegistryMocks.markSubagentRunTerminated.mockClear();

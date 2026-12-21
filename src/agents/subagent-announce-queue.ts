@@ -30,6 +30,8 @@ export type AnnounceQueueItem = {
   sourceSessionKey?: string;
   sourceChannel?: string;
   sourceTool?: string;
+  /** Fires when the chat was stopped: the report is not sent any more. */
+  signal?: AbortSignal;
 };
 
 type AnnounceQueueSettings = {
@@ -170,6 +172,18 @@ function waitBeforeDeferredAnnounceRetry(queue: AnnounceQueueState): Promise<voi
   });
 }
 
+function dropCalledOffItems(queue: AnnounceQueueState): boolean {
+  const kept = queue.items.filter((item) => !item.signal?.aborted);
+  if (kept.length === queue.items.length) {
+    return false;
+  }
+  queue.items.splice(0, queue.items.length, ...kept);
+  if (kept.length === 0) {
+    clearQueueSummaryState(queue);
+  }
+  return true;
+}
+
 function scheduleAnnounceDrain(key: string) {
   const queue = beginQueueDrain(ANNOUNCE_QUEUES, key);
   if (!queue) {
@@ -183,6 +197,9 @@ function scheduleAnnounceDrain(key: string) {
           break;
         }
         await waitForQueueDebounce(queue);
+        if (dropCalledOffItems(queue)) {
+          continue;
+        }
         const nextItem = queue.items[0];
         if (nextItem && shouldDeferAnnounceQueueItem(queue, nextItem)) {
           await waitBeforeDeferredAnnounceRetry(queue);
@@ -268,27 +285,12 @@ function scheduleAnnounceDrain(key: string) {
     } finally {
       queue.draining = false;
       if (queue.items.length === 0 && queue.droppedCount === 0) {
-        if (ANNOUNCE_QUEUES.get(key) === queue) {
-          ANNOUNCE_QUEUES.delete(key);
-        }
+        ANNOUNCE_QUEUES.delete(key);
       } else {
         scheduleAnnounceDrain(key);
       }
     }
   })();
-}
-
-/** Forget what waits to be reported to a session that was stopped. */
-export function dropQueuedAnnounces(sessionKey: string): void {
-  for (const [key, queue] of ANNOUNCE_QUEUES) {
-    if (queue.items.some((item) => item.sessionKey === sessionKey)) {
-      // Later reports get a queue of their own: this one's drain loop may be
-      // sending, and removes its first item when that ends.
-      ANNOUNCE_QUEUES.delete(key);
-      queue.items.length = 0;
-      clearQueueSummaryState(queue);
-    }
-  }
 }
 
 export function enqueueAnnounce(params: {

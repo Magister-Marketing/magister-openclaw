@@ -360,8 +360,8 @@ export function createSubagentRegistryLifecycleController(params: {
     };
   };
 
-  /** Reports being delivered now, so that stopping the chat can call them off. */
-  const announcesInFlight = new Map<string, AbortController>();
+  /** What calls off each finished child's report, also after it was handed over. */
+  const reportStops = new WeakMap<SubagentRunRecord, AbortController>();
 
   const markPendingFinalDelivery = (args: { entry: SubagentRunRecord; error?: string }) => {
     const now = Date.now();
@@ -411,14 +411,27 @@ export function createSubagentRegistryLifecycleController(params: {
 
   const dropSubagentReport = (runId: string): boolean => {
     const entry = params.runs.get(runId);
-    if (!entry || typeof entry.endedAt !== "number" || entry.cleanupCompletedAt) {
+    if (!entry || typeof entry.endedAt !== "number") {
+      return false;
+    }
+    const report = reportStops.get(entry);
+    if (entry.cleanupCompletedAt) {
+      report?.abort();
       return false;
     }
     entry.suppressAnnounceReason = "stopped";
     entry.cleanupHandled = true;
     entry.cleanupCompletedAt = Date.now();
     params.persist();
-    announcesInFlight.get(runId)?.abort();
+    report?.abort();
+    if (!report && entry.cleanup === "delete") {
+      // The report's own delivery would have done this.
+      void deleteSubagentSessionForCleanup({
+        callGateway: params.callGateway,
+        childSessionKey: entry.childSessionKey,
+        spawnMode: entry.spawnMode,
+      });
+    }
     void finalizeResumedAnnounceGiveUp({ runId, entry, reason: "stopped" }).catch((err) => {
       defaultRuntime.log(`[warn] subagent stop cleanup failed (${runId}): ${String(err)}`);
     });
@@ -735,11 +748,11 @@ export function createSubagentRegistryLifecycleController(params: {
       });
     };
 
-    const inFlight = new AbortController();
-    announcesInFlight.set(runId, inFlight);
+    const report = new AbortController();
+    reportStops.set(entry, report);
     void params
       .runSubagentAnnounceFlow({
-        signal: inFlight.signal,
+        signal: report.signal,
         childSessionKey: pendingPayload.childSessionKey,
         childRunId: pendingPayload.childRunId,
         requesterSessionKey: pendingPayload.requesterSessionKey,
@@ -782,11 +795,6 @@ export function createSubagentRegistryLifecycleController(params: {
           `[warn] Subagent announce flow failed during cleanup for run ${runId}: ${String(error)}`,
         );
         finalizeAnnounceCleanup(false);
-      })
-      .finally(() => {
-        if (announcesInFlight.get(runId) === inFlight) {
-          announcesInFlight.delete(runId);
-        }
       });
     return true;
   };
