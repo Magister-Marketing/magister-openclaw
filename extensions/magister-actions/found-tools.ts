@@ -7,7 +7,7 @@ import { Type } from "typebox";
  * An action whose contract delivery is "found" is in neither the tool list nor
  * the prompt (gateway/app/actions/schema_delivery.py). The model asks
  * `magister_find` for what it wants to do and gets the best matches with their
- * descriptions and input schemas; `magister_use` then runs one by name through
+ * descriptions, and the best match's input schema; `magister_use` then runs one by name through
  * that action's own tool, so policy, approvals, cards, idempotency and the
  * ledger are exactly those of a direct call. Nothing found enters the tool
  * list, so the provider's cached prefix stays the same for the whole session.
@@ -28,6 +28,16 @@ const TOOL_PREFIX = "magister_";
 
 /** A tool's result, and its progress callback as the agent loop passes it. */
 type ToolResult = ReturnType<typeof jsonResult>;
+
+/**
+ * A find result as compact JSON. Every find result is new, uncached input on
+ * the model's next call, so it carries no indentation and one schema: four
+ * pretty-printed schemas a find made chats that needed a found action dearer
+ * than tool_describe's single schema (lane A/B on GPT-6.2 Sol, 2026-12-21).
+ */
+function compactResult(payload: Record<string, unknown>): ToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(payload) }], details: payload };
+}
 type ToolUpdate = (update: ToolResult) => void;
 
 type CatalogTool = {
@@ -124,7 +134,8 @@ const FIND_DESCRIPTION =
   "Finds the Magister actions that are not in your tool list (ads, analytics views, AI visibility, " +
   "social publishing, content and blog posts, email, workflows, competitor research, images and more). " +
   "Describe what you want to do in plain words; it returns the best matches with their descriptions " +
-  "and input schemas. Run one with magister_use. Search before saying Magister cannot do something.";
+  "and the best match's input schema (an exact tool name returns that one's). Run one with " +
+  "magister_use. Search before saying Magister cannot do something.";
 
 const USE_DESCRIPTION =
   "Runs a Magister action that magister_find returned, by its exact tool name, with arguments " +
@@ -149,7 +160,7 @@ export function createFindTool(params: { rank?: RankActions }) {
       }
       const limit = Math.max(1, Math.min(args.limit ?? FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT));
       if (catalog.size === 0) {
-        return jsonResult({
+        return compactResult({
           tools: [],
           message: "Every Magister action this chat may use is already in your tool list.",
         });
@@ -167,16 +178,18 @@ export function createFindTool(params: { rank?: RankActions }) {
       const tools = ranked
         .map((action) => lookup(catalog, action))
         .filter((tool): tool is CatalogTool => !!tool)
-        .map((tool) => ({
+        .map((tool, index) => ({
           tool: tool.name,
           description: tool.description ?? "",
-          input_schema: tool.parameters ?? {},
+          ...(index === 0 ? { input_schema: tool.parameters ?? {} } : {}),
         }));
-      return jsonResult(
+      return compactResult(
         tools.length > 0
           ? {
               tools,
-              next: 'Run one with magister_use: {"tool": "<tool>", "arguments": {...}}.',
+              next:
+                'Run the first with magister_use: {"tool": "<tool>", "arguments": {...}}. ' +
+                "For another one, call magister_find with its exact tool name to get its input schema.",
             }
           : {
               tools: [],

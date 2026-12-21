@@ -91,6 +91,47 @@ describe("magister_find", () => {
     expect(answer.next).toContain("magister_use");
   });
 
+  it("sends the best match's schema only, compactly; an exact name sends that one's", async () => {
+    // Every find result is new, uncached input on the next model call. Four
+    // full schemas per find made chats that needed a found action dearer than
+    // tool_describe's one (lane A/B on GPT-6.2 Sol, 2026-12-21).
+    const find = createFindTool({ rank: async () => ["send_email", "create_blog_post"] });
+    for (const name of ["magister_create_blog_post", "magister_send_email"]) {
+      find.foundToolCatalog.set(name, catalogTool(name));
+    }
+
+    const result = await find.execute("call", { query: "email customers" });
+    const text = (result.content[0] as { text: string }).text;
+    const answer = JSON.parse(text) as {
+      tools: Array<{ tool: string; description: string; input_schema?: unknown }>;
+      next: string;
+    };
+
+    expect(text).not.toContain("\n");
+    expect(answer.tools[0]).toMatchObject({
+      tool: "magister_send_email",
+      input_schema: { required: ["id"] },
+    });
+    expect(answer.tools[1]).toEqual({
+      tool: "magister_create_blog_post",
+      description: "magister_create_blog_post description. Second sentence.",
+    });
+    expect(answer.next).toContain("magister_use");
+    expect(answer.next).toContain("exact tool name");
+
+    const exact = createFindTool({ rank: async () => ["send_email", "create_blog_post"] });
+    for (const name of ["magister_create_blog_post", "magister_send_email"]) {
+      exact.foundToolCatalog.set(name, catalogTool(name));
+    }
+    const second = textOf(await exact.execute("call", { query: "magister_create_blog_post" })) as {
+      tools: Array<{ tool: string; input_schema?: unknown }>;
+    };
+    expect(second.tools[0]).toMatchObject({
+      tool: "magister_create_blog_post",
+      input_schema: { required: ["id"] },
+    });
+  });
+
   it("says so when this chat has nothing to find, and when nothing matched", async () => {
     const empty = createFindTool({});
     expect(textOf(await empty.execute("call", { query: "ads" }))).toMatchObject({ tools: [] });
