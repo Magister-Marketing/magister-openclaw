@@ -113,6 +113,7 @@ const BASE_METHODS = [
   "sessions.cleanup",
   "sessions.reset",
   "sessions.delete",
+  "sessions.children",
   "sessions.compact",
   "last-heartbeat",
   "set-heartbeats",

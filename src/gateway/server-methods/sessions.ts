@@ -10,6 +10,8 @@ import {
   waitForEmbeddedPiRunEnd,
 } from "../../agents/pi-embedded-runner/runs.js";
 import { compactEmbeddedPiSession } from "../../agents/pi-embedded.js";
+import { listSubagentRunsForController } from "../../agents/subagent-registry.js";
+import { stopSubagentsForRequester } from "../../auto-reply/reply/abort.js";
 import { clearSessionQueues } from "../../auto-reply/reply/queue/cleanup.js";
 import { normalizeReasoningLevel, normalizeThinkLevel } from "../../auto-reply/thinking.js";
 import {
@@ -1772,6 +1774,23 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       },
     );
     respond(true, { messages }, undefined);
+  },
+  /** Child agents working for a chat: how many run, and with `stop` end them. */
+  "sessions.children": async ({ params, respond, context }) => {
+    const key = requireSessionKey(readStringValue(params.key), respond);
+    if (!key) {
+      return;
+    }
+    const { canonicalKey } = loadSessionEntry(key);
+    const stopped =
+      params.stop === true
+        ? stopSubagentsForRequester({
+            cfg: context.getRuntimeConfig(),
+            requesterSessionKey: canonicalKey,
+          }).stopped
+        : 0;
+    const running = listSubagentRunsForController(canonicalKey).filter((run) => !run.endedAt);
+    respond(true, { ok: true, running: running.length, stopped }, undefined);
   },
   "sessions.compact": async ({ req, params, respond, context, client, isWebchatConnect }) => {
     if (!assertValidParams(params, validateSessionsCompactParams, "sessions.compact", respond)) {
