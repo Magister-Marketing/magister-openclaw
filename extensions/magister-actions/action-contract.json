@@ -275,7 +275,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_record_marketing_feedback"
@@ -365,7 +365,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_workflow_status"
@@ -383,7 +383,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_workflows"
@@ -409,7 +409,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_workflow"
@@ -427,7 +427,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_workflow_templates"
@@ -458,7 +458,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_fork_workflow_template"
@@ -899,7 +899,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_run_workflow"
@@ -1122,7 +1122,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "eager",
+      "schema_delivery": "found",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_create_plan_item"
@@ -1385,7 +1385,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_firehose_matches"
@@ -1403,7 +1403,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_firehose_rules"
@@ -1432,7 +1432,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_create_firehose_rule"
@@ -1461,7 +1461,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_delete_firehose_rule"
@@ -1547,7 +1547,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_compile_run"
@@ -1570,7 +1570,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": true,
       "tool_name": "magister_run_site_audit"
@@ -1710,7 +1710,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_read_analytics_breakdown"
@@ -1922,7 +1922,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_fetch_integration_data"
@@ -1965,7 +1965,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_analytics_views"
@@ -2169,7 +2169,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "eager",
+      "schema_delivery": "found",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_query_metric"
@@ -2563,7 +2563,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_reset_analytics_tile"
@@ -2588,7 +2588,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_restore_analytics_tile"
@@ -2923,7 +2923,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_delete_analytics_view"
@@ -2959,7 +2959,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_data_syncs"
@@ -3023,7 +3023,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_trackers"
@@ -3048,7 +3048,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_tracker"
@@ -3101,7 +3101,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_create_tracker"
@@ -3236,7 +3236,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_brief_context"
@@ -3526,7 +3526,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_skills"
@@ -3551,7 +3551,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_skill"
@@ -3576,7 +3576,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_aeo_audits"
@@ -3633,7 +3633,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_aeo_audit"
@@ -3952,7 +3952,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_ai_visibility_sets"
@@ -3977,7 +3977,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_ai_visibility_set"
@@ -4019,7 +4019,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_ai_visibility_citations"
@@ -4044,7 +4044,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_ai_visibility_run"
@@ -4134,7 +4134,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_conversations"
@@ -4175,7 +4175,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_prepare_conversation_reply"
@@ -4378,7 +4378,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": true,
       "tool_name": "magister_keyword_research"
@@ -4806,7 +4806,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_ad_example"
@@ -5501,7 +5501,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_tracked_advertisers"
@@ -5530,7 +5530,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_get_new_advertiser_ads"
@@ -5591,7 +5591,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_boards"
@@ -5630,7 +5630,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_board"
@@ -5704,7 +5704,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_influencer_discovery"
@@ -5847,7 +5847,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_instagram_activity"
@@ -5906,7 +5906,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_social_inbox"
@@ -5966,7 +5966,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_social_thread"
@@ -6034,7 +6034,7 @@
         "type": "object"
       },
       "retry_policy": "read_after_timeout",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "external_write",
       "spend_limited": false,
       "tool_name": "magister_reply_in_social_inbox"
@@ -6085,7 +6085,7 @@
         "type": "object"
       },
       "retry_policy": "read_after_timeout",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "external_write",
       "spend_limited": false,
       "tool_name": "magister_moderate_social_comment"
@@ -6103,7 +6103,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_ad_campaigns"
@@ -6129,7 +6129,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_get_ad_analytics"
@@ -6786,7 +6786,7 @@
         "type": "object"
       },
       "retry_policy": "read_after_timeout",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "external_write",
       "spend_limited": false,
       "tool_name": "magister_integration_change"
@@ -7093,7 +7093,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_save_prospects"
@@ -7137,7 +7137,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_prospects"
@@ -7170,7 +7170,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_update_prospect"
@@ -7204,7 +7204,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_add_suppression"
@@ -7234,7 +7234,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_suppressions"
@@ -7271,7 +7271,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_create_campaign"
@@ -7289,7 +7289,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_campaigns"
@@ -7359,7 +7359,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_queue_touches"
@@ -7405,7 +7405,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "none",
       "spend_limited": false,
       "tool_name": "magister_list_touches"
@@ -7538,7 +7538,7 @@
         "type": "object"
       },
       "retry_policy": "read_after_timeout",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "external_write",
       "spend_limited": false,
       "tool_name": "magister_create_gmail_draft"
@@ -7701,7 +7701,7 @@
         "type": "object"
       },
       "retry_policy": "none",
-      "schema_delivery": "found",
+      "schema_delivery": "eager",
       "side_effect": "external_write",
       "spend_limited": false,
       "tool_name": "magister_sync_library"
@@ -8732,7 +8732,7 @@
         "type": "object"
       },
       "retry_policy": "read_after_timeout",
-      "schema_delivery": "eager",
+      "schema_delivery": "found",
       "side_effect": "external_write",
       "spend_limited": false,
       "tool_name": "magister_merge_pull_request"
@@ -8863,7 +8863,7 @@
         "type": "object"
       },
       "retry_policy": "backoff",
-      "schema_delivery": "eager",
+      "schema_delivery": "found",
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_submit_workflow_completion"
@@ -9100,6 +9100,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "0fb4700479d1cbe164f4aef544196137451703c27e4366db70f2fffb4f8728f9",
+  "registry_revision": "2190d3c73bf81747b57cdcb02d0856717810a66c51ea46fe52e61e1f117f61ac",
   "schema_version": 1
 }
