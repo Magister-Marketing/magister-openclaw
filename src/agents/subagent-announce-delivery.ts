@@ -394,13 +394,12 @@ async function callReportTurn(
   runId: string,
   signal: AbortSignal | undefined,
 ): Promise<unknown> {
-  signal?.addEventListener("abort", () => cancelAgentRun(runId), { once: true });
-  const response = await subagentAnnounceDeliveryDeps.callGateway(call);
+  const cancel = () => cancelAgentRun(runId);
   if (signal?.aborted) {
-    // Stopped before the turn was accepted.
-    cancelAgentRun(runId);
+    cancel();
   }
-  return response;
+  signal?.addEventListener("abort", cancel, { once: true });
+  return await subagentAnnounceDeliveryDeps.callGateway(call);
 }
 
 async function sendAnnounce(item: AnnounceQueueItem) {

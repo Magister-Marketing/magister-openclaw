@@ -8,6 +8,7 @@ import {
   markSubagentRunTerminated,
 } from "../../agents/subagent-registry.js";
 import type { SubagentRunRecord } from "../../agents/subagent-registry.js";
+import { stopSubagentReports, subagentStartedAt } from "../../agents/subagent-report-stops.js";
 import {
   resolveInternalSessionKey,
   resolveMainSessionAlias,
@@ -148,10 +149,11 @@ export function stopSubagentsForRequester(params: {
   if (!requesterKey) {
     return { stopped: 0 };
   }
+  stopSubagentReports(requesterKey, params.startedSince);
   const dedupedRunsByChildKey = new Map<string, SubagentRunRecord>();
   for (const run of abortDeps.listSubagentRunsForController(requesterKey)) {
     const childKey = normalizeOptionalString(run.childSessionKey);
-    if (!childKey || run.createdAt < (params.startedSince ?? 0)) {
+    if (!childKey || subagentStartedAt(run) < (params.startedSince ?? 0)) {
       continue;
     }
     const latest = abortDeps.getLatestSubagentRunByChildSessionKey(childKey);

@@ -35,6 +35,7 @@ import {
   safeRemoveAttachmentsDir,
 } from "./subagent-registry-helpers.js";
 import type { PendingFinalDeliveryPayload, SubagentRunRecord } from "./subagent-registry.types.js";
+import { openSubagentReport, subagentStartedAt } from "./subagent-report-stops.js";
 import { deleteSubagentSessionForCleanup } from "./subagent-session-cleanup.js";
 
 type CaptureSubagentCompletionReply =
@@ -360,9 +361,6 @@ export function createSubagentRegistryLifecycleController(params: {
     };
   };
 
-  /** What calls off each finished child's report, also after it was handed over. */
-  const reportStops = new WeakMap<SubagentRunRecord, AbortController>();
-
   const markPendingFinalDelivery = (args: { entry: SubagentRunRecord; error?: string }) => {
     const now = Date.now();
     const payload: PendingFinalDeliveryPayload = loadPendingFinalDeliveryPayload(args.entry);
@@ -411,21 +409,14 @@ export function createSubagentRegistryLifecycleController(params: {
 
   const dropSubagentReport = (runId: string): boolean => {
     const entry = params.runs.get(runId);
-    if (!entry || typeof entry.endedAt !== "number") {
-      return false;
-    }
-    const report = reportStops.get(entry);
-    if (entry.cleanupCompletedAt) {
-      report?.abort();
+    if (!entry || typeof entry.endedAt !== "number" || entry.cleanupCompletedAt) {
       return false;
     }
     entry.suppressAnnounceReason = "stopped";
     entry.cleanupHandled = true;
     entry.cleanupCompletedAt = Date.now();
     params.persist();
-    report?.abort();
-    if (!report && entry.cleanup === "delete") {
-      // The report's own delivery would have done this.
+    if (entry.cleanup === "delete") {
       void deleteSubagentSessionForCleanup({
         callGateway: params.callGateway,
         childSessionKey: entry.childSessionKey,
@@ -748,11 +739,13 @@ export function createSubagentRegistryLifecycleController(params: {
       });
     };
 
-    const report = new AbortController();
-    reportStops.set(entry, report);
+    const signal = openSubagentReport({
+      requesterSessionKey: pendingPayload.requesterSessionKey,
+      childStartedAt: subagentStartedAt(entry),
+    });
     void params
       .runSubagentAnnounceFlow({
-        signal: report.signal,
+        signal,
         childSessionKey: pendingPayload.childSessionKey,
         childRunId: pendingPayload.childRunId,
         requesterSessionKey: pendingPayload.requesterSessionKey,

@@ -301,6 +301,32 @@ describe("subagent-announce-queue", () => {
     expect(sent).toEqual(["still wanted"]);
   });
 
+  it("calls off a merged report only when every part of it is stopped", async () => {
+    vi.useFakeTimers();
+    const parts = [new AbortController(), new AbortController()];
+    let signal: AbortSignal | undefined;
+    for (const [index, part] of parts.entries()) {
+      enqueueAnnounce({
+        key: "agent:main:chat",
+        item: {
+          prompt: `report ${index}`,
+          enqueuedAt: Date.now(),
+          sessionKey: "agent:main:chat",
+          signal: part.signal,
+        },
+        settings: { mode: "collect", debounceMs: 0 },
+        send: async (item) => {
+          signal = item.signal;
+        },
+      });
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    parts[1].abort();
+    expect(signal?.aborted).toBe(false);
+    parts[0].abort();
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("polls deferred items at the configured cadence after the first debounce", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));

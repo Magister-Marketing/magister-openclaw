@@ -706,6 +706,8 @@ describe("abort detection", () => {
       .mockReturnValueOnce([
         child("earlier", 100),
         child("earlier-done", 100, 150),
+        // Followed up by this turn, so its record is new; the child is not.
+        { ...child("earlier-steered", 220), sessionStartedAt: 100 },
         child("own", 200),
         child("own-done", 200, 250),
       ])

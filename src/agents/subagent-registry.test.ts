@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerChatAbortController } from "../gateway/chat-abort.js";
+import { stopSubagentReports } from "./subagent-report-stops.js";
 
 const noop = () => {};
 const waitForFast = <T>(callback: () => T | Promise<T>) =>
@@ -651,6 +652,7 @@ describe("subagent registry seam flow", () => {
       registerChild();
       await waitForFast(() => expect(signal).toBeDefined());
 
+      stopSubagentReports("agent:main:main");
       expect(mod.dropSubagentReport("run-stop")).toBe(true);
       expect(signal?.aborted).toBe(true);
       settle(false);
@@ -716,6 +718,63 @@ describe("subagent registry seam flow", () => {
       mod.markSubagentRunTerminated({ runId: "run-stop", initiatedBy: "requester" });
       expect(run.controller.signal.aborted).toBe(true);
       run.cleanup();
+    });
+
+    it.each(["its record was deleted", "a follow-up replaced its record"])(
+      "still calls off a report handed to the queue when %s",
+      async (why) => {
+        let signal: AbortSignal | undefined;
+        mocks.runSubagentAnnounceFlow.mockImplementationOnce((async (args: {
+          signal?: AbortSignal;
+        }) => {
+          signal = args.signal;
+          return true;
+        }) as never);
+        const startedAt = Date.now();
+        mod.registerSubagentRun({
+          runId: "run-stop",
+          childSessionKey: "agent:main:subagent:child",
+          requesterSessionKey: "agent:main:main",
+          requesterDisplayKey: "main",
+          task: "read last week's visits",
+          cleanup: why.includes("deleted") ? "delete" : "keep",
+          expectsCompletionMessage: true,
+        });
+        await waitForFast(() => expect(signal).toBeDefined());
+        await vi.advanceTimersByTimeAsync(1);
+        if (why.includes("follow-up")) {
+          mod.replaceSubagentRunAfterSteer({ previousRunId: "run-stop", nextRunId: "run-next" });
+        }
+        expect(child()).toBeUndefined();
+
+        stopSubagentReports("agent:main:main", startedAt + 60_000);
+        expect(signal?.aborted).toBe(false);
+        stopSubagentReports("agent:main:other");
+        expect(signal?.aborted).toBe(false);
+        stopSubagentReports("agent:main:main", startedAt);
+        expect(signal?.aborted).toBe(true);
+      },
+    );
+
+    it("deletes the session of a delete-mode child stopped while it runs", async () => {
+      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
+        request.method === "agent.wait" ? await new Promise(() => {}) : {},
+      );
+      mod.registerSubagentRun({
+        runId: "run-stop",
+        childSessionKey: "agent:main:subagent:child",
+        requesterSessionKey: "agent:main:main",
+        requesterDisplayKey: "main",
+        task: "one-off",
+        cleanup: "delete",
+      });
+      mod.markSubagentRunTerminated({ runId: "run-stop", initiatedBy: "requester" });
+      expect(mocks.callGateway).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: "sessions.delete",
+          params: expect.objectContaining({ key: "agent:main:subagent:child" }),
+        }),
+      );
     });
 
     it("tells the completion webhook the person did it, so no failure card appears", async () => {
