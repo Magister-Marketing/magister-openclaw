@@ -6255,7 +6255,7 @@
       "action": "list_action_approvals",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "List what is waiting for the person's approval in this project: each request's action, title, when it was asked and its review link. Read it before saying nothing is waiting. status=history lists decided and expired ones.",
+      "description": "List what is waiting for the person's approval in this project: requests to act, and finished plan tasks to review (tasks_to_review), each with its title and review link. Read it before saying nothing is waiting. status=history lists the decided and closed requests.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
@@ -6268,7 +6268,7 @@
           },
           "limit": {
             "default": 20,
-            "maximum": 100,
+            "maximum": 20,
             "minimum": 1,
             "type": "integer"
           },
@@ -8510,7 +8510,7 @@
       "action": "update_blog_post",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Update an existing CMS draft, or write a change to a Magister Blog post that is already live, without publishing it. Give a live post's id with no fields to read its text first.",
+      "description": "Update an existing CMS draft, or write a change to a Magister Blog post that is already live, without publishing it. For a live Magister Blog post, its id with no fields reads its text first.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -9135,6 +9135,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "c6ea9559c5b871e469d9a13c2d637c9ae2e8eb0c5aebe13b337622e734d98d00",
+  "registry_revision": "19698fc8e3944229c484aa536c74441a258f6413bb5ecefe3fd928139798b748",
   "schema_version": 1
 }
