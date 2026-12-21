@@ -33,7 +33,11 @@ import { jsonResult, ToolInputError, type AnyAgentTool } from "./tools/common.js
  * `tool_describe` promotion rewrote it. A tool carrying `foundToolCatalog` is
  * given the found tools that survived this run's policy, so neither the finder
  * nor the invoker reaches a tool the run denies; when no invoker survived
- * policy, found tools ship eagerly.
+ * policy, found tools ship eagerly. The catalog holds each tool exactly as the
+ * run built it (before-tool-call hooks and abort wrappers applied), so a found
+ * tool run through the invoker meets its own hooks, loop detection and the
+ * denial circuit breaker under its own name and side effect, as a direct call
+ * would (pi-tools.before-tool-call.e2e.test.ts).
  */
 
 export const TOOL_DESCRIBE_TOOL_NAME = "tool_describe";

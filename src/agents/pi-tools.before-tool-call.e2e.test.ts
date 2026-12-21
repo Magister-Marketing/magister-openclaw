@@ -13,6 +13,7 @@ import {
   wrapToolWithBeforeToolCallHook,
 } from "./pi-tools.before-tool-call.js";
 import { CRITICAL_THRESHOLD, GLOBAL_CIRCUIT_BREAKER_THRESHOLD } from "./tool-loop-detection.js";
+import { planToolSchemaDelivery } from "./tool-schema-deferral.js";
 import type { AnyAgentTool } from "./tools/common.js";
 import { callGatewayTool } from "./tools/gateway.js";
 
@@ -357,6 +358,85 @@ describe("before_tool_call loop detection behavior", () => {
     expect(deniedExecute).toHaveBeenCalledTimes(3);
     expect(read).toMatchObject({ content: [{ text: "read ok" }] });
     expect(readExecute).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the denial breaker on a found write run through the found-tool invoker", async () => {
+    const deniedExecute = vi.fn().mockImplementation(async (toolCallId: string) => ({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: true,
+            operation_id: `op-${toolCallId}`,
+            status: { state: "failed", terminal: true },
+            side_effect: "external_write",
+            receipt: { approval: { state: "denied", operation_id: `op-${toolCallId}` } },
+            error: null,
+          }),
+        },
+      ],
+    }));
+    const readExecute = vi.fn().mockResolvedValue({
+      content: [{ type: "text", text: "read ok" }],
+      details: { status: "completed" },
+    });
+    const context = {
+      agentId: "main",
+      sessionKey: "main",
+      runId: "run-found-denials",
+      loopDetection: {
+        enabled: false,
+        runtimeResilience: { enabled: true, denialBlockThreshold: 3 },
+      },
+    };
+    // The run wraps every tool before its delivery plan, so the catalog the
+    // invoker reads holds the found tools with their own hooks.
+    const foundWrite = wrapToolWithBeforeToolCallHook(
+      {
+        name: "magister_found_write",
+        schemaDelivery: "found",
+        execute: deniedExecute,
+      } as unknown as AnyAgentTool,
+      { ...context, toolSideEffect: "external_write" },
+    );
+    const foundRead = wrapToolWithBeforeToolCallHook(
+      {
+        name: "magister_found_read",
+        schemaDelivery: "found",
+        execute: readExecute,
+      } as unknown as AnyAgentTool,
+      { ...context, toolSideEffect: "none" },
+    );
+    const catalog = new Map<string, AnyAgentTool>();
+    const invoker = wrapToolWithBeforeToolCallHook(
+      {
+        name: "magister_use",
+        foundToolCatalog: catalog,
+        foundToolInvoker: true,
+        async execute(toolCallId: string, params: { tool: string; arguments?: unknown }) {
+          const tool = catalog.get(params.tool);
+          if (!tool) {
+            throw new Error("unknown");
+          }
+          return await tool.execute(toolCallId, params.arguments ?? {}, undefined, undefined);
+        },
+      } as unknown as AnyAgentTool,
+      context,
+    );
+    const finder = { name: "magister_find", foundToolCatalog: new Map(), execute: vi.fn() };
+    planToolSchemaDelivery([foundWrite, foundRead, invoker, finder as unknown as AnyAgentTool]);
+    const use = (id: string, tool: string, target?: string) =>
+      invoker.execute(id, { tool, arguments: target ? { target } : {} }, undefined, undefined);
+
+    await use("denial-1", "magister_found_write", "one");
+    await use("denial-2", "magister_found_write", "two");
+    await use("denial-3", "magister_found_write", "three");
+    const blocked = await use("denial-4", "magister_found_write", "four");
+    const read = await use("read-1", "magister_found_read");
+
+    expectToolLoopBlockedResult(blocked, "Side-effect circuit breaker is active");
+    expect(deniedExecute).toHaveBeenCalledTimes(3);
+    expect(read).toMatchObject({ content: [{ text: "read ok" }] });
   });
 
   it("does not block known poll loops when output progresses", async () => {
