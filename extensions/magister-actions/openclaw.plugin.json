@@ -133,6 +133,7 @@
       "magister_get_ad_analytics",
       "magister_list_ads",
       "magister_get_ad_breakdown",
+      "magister_list_action_approvals",
       "magister_get_action_approval",
       "magister_generate_gemini_image",
       "magister_generate_elevenlabs_voice",
