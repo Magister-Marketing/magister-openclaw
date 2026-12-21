@@ -440,7 +440,8 @@ export function actionTimeoutMs(action: string, configuredTimeoutMs: number): nu
   if (action === "checkout_repo" || action === "push_repo_branch") {
     return Math.max(configuredTimeoutMs, REPO_TRANSFER_TIMEOUT_MS);
   }
-  if (INTEGRATION_ACTIONS.has(action)) {
+  // set_own_goal: a model on the Gateway chooses the goal's tasks, up to 60s.
+  if (INTEGRATION_ACTIONS.has(action) || action === "set_own_goal") {
     return Math.max(configuredTimeoutMs, INTEGRATION_CALL_TIMEOUT_MS);
   }
   if (RESEARCH_ACTIONS.has(action)) {
