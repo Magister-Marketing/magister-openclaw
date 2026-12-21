@@ -1290,6 +1290,89 @@
       "tool_name": "magister_set_focus_goal"
     },
     {
+      "action": "set_own_goal",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Set the goal the person wants the plan to work toward, in their own words: it becomes goal 1 with three to five tasks chosen for it, and stays through rebuilds until they change it. Only when the person asked for it in this chat. Returns the tasks; tell the person what they are. Free, inside Magister. To put one of the plan's own goals first, use magister_set_focus_goal.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "default": false,
+            "description": "True to go back to the plan's own first goal.",
+            "type": "boolean"
+          },
+          "goal": {
+            "description": "What the person wants to achieve, in their own words. Leave out with clear.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "found",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_set_own_goal"
+    },
+    {
+      "action": "decide_plan_item",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Dismiss a marketing plan task the person does not want, hold it for later, or bring back one they dismissed or held. Only when the person asked for it in this chat. Pass their reason when they gave one: later plans go by it. Name the task by its title when you do not have its id; do not go looking for the id. A task being worked is refused.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": ["dismiss", "later", "restore"],
+            "type": "string"
+          },
+          "plan_item_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Their own words.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "Why they dismissed it, when they said.",
+            "enum": [
+              "not_relevant",
+              "already_done",
+              "wrong_timing",
+              "not_our_channel",
+              "duplicate",
+              "other"
+            ],
+            "type": "string"
+          },
+          "task_title": {
+            "description": "The task's title as the person said it, when you do not have its id.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["decision"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "found",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_decide_plan_item"
+    },
+    {
       "action": "list_firehose_matches",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
@@ -8293,9 +8376,9 @@
     },
     {
       "action": "pause_ad_campaign",
-      "approval_policy": "none",
+      "approval_policy": "exact_payload",
       "async_status_adapter": "synchronous",
-      "description": "Pause a project-owned campaign to stop spend; this protective action needs no approval.",
+      "description": "Pause a project-owned campaign to stop spend. It pauses at once when a person asked; in a run nobody is watching (a schedule, an Autopilot task) it asks the owner on a card.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -9017,6 +9100,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "1a72714fcc269e1332116c1a747e32fec8f70a4b8759e8a0ac50ef59ca885503",
+  "registry_revision": "0fb4700479d1cbe164f4aef544196137451703c27e4366db70f2fffb4f8728f9",
   "schema_version": 1
 }
