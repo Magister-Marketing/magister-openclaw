@@ -756,27 +756,6 @@ describe("subagent registry seam flow", () => {
       },
     );
 
-    it("deletes the session of a delete-mode child stopped while it runs", async () => {
-      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
-        request.method === "agent.wait" ? await new Promise(() => {}) : {},
-      );
-      mod.registerSubagentRun({
-        runId: "run-stop",
-        childSessionKey: "agent:main:subagent:child",
-        requesterSessionKey: "agent:main:main",
-        requesterDisplayKey: "main",
-        task: "one-off",
-        cleanup: "delete",
-      });
-      mod.markSubagentRunTerminated({ runId: "run-stop", initiatedBy: "requester" });
-      expect(mocks.callGateway).toHaveBeenCalledWith(
-        expect.objectContaining({
-          method: "sessions.delete",
-          params: expect.objectContaining({ key: "agent:main:subagent:child" }),
-        }),
-      );
-    });
-
     it("tells the completion webhook the person did it, so no failure card appears", async () => {
       mocks.getGlobalHookRunner.mockReturnValue({
         hasHooks: () => true,

@@ -29,7 +29,6 @@ import {
   safeRemoveAttachmentsDir,
 } from "./subagent-registry-helpers.js";
 import type { SubagentRunRecord } from "./subagent-registry.types.js";
-import { deleteSubagentSessionForCleanup } from "./subagent-session-cleanup.js";
 
 const log = createSubsystemLogger("agents/subagent-registry");
 const RECOVERABLE_WAIT_RETRY_DELAY_MS = process.env.OPENCLAW_TEST_FAST === "1" ? 25 : 5_000;
@@ -554,13 +553,6 @@ export function createSubagentRunManager(params: {
         });
         if (shouldDeleteAttachments(entry)) {
           void safeRemoveAttachmentsDir(entry);
-        }
-        if (entry.cleanup === "delete") {
-          void deleteSubagentSessionForCleanup({
-            callGateway: params.callGateway,
-            childSessionKey: entry.childSessionKey,
-            spawnMode: entry.spawnMode,
-          });
         }
         params.completeCleanupBookkeeping({
           runId: entry.runId,
