@@ -6252,6 +6252,41 @@
       "tool_name": "magister_get_ad_breakdown"
     },
     {
+      "action": "list_action_approvals",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "List what is waiting for the person's approval in this project: each request's action, title, when it was asked and its review link. Read it before saying nothing is waiting. status=history lists decided and expired ones.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "next_before of the last page, for older ones.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "status": {
+            "default": "pending",
+            "enum": ["pending", "history", "all"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "eager",
+      "side_effect": "none",
+      "spend_limited": false,
+      "tool_name": "magister_list_action_approvals"
+    },
+    {
       "action": "get_action_approval",
       "approval_policy": "none",
       "async_status_adapter": "action_approval",
@@ -8475,7 +8510,7 @@
       "action": "update_blog_post",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Update an existing CMS draft while forcing it to remain unpublished.",
+      "description": "Update an existing CMS draft, or write a change to a Magister Blog post that is already live, without publishing it. Give a live post's id with no fields to read its text first.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -9100,6 +9135,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "19a3ad83782e6ad1ba57ae436fc623fd769046591eac9537974ea8d403524487",
+  "registry_revision": "c6ea9559c5b871e469d9a13c2d637c9ae2e8eb0c5aebe13b337622e734d98d00",
   "schema_version": 1
 }
