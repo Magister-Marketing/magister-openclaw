@@ -138,6 +138,17 @@ function normalizeRequesterSessionKey(
   return resolveInternalSessionKey({ key: cleaned, alias, mainKey });
 }
 
+/** How many children a chat has running. Same key rule as stopping them. */
+export function countRunningSubagentsForRequester(params: {
+  cfg: OpenClawConfig;
+  requesterSessionKey?: string;
+}): number {
+  const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
+  return requesterKey
+    ? abortDeps.listSubagentRunsForController(requesterKey).filter((run) => !run.endedAt).length
+    : 0;
+}
+
 /** A stopped chat stays stopped: its running children end, and the reports of the
  * finished ones no longer start a turn. `startedSince` leaves the older ones. */
 export function stopSubagentsForRequester(params: {
