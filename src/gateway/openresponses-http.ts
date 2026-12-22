@@ -70,6 +70,7 @@ import type { TerminalErrorFrame } from "./openai-http.js";
 import { wrapUntrustedFileContent } from "./openresponses-file-content.js";
 import { buildAgentPrompt } from "./openresponses-prompt.js";
 import { createAssistantOutputItem, createFunctionCallOutputItem } from "./openresponses-shape.js";
+import { runTurnWithHelpers } from "./turn-helpers.js";
 
 type OpenResponsesHttpOptions = {
   auth: ResolvedGatewayAuth;
@@ -453,28 +454,30 @@ async function runResponsesAgentCommand(params: {
   eagerSchemaTools?: string[];
   senderIsOwner: boolean;
   deps: CliDeps;
-  abortSignal?: AbortSignal;
+  abortSignal: AbortSignal;
 }) {
-  return agentCommandFromIngress(
-    {
-      message: params.message,
-      images: params.images.length > 0 ? params.images : undefined,
-      clientTools: params.clientTools.length > 0 ? params.clientTools : undefined,
-      extraSystemPrompt: params.extraSystemPrompt || undefined,
-      model: params.modelOverride,
-      streamParams: params.streamParams ?? undefined,
-      sessionKey: params.sessionKey,
-      runId: params.runId,
-      deliver: false,
-      messageChannel: params.messageChannel,
-      eagerSchemaTools: params.eagerSchemaTools,
-      bestEffortDeliver: false,
-      senderIsOwner: params.senderIsOwner,
-      allowModelOverride: true,
-      abortSignal: params.abortSignal,
-    },
-    defaultRuntime,
-    params.deps,
+  return await runTurnWithHelpers(params.sessionKey, params.abortSignal, () =>
+    agentCommandFromIngress(
+      {
+        message: params.message,
+        images: params.images.length > 0 ? params.images : undefined,
+        clientTools: params.clientTools.length > 0 ? params.clientTools : undefined,
+        extraSystemPrompt: params.extraSystemPrompt || undefined,
+        model: params.modelOverride,
+        streamParams: params.streamParams ?? undefined,
+        sessionKey: params.sessionKey,
+        runId: params.runId,
+        deliver: false,
+        messageChannel: params.messageChannel,
+        eagerSchemaTools: params.eagerSchemaTools,
+        bestEffortDeliver: false,
+        senderIsOwner: params.senderIsOwner,
+        allowModelOverride: true,
+        abortSignal: params.abortSignal,
+      },
+      defaultRuntime,
+      params.deps,
+    ),
   );
 }
 

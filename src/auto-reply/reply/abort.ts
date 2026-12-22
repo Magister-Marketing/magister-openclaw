@@ -2,11 +2,13 @@ import { getAcpSessionManager } from "../../acp/control-plane/manager.js";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { abortEmbeddedPiRun } from "../../agents/pi-embedded-runner/runs.js";
 import {
+  dropSubagentReport,
   getLatestSubagentRunByChildSessionKey,
   listSubagentRunsForController,
   markSubagentRunTerminated,
 } from "../../agents/subagent-registry.js";
 import type { SubagentRunRecord } from "../../agents/subagent-registry.js";
+import { stopSubagentReports, subagentStartedAt } from "../../agents/subagent-report-stops.js";
 import {
   resolveInternalSessionKey,
   resolveMainSessionAlias,
@@ -58,6 +60,7 @@ export {
 const defaultAbortDeps = {
   getAcpSessionManager,
   abortEmbeddedPiRun,
+  dropSubagentReport,
   getLatestSubagentRunByChildSessionKey,
   listSubagentRunsForController,
   markSubagentRunTerminated,
@@ -72,6 +75,7 @@ export const __testing = {
     abortDeps.getAcpSessionManager =
       deps?.getAcpSessionManager ?? defaultAbortDeps.getAcpSessionManager;
     abortDeps.abortEmbeddedPiRun = deps?.abortEmbeddedPiRun ?? defaultAbortDeps.abortEmbeddedPiRun;
+    abortDeps.dropSubagentReport = deps?.dropSubagentReport ?? defaultAbortDeps.dropSubagentReport;
     abortDeps.getLatestSubagentRunByChildSessionKey =
       deps?.getLatestSubagentRunByChildSessionKey ??
       defaultAbortDeps.getLatestSubagentRunByChildSessionKey;
@@ -83,6 +87,7 @@ export const __testing = {
   resetDepsForTests(): void {
     abortDeps.getAcpSessionManager = defaultAbortDeps.getAcpSessionManager;
     abortDeps.abortEmbeddedPiRun = defaultAbortDeps.abortEmbeddedPiRun;
+    abortDeps.dropSubagentReport = defaultAbortDeps.dropSubagentReport;
     abortDeps.getLatestSubagentRunByChildSessionKey =
       defaultAbortDeps.getLatestSubagentRunByChildSessionKey;
     abortDeps.listSubagentRunsForController = defaultAbortDeps.listSubagentRunsForController;
@@ -133,18 +138,33 @@ function normalizeRequesterSessionKey(
   return resolveInternalSessionKey({ key: cleaned, alias, mainKey });
 }
 
+/** How many children a chat has running. Same key rule as stopping them. */
+export function countRunningSubagentsForRequester(params: {
+  cfg: OpenClawConfig;
+  requesterSessionKey?: string;
+}): number {
+  const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
+  return requesterKey
+    ? abortDeps.listSubagentRunsForController(requesterKey).filter((run) => !run.endedAt).length
+    : 0;
+}
+
+/** A stopped chat stays stopped: its running children end, and the reports of the
+ * finished ones no longer start a turn. `startedSince` leaves the older ones. */
 export function stopSubagentsForRequester(params: {
   cfg: OpenClawConfig;
   requesterSessionKey?: string;
+  startedSince?: number;
 }): { stopped: number } {
   const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
   if (!requesterKey) {
     return { stopped: 0 };
   }
+  stopSubagentReports(requesterKey, params.startedSince);
   const dedupedRunsByChildKey = new Map<string, SubagentRunRecord>();
   for (const run of abortDeps.listSubagentRunsForController(requesterKey)) {
     const childKey = normalizeOptionalString(run.childSessionKey);
-    if (!childKey) {
+    if (!childKey || subagentStartedAt(run) < (params.startedSince ?? 0)) {
       continue;
     }
     const latest = abortDeps.getLatestSubagentRunByChildSessionKey(childKey);
@@ -201,11 +221,14 @@ export function stopSubagentsForRequester(params: {
           runId: run.runId,
           childSessionKey: childKey,
           reason: "killed",
+          initiatedBy: "requester",
         }) > 0;
 
       if (markedTerminated || aborted || cleared.followupCleared > 0 || cleared.laneCleared > 0) {
         stopped += 1;
       }
+    } else {
+      abortDeps.dropSubagentReport(run.runId);
     }
 
     // Cascade: also stop any sub-sub-agents spawned by this child.

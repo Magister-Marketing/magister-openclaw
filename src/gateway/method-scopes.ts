@@ -156,6 +156,7 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "sessions.create",
     "sessions.send",
     "sessions.steer",
+    "sessions.children",
     "sessions.abort",
     "sessions.compaction.branch",
     "doctor.memory.backfillDreamDiary",

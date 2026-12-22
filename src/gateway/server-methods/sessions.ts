@@ -10,6 +10,10 @@ import {
   waitForEmbeddedPiRunEnd,
 } from "../../agents/pi-embedded-runner/runs.js";
 import { compactEmbeddedPiSession } from "../../agents/pi-embedded.js";
+import {
+  countRunningSubagentsForRequester,
+  stopSubagentsForRequester,
+} from "../../auto-reply/reply/abort.js";
 import { clearSessionQueues } from "../../auto-reply/reply/queue/cleanup.js";
 import { normalizeReasoningLevel, normalizeThinkLevel } from "../../auto-reply/thinking.js";
 import {
@@ -1772,6 +1776,17 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       },
     );
     respond(true, { messages }, undefined);
+  },
+  /** Child agents working for a chat: how many run, and with `stop` end them. */
+  "sessions.children": async ({ params, respond, context }) => {
+    const key = requireSessionKey(readStringValue(params.key), respond);
+    if (!key) {
+      return;
+    }
+    // The key as sent, not its canonical form: that is what children are filed under.
+    const target = { cfg: context.getRuntimeConfig(), requesterSessionKey: key };
+    const stopped = params.stop === true ? stopSubagentsForRequester(target).stopped : 0;
+    respond(true, { ok: true, running: countRunningSubagentsForRequester(target), stopped });
   },
   "sessions.compact": async ({ req, params, respond, context, client, isWebchatConnect }) => {
     if (!assertValidParams(params, validateSessionsCompactParams, "sessions.compact", respond)) {

@@ -3,6 +3,7 @@ import {
   __testing as sessionBindingServiceTesting,
   registerSessionBindingAdapter,
 } from "../infra/outbound/session-binding-service.js";
+import { registerAgentRunCancel, releaseAgentRunCancel } from "./agent-run-cancel.js";
 import type { AgentInternalEvent } from "./internal-events.js";
 import {
   __testing,
@@ -357,6 +358,54 @@ describe("resolveSubagentCompletionOrigin", () => {
       accountId: "acct-1",
       to: "channel:parent-main",
     });
+  });
+});
+
+describe("a report handed over to a chat that is then stopped", () => {
+  it.each([
+    ["directly", true],
+    ["through the queue", false],
+  ])("is called off as a turn of its own (%s)", async (_how, expectsCompletionMessage) => {
+    const report = new AbortController();
+    const turn = new AbortController();
+    let runId = "";
+    let finish = () => {};
+    let activityChecks = 0;
+    __testing.setDepsForTest({
+      callGateway: (async (call: { params: { idempotencyKey: string } }) => {
+        runId = call.params.idempotencyKey;
+        registerAgentRunCancel(runId, turn);
+        if (expectsCompletionMessage) {
+          await new Promise<void>((resolve) => (finish = resolve));
+        }
+        return {};
+      }) as never,
+      getRequesterSessionActivity: () => ({
+        sessionId: "chat-session",
+        isActive: !expectsCompletionMessage && activityChecks++ === 0,
+      }),
+      getRuntimeConfig: () =>
+        ({ messages: { queue: { mode: "followup", debounceMs: 0 } } }) as never,
+    });
+    const delivery = deliverSubagentAnnouncement({
+      requesterSessionKey: "agent:main:webchat:chat",
+      targetRequesterSessionKey: "agent:main:webchat:chat",
+      triggerMessage: "child done",
+      steerMessage: "child done",
+      requesterIsSubagent: false,
+      expectsCompletionMessage,
+      directIdempotencyKey: "announce-handed-over",
+      signal: report.signal,
+    });
+    await vi.waitFor(() => expect(runId).not.toBe(""));
+    expect(turn.signal.aborted).toBe(false);
+
+    report.abort();
+
+    expect(turn.signal.aborted).toBe(true);
+    finish();
+    await delivery;
+    releaseAgentRunCancel(runId, turn);
   });
 });
 

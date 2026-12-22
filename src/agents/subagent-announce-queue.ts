@@ -30,6 +30,8 @@ export type AnnounceQueueItem = {
   sourceSessionKey?: string;
   sourceChannel?: string;
   sourceTool?: string;
+  /** Fires when the chat was stopped: the report is not sent any more. */
+  signal?: AbortSignal;
 };
 
 type AnnounceQueueSettings = {
@@ -170,6 +172,35 @@ function waitBeforeDeferredAnnounceRetry(queue: AnnounceQueueState): Promise<voi
   });
 }
 
+/** Merged reports are called off only when every one of them is. */
+function whenAllStopped(items: AnnounceQueueItem[]): AbortSignal | undefined {
+  const signals = items.map((item) => item.signal);
+  if (signals.length === 1 || signals.includes(undefined)) {
+    return signals.length === 1 ? signals[0] : undefined;
+  }
+  const all = new AbortController();
+  for (const signal of signals) {
+    signal?.addEventListener("abort", () => {
+      if (signals.every((other) => other?.aborted)) {
+        all.abort();
+      }
+    });
+  }
+  return all.signal;
+}
+
+function dropCalledOffItems(queue: AnnounceQueueState): boolean {
+  const kept = queue.items.filter((item) => !item.signal?.aborted);
+  if (kept.length === queue.items.length) {
+    return false;
+  }
+  queue.items.splice(0, queue.items.length, ...kept);
+  if (kept.length === 0) {
+    clearQueueSummaryState(queue);
+  }
+  return true;
+}
+
 function scheduleAnnounceDrain(key: string) {
   const queue = beginQueueDrain(ANNOUNCE_QUEUES, key);
   if (!queue) {
@@ -183,6 +214,9 @@ function scheduleAnnounceDrain(key: string) {
           break;
         }
         await waitForQueueDebounce(queue);
+        if (dropCalledOffItems(queue)) {
+          continue;
+        }
         const nextItem = queue.items[0];
         if (nextItem && shouldDeferAnnounceQueueItem(queue, nextItem)) {
           await waitBeforeDeferredAnnounceRetry(queue);
@@ -226,6 +260,7 @@ function scheduleAnnounceDrain(key: string) {
               ...last,
               prompt,
               internalEvents: internalEvents.length > 0 ? internalEvents : last.internalEvents,
+              signal: whenAllStopped(groupItems),
             });
             queue.items.splice(0, groupItems.length);
             if (pendingSummary) {

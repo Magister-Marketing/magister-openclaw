@@ -490,6 +490,7 @@ export function isInternalHookEvent(value: unknown): value is InternalHookEvent 
 
 export {
   bootstrapCacheMocks,
+  sessionCleanupMocks,
   sessionHookMocks,
   beforeResetHookMocks,
   sessionLifecycleHookMocks,

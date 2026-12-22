@@ -26,6 +26,15 @@ describe("reactivateCompletedSubagentSession", () => {
     replaceSubagentRunAfterSteerMock.mockReset();
   });
 
+  it("does not revive a run that was stopped before its first start", async () => {
+    getLatestSubagentRunByChildSessionKeyMock.mockReturnValue({ runId: "run-1", endedAt: 22 });
+
+    await expect(
+      reactivateCompletedSubagentSession({ sessionKey: "agent:main:subagent:x", runId: "run-1" }),
+    ).resolves.toBe(false);
+    expect(replaceSubagentRunAfterSteerMock).not.toHaveBeenCalled();
+  });
+
   it("reactivates the newest ended row even when stale active rows still exist for the same child session", async () => {
     const childSessionKey = "agent:main:subagent:followup-race";
     const latestEndedRun = {

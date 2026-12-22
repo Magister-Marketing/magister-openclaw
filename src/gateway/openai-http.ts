@@ -51,6 +51,7 @@ import {
 } from "./http-utils.js";
 import { normalizeInputHostnameAllowlist } from "./input-allowlist.js";
 import { extractMagisterApprovalEventFromToolEvent } from "./magister-approval-event.js";
+import { runTurnWithHelpers } from "./turn-helpers.js";
 
 type OpenAiHttpOptions = {
   auth: ResolvedGatewayAuth;
@@ -786,7 +787,9 @@ export async function handleOpenAiHttpRequest(
   if (!stream) {
     const stopWatchingDisconnect = watchClientDisconnect(req, res, abortController);
     try {
-      const result = await agentCommandFromIngress(commandInput, defaultRuntime, deps);
+      const result = await runTurnWithHelpers(sessionKey, abortController.signal, () =>
+        agentCommandFromIngress(commandInput, defaultRuntime, deps),
+      );
 
       if (abortController.signal.aborted) {
         return true;
@@ -1062,7 +1065,9 @@ export async function handleOpenAiHttpRequest(
 
   void (async () => {
     try {
-      const result = await agentCommandFromIngress(commandInput, defaultRuntime, deps);
+      const result = await runTurnWithHelpers(sessionKey, abortController.signal, () =>
+        agentCommandFromIngress(commandInput, defaultRuntime, deps),
+      );
 
       if (closed) {
         return;

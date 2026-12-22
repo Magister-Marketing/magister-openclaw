@@ -13,7 +13,8 @@ export async function reactivateCompletedSubagentSession(params: {
     return false;
   }
   const existing = getLatestSubagentRunByChildSessionKey(params.sessionKey);
-  if (!existing || typeof existing.endedAt !== "number") {
+  // The same run is a first start whose stop came before it: not a follow-up.
+  if (!existing || typeof existing.endedAt !== "number" || existing.runId === runId) {
     return false;
   }
   const { replaceSubagentRunAfterSteer } = await loadSessionSubagentReactivationRuntime();

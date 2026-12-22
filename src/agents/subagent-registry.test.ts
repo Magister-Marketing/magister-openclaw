@@ -2,6 +2,8 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerChatAbortController } from "../gateway/chat-abort.js";
+import { stopSubagentReports } from "./subagent-report-stops.js";
 
 const noop = () => {};
 const waitForFast = <T>(callback: () => T | Promise<T>) =>
@@ -614,6 +616,167 @@ describe("subagent registry seam flow", () => {
         reason: "deleted",
         workspaceDir: undefined,
       });
+    });
+  });
+
+  describe("when the person stops the chat", () => {
+    const registerChild = () =>
+      mod.registerSubagentRun({
+        runId: "run-stop",
+        childSessionKey: "agent:main:subagent:child",
+        requesterSessionKey: "agent:main:main",
+        requesterDisplayKey: "main",
+        task: "read last week's visits",
+        cleanup: "keep",
+        expectsCompletionMessage: true,
+      });
+    const child = () =>
+      mod
+        .listSubagentRunsForRequester("agent:main:main")
+        .find((entry) => entry.runId === "run-stop");
+
+    it("calls off a finished child's report that is on its way, and never retries it", async () => {
+      let signal: AbortSignal | undefined;
+      let settle: (delivered: boolean) => void = () => {};
+      mocks.runSubagentAnnounceFlow.mockImplementationOnce((async (args: {
+        signal?: AbortSignal;
+      }) => {
+        signal = args.signal;
+        return await new Promise<boolean>((resolve) => (settle = resolve));
+      }) as never);
+      mocks.callGateway.mockResolvedValueOnce({
+        status: "ok",
+        startedAt: Date.now() - 500,
+        endedAt: Date.now(),
+      });
+      registerChild();
+      await waitForFast(() => expect(signal).toBeDefined());
+
+      stopSubagentReports("agent:main:main");
+      expect(mod.dropSubagentReport("run-stop")).toBe(true);
+      expect(signal?.aborted).toBe(true);
+      settle(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(mocks.runSubagentAnnounceFlow).toHaveBeenCalledTimes(1);
+      expect(child()?.cleanupCompletedAt).toBeTypeOf("number");
+      expect(child()?.pendingFinalDelivery).toBeUndefined();
+      expect(mod.dropSubagentReport("run-stop")).toBe(false);
+    });
+
+    it("forgets a report that was waiting for its next try", async () => {
+      mocks.runSubagentAnnounceFlow.mockResolvedValueOnce(false);
+      mocks.callGateway.mockResolvedValueOnce({
+        status: "ok",
+        startedAt: Date.now() - 500,
+        endedAt: Date.now(),
+      });
+      registerChild();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(child()?.pendingFinalDelivery).toBe(true);
+      const tries = mocks.runSubagentAnnounceFlow.mock.calls.length;
+
+      expect(mod.dropSubagentReport("run-stop")).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(mocks.runSubagentAnnounceFlow).toHaveBeenCalledTimes(tries);
+    });
+
+    it("keeps a child its chat ended quiet when its result still arrives", async () => {
+      let finish: (value: unknown) => void = () => {};
+      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
+        request.method === "agent.wait" ? await new Promise((resolve) => (finish = resolve)) : {},
+      );
+      registerChild();
+      expect(
+        mod.markSubagentRunTerminated({
+          runId: "run-stop",
+          reason: "killed",
+          initiatedBy: "requester",
+        }),
+      ).toBe(1);
+
+      finish({ status: "ok", startedAt: 111, endedAt: 222 });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(mocks.runSubagentAnnounceFlow).not.toHaveBeenCalled();
+    });
+
+    it("cancels the run itself, even one that is still starting", async () => {
+      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
+        request.method === "agent.wait" ? await new Promise(() => {}) : {},
+      );
+      const run = registerChatAbortController({
+        chatAbortControllers: new Map(),
+        runId: "run-stop",
+        sessionId: "not-in-the-store-yet",
+        sessionKey: "agent:main:subagent:child",
+        timeoutMs: 60_000,
+        kind: "agent",
+      });
+      registerChild();
+      mod.markSubagentRunTerminated({ runId: "run-stop", initiatedBy: "requester" });
+      expect(run.controller.signal.aborted).toBe(true);
+      run.cleanup();
+    });
+
+    it.each(["its record was deleted", "a follow-up replaced its record"])(
+      "still calls off a report handed to the queue when %s",
+      async (why) => {
+        let signal: AbortSignal | undefined;
+        mocks.runSubagentAnnounceFlow.mockImplementationOnce((async (args: {
+          signal?: AbortSignal;
+        }) => {
+          signal = args.signal;
+          return true;
+        }) as never);
+        const startedAt = Date.now();
+        mod.registerSubagentRun({
+          runId: "run-stop",
+          childSessionKey: "agent:main:subagent:child",
+          requesterSessionKey: "agent:main:main",
+          requesterDisplayKey: "main",
+          task: "read last week's visits",
+          cleanup: why.includes("deleted") ? "delete" : "keep",
+          expectsCompletionMessage: true,
+        });
+        await waitForFast(() => expect(signal).toBeDefined());
+        await vi.advanceTimersByTimeAsync(1);
+        if (why.includes("follow-up")) {
+          mod.replaceSubagentRunAfterSteer({ previousRunId: "run-stop", nextRunId: "run-next" });
+        }
+        expect(child()).toBeUndefined();
+
+        stopSubagentReports("agent:main:main", startedAt + 60_000);
+        expect(signal?.aborted).toBe(false);
+        stopSubagentReports("agent:main:other");
+        expect(signal?.aborted).toBe(false);
+        stopSubagentReports("agent:main:main", startedAt);
+        expect(signal?.aborted).toBe(true);
+      },
+    );
+
+    it("tells the completion webhook the person did it, so no failure card appears", async () => {
+      mocks.getGlobalHookRunner.mockReturnValue({
+        hasHooks: () => true,
+        runSubagentEnded: mocks.runSubagentEnded,
+      } as never);
+      mocks.callGateway.mockImplementation(async (request: { method?: string }) =>
+        request.method === "agent.wait" ? await new Promise(() => {}) : {},
+      );
+      registerChild();
+      mod.markSubagentRunTerminated({
+        runId: "run-stop",
+        reason: "killed",
+        initiatedBy: "requester",
+      });
+
+      await waitForFast(() =>
+        expect(mocks.runSubagentEnded).toHaveBeenCalledWith(
+          expect.objectContaining({ outcome: "killed", killedByRequester: true }),
+          expect.anything(),
+        ),
+      );
     });
   });
 

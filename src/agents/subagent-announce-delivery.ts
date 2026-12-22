@@ -19,6 +19,7 @@ import {
   isInternalMessageChannel,
   normalizeMessageChannel,
 } from "../utils/message-channel.js";
+import { cancelAgentRun } from "./agent-run-cancel.js";
 import { buildAnnounceIdempotencyKey, resolveQueueAnnounceId } from "./announce-idempotency.js";
 import type { AgentInternalEvent } from "./internal-events.js";
 import {
@@ -386,6 +387,21 @@ export async function resolveSubagentCompletionOrigin(params: {
   }
 }
 
+/** Hand a report over as a turn of the requester's chat. The turn can wait there
+ * behind another one, so a stop has to reach it after the handover too. */
+async function callReportTurn(
+  call: Parameters<SubagentAnnounceDeliveryDeps["callGateway"]>[0],
+  runId: string,
+  signal: AbortSignal | undefined,
+): Promise<unknown> {
+  const cancel = () => cancelAgentRun(runId);
+  if (signal?.aborted) {
+    cancel();
+  }
+  signal?.addEventListener("abort", cancel, { once: true });
+  return await subagentAnnounceDeliveryDeps.callGateway(call);
+}
+
 async function sendAnnounce(item: AnnounceQueueItem) {
   const cfg = subagentAnnounceDeliveryDeps.getRuntimeConfig();
   const announceTimeoutMs = resolveSubagentAnnounceTimeoutMs(cfg);
@@ -410,27 +426,31 @@ async function sendAnnounce(item: AnnounceQueueItem) {
       enqueuedAt: item.enqueuedAt,
     }),
   );
-  await subagentAnnounceDeliveryDeps.callGateway({
-    method: "agent",
-    params: {
-      sessionKey: item.sessionKey,
-      message: item.prompt,
-      channel: deliveryTarget.deliver ? deliveryTarget.channel : undefined,
-      accountId: deliveryTarget.deliver ? deliveryTarget.accountId : undefined,
-      to: deliveryTarget.deliver ? deliveryTarget.to : undefined,
-      threadId: deliveryTarget.deliver ? deliveryTarget.threadId : undefined,
-      deliver: deliveryTarget.deliver,
-      internalEvents: item.internalEvents,
-      inputProvenance: {
-        kind: "inter_session",
-        sourceSessionKey: item.sourceSessionKey,
-        sourceChannel: item.sourceChannel ?? INTERNAL_MESSAGE_CHANNEL,
-        sourceTool: item.sourceTool ?? "subagent_announce",
+  await callReportTurn(
+    {
+      method: "agent",
+      params: {
+        sessionKey: item.sessionKey,
+        message: item.prompt,
+        channel: deliveryTarget.deliver ? deliveryTarget.channel : undefined,
+        accountId: deliveryTarget.deliver ? deliveryTarget.accountId : undefined,
+        to: deliveryTarget.deliver ? deliveryTarget.to : undefined,
+        threadId: deliveryTarget.deliver ? deliveryTarget.threadId : undefined,
+        deliver: deliveryTarget.deliver,
+        internalEvents: item.internalEvents,
+        inputProvenance: {
+          kind: "inter_session",
+          sourceSessionKey: item.sourceSessionKey,
+          sourceChannel: item.sourceChannel ?? INTERNAL_MESSAGE_CHANNEL,
+          sourceTool: item.sourceTool ?? "subagent_announce",
+        },
+        idempotencyKey,
       },
-      idempotencyKey,
+      timeoutMs: announceTimeoutMs,
     },
-    timeoutMs: announceTimeoutMs,
-  });
+    idempotencyKey,
+    item.signal,
+  );
 }
 
 export function loadRequesterSessionEntry(requesterSessionKey: string) {
@@ -526,6 +546,7 @@ async function maybeQueueSubagentAnnounce(params: {
         sourceSessionKey: params.sourceSessionKey,
         sourceChannel: params.sourceChannel,
         sourceTool: params.sourceTool,
+        signal: params.signal,
       },
       settings: queueSettings,
       send: sendAnnounce,
@@ -975,41 +996,47 @@ async function sendSubagentAnnounceDirectly(params: {
           : "direct announce agent call",
         signal: params.signal,
         run: async () =>
-          await subagentAnnounceDeliveryDeps.callGateway({
-            method: "agent",
-            params: {
-              sessionKey: canonicalRequesterSessionKey,
-              message: params.triggerMessage,
-              deliver: shouldDeliverAgentFinal,
-              bestEffortDeliver: params.bestEffortDeliver,
-              internalEvents: params.internalEvents,
-              channel: shouldDeliverAgentFinal ? deliveryTarget.channel : sessionOnlyOriginChannel,
-              accountId: shouldDeliverAgentFinal
-                ? deliveryTarget.accountId
-                : sessionOnlyOriginChannel
-                  ? sessionOnlyOrigin?.accountId
-                  : undefined,
-              to: shouldDeliverAgentFinal
-                ? deliveryTarget.to
-                : sessionOnlyOriginChannel
-                  ? sessionOnlyOrigin?.to
-                  : undefined,
-              threadId: shouldDeliverAgentFinal
-                ? deliveryTarget.threadId
-                : sessionOnlyOriginChannel
-                  ? sessionOnlyOrigin?.threadId
-                  : undefined,
-              inputProvenance: {
-                kind: "inter_session",
-                sourceSessionKey: params.sourceSessionKey,
-                sourceChannel: params.sourceChannel ?? INTERNAL_MESSAGE_CHANNEL,
-                sourceTool: params.sourceTool ?? "subagent_announce",
+          await callReportTurn(
+            {
+              method: "agent",
+              params: {
+                sessionKey: canonicalRequesterSessionKey,
+                message: params.triggerMessage,
+                deliver: shouldDeliverAgentFinal,
+                bestEffortDeliver: params.bestEffortDeliver,
+                internalEvents: params.internalEvents,
+                channel: shouldDeliverAgentFinal
+                  ? deliveryTarget.channel
+                  : sessionOnlyOriginChannel,
+                accountId: shouldDeliverAgentFinal
+                  ? deliveryTarget.accountId
+                  : sessionOnlyOriginChannel
+                    ? sessionOnlyOrigin?.accountId
+                    : undefined,
+                to: shouldDeliverAgentFinal
+                  ? deliveryTarget.to
+                  : sessionOnlyOriginChannel
+                    ? sessionOnlyOrigin?.to
+                    : undefined,
+                threadId: shouldDeliverAgentFinal
+                  ? deliveryTarget.threadId
+                  : sessionOnlyOriginChannel
+                    ? sessionOnlyOrigin?.threadId
+                    : undefined,
+                inputProvenance: {
+                  kind: "inter_session",
+                  sourceSessionKey: params.sourceSessionKey,
+                  sourceChannel: params.sourceChannel ?? INTERNAL_MESSAGE_CHANNEL,
+                  sourceTool: params.sourceTool ?? "subagent_announce",
+                },
+                idempotencyKey: params.directIdempotencyKey,
               },
-              idempotencyKey: params.directIdempotencyKey,
+              expectFinal: true,
+              timeoutMs: announceTimeoutMs,
             },
-            expectFinal: true,
-            timeoutMs: announceTimeoutMs,
-          }),
+            params.directIdempotencyKey,
+            params.signal,
+          ),
       });
     } catch (err) {
       if (isPermanentAnnounceDeliveryError(err)) {
