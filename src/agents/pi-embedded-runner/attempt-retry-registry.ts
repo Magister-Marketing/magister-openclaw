@@ -236,8 +236,8 @@ export function timeoutHasNoOutput(runId: string | undefined): boolean {
   return entry !== undefined && !entry.deliveredWork;
 }
 
-/** Only the outer loop can decide that timeout recovery is exhausted. */
-export function withholdTimeoutTerminal(
+/** Only the outer loop can decide that recovery from a passing error is exhausted. */
+export function withholdErrorTerminal(
   runId: string | undefined,
   terminalData: Record<string, unknown>,
 ): boolean {

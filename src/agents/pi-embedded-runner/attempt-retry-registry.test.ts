@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   noteRunDeliveredWork,
   timeoutHasNoOutput,
-  withholdTimeoutTerminal,
+  withholdErrorTerminal,
   armAttemptRetryRecovery,
   consumeSuppressedTerminal,
   consumeWithheldTerminal,
@@ -238,16 +238,16 @@ describe("timeouts await the outer run and retain work evidence", () => {
   it("withholds even at zero budget, clears on retry, and flushes exactly once", () => {
     arm({ overflow: () => false, noAnswer: () => false });
     const timeout = { phase: "error", failure_reason: "model_timeout" };
-    expect(withholdTimeoutTerminal(RUN_ID, timeout)).toBe(true);
+    expect(withholdErrorTerminal(RUN_ID, timeout)).toBe(true);
     noteRetryAttemptStarted(RUN_ID);
     expect(consumeWithheldTerminal(RUN_ID)).toBeNull();
-    expect(withholdTimeoutTerminal(RUN_ID, timeout)).toBe(true);
+    expect(withholdErrorTerminal(RUN_ID, timeout)).toBe(true);
     expect(consumeWithheldTerminal(RUN_ID)).toEqual(timeout);
     expect(consumeWithheldTerminal(RUN_ID)).toBeNull();
   });
   it("revokes no-output proof when buffered text is delivered after the timeout", () => {
     arm();
-    withholdTimeoutTerminal(RUN_ID, {
+    withholdErrorTerminal(RUN_ID, {
       phase: "error",
       failure_reason: "model_timeout",
       no_output: true,
