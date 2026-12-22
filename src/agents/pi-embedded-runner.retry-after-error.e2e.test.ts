@@ -14,6 +14,8 @@ import {
 
 let runEmbeddedPiAgent: typeof import("./pi-embedded-runner/run.js").runEmbeddedPiAgent;
 let workspace: EmbeddedPiRunnerTestWorkspace;
+/** The latest turn a model call answered. */
+let answered = "";
 
 beforeAll(async () => {
   vi.useRealTimers();
@@ -31,12 +33,13 @@ afterAll(async () => {
 });
 
 /** One turn whose model calls answer `failures` in order, then succeed. */
-async function runTurn(id: string, failures: string[]) {
+async function runTurn(id: string, failures: string[], abortSignal?: AbortSignal) {
   let modelCalls = 0;
   const server = http.createServer((req, res) => {
     req.resume();
     req.on("end", () => {
       const failure = failures[modelCalls++];
+      answered = id;
       res.writeHead(200, { "content-type": "text/event-stream" });
       if (failure) {
         // As the Magister Gateway sends a provider's error on an open stream.
@@ -63,6 +66,7 @@ async function runTurn(id: string, failures: string[]) {
     model.contextWindow = 200_000;
   }
   const phases: string[] = [];
+  const codes: unknown[] = [];
   try {
     await runEmbeddedPiAgent({
       sessionId: id,
@@ -77,16 +81,18 @@ async function runTurn(id: string, failures: string[]) {
       timeoutMs: 60_000,
       runId: id,
       enqueue: immediateEnqueue,
+      abortSignal,
       onAgentEvent: (event: { stream: string; data: Record<string, unknown> }) => {
         if (event.stream === "lifecycle" && event.data.phase !== "start") {
           phases.push(String(event.data.phase));
+          codes.push(event.data.terminalCode);
         }
       },
     } as unknown as Parameters<typeof runEmbeddedPiAgent>[0]).catch(() => {});
   } finally {
     server.close();
   }
-  return { phases, modelCalls };
+  return { phases, codes, modelCalls };
 }
 
 const RATE_LIMIT = "429 Your organization's own Anthropic API key reached its rate limit (429).";
@@ -108,6 +114,20 @@ describe("a provider error the run retries", { timeout: 120_000 }, () => {
     const { phases, modelCalls } = await runTurn("gives-up", Array(100).fill(RATE_LIMIT));
     expect(phases).toEqual(["error"]);
     expect(modelCalls).toBeGreaterThan(1);
+  });
+
+  it("ends as stopped when the person stops it while it waits to retry", async () => {
+    const settings = path.join(workspace.agentDir, "settings.json");
+    await fs.writeFile(settings, JSON.stringify({ retry: { baseDelayMs: 60_000 } }));
+    const controller = new AbortController();
+    const turn = runTurn("stopped", Array(100).fill(RATE_LIMIT), controller.signal);
+    await vi.waitFor(() => expect(answered).toBe("stopped"), { timeout: 60_000 });
+    setTimeout(() => controller.abort(), 500);
+    const { phases, codes, modelCalls } = await turn;
+    await fs.writeFile(settings, JSON.stringify({ retry: { baseDelayMs: 10 } }));
+    expect(modelCalls).toBe(1);
+    expect(phases).toEqual(["error"]);
+    expect(codes).toEqual(["aborted"]);
   });
 
   it("sends only the last error when the retry fails differently", async () => {
