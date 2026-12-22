@@ -29,7 +29,13 @@ import type {
   LibraryState,
 } from "./library-types.js";
 
-type ObservationLedger = { files: Record<string, LibraryFile>; sequence?: number };
+/** `files`: revisions this session read. `written`: revisions it saved itself,
+ * which an edit may build on without a reread. */
+type ObservationLedger = {
+  files: Record<string, LibraryFile>;
+  written?: Record<string, LibraryFile>;
+  sequence?: number;
+};
 /** How a legacy write lease ends (Gateway contract: `completed` | `no_effect`).
  * `unknown` (bytes changed, then the writer failed) sends nothing: the lease
  * stays open for cutover to reconcile, as a timeout or lost reply does. */
@@ -743,6 +749,17 @@ export class LibraryRuntime {
       },
     );
   }
+  private async recordWritten(session: string, file: LibraryFile): Promise<void> {
+    await withLibraryLock(
+      path.join(this.store.directory, "observations", digest(session)),
+      "exclusive",
+      async () => {
+        const ledger = await this.ledger(session);
+        ledger.written = { ...ledger.written, [file.path]: file };
+        await atomicWrite(this.ledgerPath(session), JSON.stringify(ledger));
+      },
+    );
+  }
   private async recoveryPaths(state: LibraryState): Promise<Record<string, LibraryFile>> {
     const key = `${state.project_id}:${state.epoch}`;
     const saved = this.recoveryListing;
@@ -782,6 +799,7 @@ export class LibraryRuntime {
     relative: string,
     session: string,
     cache: LibraryCache,
+    options?: { acceptOwnWrite?: boolean },
   ): Promise<LibraryFile | undefined> {
     const current = Object.values(cache.files).find(
       (file) => file.path === relative && file.lifecycle === "active",
@@ -790,11 +808,15 @@ export class LibraryRuntime {
       throw new Error(
         `managed_file: ${relative}; edit its source with ${JSON.stringify(current?.managed_edit_target ?? "the owning feature")}`,
       );
-    const observed = (await this.ledger(session)).files[relative];
+    const ledger = await this.ledger(session);
+    const observed = ledger.files[relative];
     if (!current) {
       if (observed) throw new Error(`moved: ${relative}; reread the current Library path`);
       return undefined;
     }
+    const written = options?.acceptOwnWrite ? ledger.written?.[relative] : undefined;
+    if (written?.file_id === current.file_id && written.revision_id === current.revision_id)
+      return current;
     if (!observed)
       throw new Error(
         `precondition_required: read ${relative} before replacing, editing or deleting it`,
@@ -1170,7 +1192,11 @@ export class LibraryRuntime {
                     throw new Error("File content is required");
                   return [await runtime.changeForWrite(relative, params.content, session, cache)];
                 }
-                const base = await runtime.base(relative, session, cache);
+                // An edit must match exact text in the current revision, so unlike a
+                // replacement it can safely follow the session's own last save.
+                const base = await runtime.base(relative, session, cache, {
+                  acceptOwnWrite: true,
+                });
                 if (!base) throw new Error(`not_found: ${relative}`);
                 // The edit tool's own schema is `edits: [{oldText, newText}]`;
                 // the single-pair form is kept for older callers.
@@ -1230,6 +1256,13 @@ export class LibraryRuntime {
                 ];
               },
             );
+            const saved =
+              receipt.status === "committed"
+                ? receipt.files.find((file) => file.path === relative)
+                : undefined;
+            // The save already landed. Losing this note only costs a reread, so it
+            // must never turn the save into a reported failure.
+            if (saved) await runtime.recordWritten(session, saved).catch(() => {});
             return jsonResult(receipt);
           });
         }

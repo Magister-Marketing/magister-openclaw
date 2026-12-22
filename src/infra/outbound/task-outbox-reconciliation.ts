@@ -87,14 +87,18 @@ export async function reconstructTaskCompletionOutbox(params: {
       continue;
     }
     try {
-      await enqueueDurableWebhook({
+      const entry = await enqueueDurableWebhook({
         eventId: task.eventId,
         eventType: task.outboxEventType,
         url,
         payload: task.terminalPayload,
         stateDir: params.stateDir,
       });
-      reconstructed += 1;
+      // Finished tasks stay in the registry after their callback is delivered.
+      // Only one still waiting is work this pass did.
+      if (!entry.acknowledged) {
+        reconstructed += 1;
+      }
     } catch (error) {
       if (error instanceof DurableWebhookReplayConflictError) {
         invalid += 1;
