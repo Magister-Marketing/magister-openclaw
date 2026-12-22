@@ -745,6 +745,29 @@ describe("hosted Library tool authority", () => {
       }),
     ).rejects.toThrow("overlap");
   });
+  it("edits a file again after the session's own write or edit, without a reread", async () => {
+    const edit = (id: string, oldText: string, newText: string) =>
+      tool("edit").execute(id, { path: "resources/script.md", oldText, newText });
+    await write("resources/script.md", "one two three");
+    await edit("own-write", "one", "1");
+    await edit("own-edit", "two", "2");
+    expect(gateway.heads()[0].text).toBe("1 2 three");
+    // Knowing its own edit is not a read of the whole file: replacing it still needs one.
+    await expect(write("resources/script.md", "blind", "blind")).rejects.toThrow(
+      "precondition_required",
+    );
+    // Another writer's change still has to be read first.
+    gateway.put("resources/script.md", "1 2 three four");
+    await expect(edit("other-writer", "three", "3")).rejects.toThrow("precondition_required");
+    expect(gateway.heads()[0].text).toBe("1 2 three four");
+    await read("resources/script.md");
+    await edit("after-read", "three", "3");
+    await edit("after-read-again", "four", "4");
+    expect(gateway.heads()[0].text).toBe("1 2 3 4");
+    gateway.put("resources/script.md", "1 2 3 4 five");
+    await expect(edit("other-writer-2", "five", "5")).rejects.toThrow("conflict");
+    await expect(write("resources/script.md", "blind", "blind-2")).rejects.toThrow("conflict");
+  });
   it("does not advance observations when another writer refreshes the cache", async () => {
     gateway.put("resources/draft.md", "one");
     await read("resources/draft.md");
