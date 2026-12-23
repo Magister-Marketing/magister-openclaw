@@ -1030,10 +1030,15 @@ export async function runEmbeddedPiAgent(
       // so emit exactly what was withheld — a retry that did start cleared it
       // (noteRetryAttemptStarted) and owns its own terminal.
       const flushWithheldTerminal = (): void => {
-        const withheld = consumeWithheldTerminal(params.runId);
-        if (!withheld) {
+        const held = consumeWithheldTerminal(params.runId);
+        if (!held) {
           return;
         }
+        // Stopped while waiting to retry: the stop ended the run, not the error.
+        const withheld =
+          held.phase === "error" && params.abortSignal?.aborted
+            ? { phase: "error", error: "Request aborted.", terminalCode: "aborted" }
+            : held;
         emitAgentEvent({
           runId: params.runId,
           stream: "lifecycle",

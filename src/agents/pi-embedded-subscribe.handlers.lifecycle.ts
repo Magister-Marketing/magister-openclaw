@@ -12,7 +12,7 @@ import {
   consumeWithheldTerminal,
   noteRunDeliveredWork,
   timeoutHasNoOutput,
-  withholdTimeoutTerminal,
+  withholdErrorTerminal,
   shouldSuppressTerminalOverflowError,
   withholdTerminalForPendingRetry,
 } from "./pi-embedded-runner/attempt-retry-registry.js";
@@ -242,7 +242,7 @@ export function handleAgentEnd(
         failure_reason: "model_timeout",
         no_output: timeoutHasNoOutput(ctx.params.runId),
       };
-      if (withholdTimeoutTerminal(ctx.params.runId, data)) return;
+      if (withholdErrorTerminal(ctx.params.runId, data)) return;
       emitAgentEvent({
         runId: ctx.params.runId,
         stream: "lifecycle",
@@ -267,14 +267,18 @@ export function handleAgentEnd(
         : resolveTerminalErrorStamp(
             isAssistantMessage(lastAssistant) ? lastAssistant.errorMessage : undefined,
           );
-      // SDK transport timeouts can also recover in the outer loop. Keep
-      // their terminal ordering correct without inventing refund evidence.
+      // The SDK retries a timeout, a rate limit or an overload under this same
+      // runId. A terminal sent now closes the stream, and the retry's answer
+      // then reaches nobody (2026-12-22: a 429, then a full answer never shown).
+      const failoverReason = classifyFailoverReason(
+        isAssistantMessage(lastAssistant) ? (lastAssistant.errorMessage ?? "") : "",
+      );
       if (
         isError &&
-        classifyFailoverReason(
-          isAssistantMessage(lastAssistant) ? (lastAssistant.errorMessage ?? "") : "",
-        ) === "timeout" &&
-        withholdTimeoutTerminal(ctx.params.runId, {
+        (failoverReason === "timeout" ||
+          failoverReason === "rate_limit" ||
+          failoverReason === "overloaded") &&
+        withholdErrorTerminal(ctx.params.runId, {
           phase: "error",
           error: terminalError,
           ...terminalMeta,
@@ -282,6 +286,8 @@ export function handleAgentEnd(
         })
       )
         return;
+      // This error is the run's outcome, not the one an earlier try left behind.
+      consumeWithheldTerminal(ctx.params.runId);
       emitAgentEvent({
         runId: ctx.params.runId,
         stream: "lifecycle",
@@ -367,6 +373,7 @@ export function handleAgentEnd(
           `isError=true (swallowed by agent loop) error=${swallowedErrorText}`,
       );
       const swallowedStamp = resolveTerminalErrorStamp(swallowedFailure.errorMessage);
+      consumeWithheldTerminal(ctx.params.runId);
       emitAgentEvent({
         runId: ctx.params.runId,
         stream: "lifecycle",
@@ -390,7 +397,7 @@ export function handleAgentEnd(
       return;
     }
     // The SDK can recover inside one outer attempt, without calling
-    // noteRetryAttemptStarted. A real answer supersedes its earlier timeout.
+    // noteRetryAttemptStarted. A real answer supersedes its earlier error.
     if (hasAssistantVisibleText || hadDeterministicSideEffect) {
       consumeWithheldTerminal(ctx.params.runId);
     }

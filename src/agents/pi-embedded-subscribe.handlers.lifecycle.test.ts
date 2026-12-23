@@ -1156,6 +1156,69 @@ describe("model timeout terminal", () => {
   });
 
   afterEach(() => disarmAttemptRetryRecovery("run-1"));
+
+  it.each([
+    [
+      "a rate limit",
+      "429 Your organization's own Anthropic API key reached its rate limit (429). That limit is set on your Anthropic account, not by Magister. Wait a minute and try again, or raise the limit with Anthropic.",
+    ],
+    [
+      "an overload",
+      '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+    ],
+  ])("keeps the stream open for the retry after %s", async (_name, errorMessage) => {
+    armAttemptRetryRecovery("run-1", {
+      hasOverflowBudget: () => false,
+      hasNoVisibleAnswerRetryBudget: () => false,
+    });
+    const onAgentEvent = vi.fn();
+    const failed = () =>
+      createContext(
+        { role: "assistant", stopReason: "error", errorMessage, content: [] },
+        { onAgentEvent },
+      );
+    // Retries exhausted: the run loop finds one error left to send.
+    await handleAgentEnd(failed());
+    await handleAgentEnd(failed());
+    expect(onAgentEvent).not.toHaveBeenCalled();
+    expect(consumeWithheldTerminal("run-1")).toMatchObject({ phase: "error" });
+    expect(consumeWithheldTerminal("run-1")).toBeNull();
+
+    // The retry answers: no error is left behind.
+    await handleAgentEnd(failed());
+    const recovered = createContext(
+      { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Recovered" }] },
+      { onAgentEvent },
+    );
+    recovered.state.assistantTexts = ["Recovered"];
+    await handleAgentEnd(recovered);
+    expect(consumeWithheldTerminal("run-1")).toBeNull();
+    expect(onAgentEvent.mock.calls.map(([event]) => event.data.phase)).toEqual(["end"]);
+  });
+
+  it("still ends the run at once on an error no retry clears", async () => {
+    armAttemptRetryRecovery("run-1", {
+      hasOverflowBudget: () => false,
+      hasNoVisibleAnswerRetryBudget: () => false,
+    });
+    const onAgentEvent = vi.fn();
+    await handleAgentEnd(
+      createContext(
+        {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage: "400 Your organization's own Anthropic API key was refused by Anthropic",
+          content: [],
+        },
+        { onAgentEvent },
+      ),
+    );
+    expect(onAgentEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ phase: "error" }) }),
+    );
+    expect(consumeWithheldTerminal("run-1")).toBeNull();
+  });
+
   it("waits for runner recovery instead of falsely announcing a user abort", async () => {
     armAttemptRetryRecovery("run-1", {
       hasOverflowBudget: () => false,
