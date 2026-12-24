@@ -3149,28 +3149,6 @@
       "transport_modes": ["json_v1"]
     },
     {
-      "capability_id": "6sense",
-      "connection_slug": "6sense",
-      "delegation_safe_tools": [],
-      "hosted_agent_tools": [
-        {
-          "action": "integration_read",
-          "approval_policy": "none",
-          "idempotency_policy": "safe_retry",
-          "side_effect": "none",
-          "tool_name": "magister_integration_read"
-        }
-      ],
-      "mcp_tool_actions": ["proxy:sixsense"],
-      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-      "proxy_services": ["sixsense"],
-      "remediation": null,
-      "rollout_service": null,
-      "skill_name": "magister-6sense",
-      "status": "typed",
-      "transport_modes": ["json_v1"]
-    },
-    {
       "capability_id": "activecampaign",
       "connection_slug": "activecampaign",
       "delegation_safe_tools": [],
@@ -4492,6 +4470,28 @@
       "remediation": null,
       "rollout_service": null,
       "skill_name": "magister-screenshot",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
+      "capability_id": "sixsense",
+      "connection_slug": "sixsense",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:sixsense"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["sixsense"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-6sense",
       "status": "typed",
       "transport_modes": ["json_v1"]
     },
@@ -5973,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "98798e4562fc9ddd05f34462120db24a888040c2c17e46f701700d1985c0e452",
+  "registry_revision": "fabe1862318b6767cd7ab524b6fbba2490e90b29b7a701a19ad9dbbc3ef873de",
   "schema_version": 1
 }
