@@ -3417,6 +3417,28 @@
       "transport_modes": ["json_v1"]
     },
     {
+      "capability_id": "blogger",
+      "connection_slug": "blogger",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:blogger"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["blogger"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-blogger",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "blotato",
       "connection_slug": "blotato",
       "delegation_safe_tools": [],
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "ab723c4da014ae67d91bb02b24ef52ff3b5e155f638fb95eb9117024866f3033",
   "schema_version": 1
 }
