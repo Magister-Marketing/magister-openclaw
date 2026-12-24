@@ -3937,6 +3937,28 @@
       "transport_modes": ["native_json"]
     },
     {
+      "capability_id": "ghost",
+      "connection_slug": "ghost",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:ghost"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["ghost"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-ghost",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "gitlab",
       "connection_slug": "gitlab",
       "delegation_safe_tools": [],
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "5b2b573b4792065d14efc9e313de638f6a6a17af824e56c55d5021b85a4abf03",
   "schema_version": 1
 }
