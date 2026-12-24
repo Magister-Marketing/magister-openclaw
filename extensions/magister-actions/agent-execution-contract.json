@@ -4690,6 +4690,28 @@
       "skill_name": "magister-zoho-marketing-automation",
       "status": "typed",
       "transport_modes": ["json_v1"]
+    },
+    {
+      "capability_id": "zoom_webinars",
+      "connection_slug": "zoom_webinars",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:zoom_webinars"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["zoom_webinars"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-zoom-webinars",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
     }
   ],
   "delegation_safe_tools": [
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "b51973c5e93e4b459a81d95b37bcdc382b635c3b8262bc0bf57002455cf83f8c",
   "schema_version": 1
 }
