@@ -3711,6 +3711,28 @@
       "transport_modes": ["json_v1"]
     },
     {
+      "capability_id": "dub",
+      "connection_slug": "dub",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:dub"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["dub"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-dub",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "elevenlabs",
       "connection_slug": null,
       "delegation_safe_tools": [],
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "86880fe4ba29dedfda844a22fe76abe947d08850115026bbce74b9b81d710e26",
   "schema_version": 1
 }
