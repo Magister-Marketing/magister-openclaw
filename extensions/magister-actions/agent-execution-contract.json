@@ -3309,6 +3309,28 @@
       "transport_modes": ["json_v1"]
     },
     {
+      "capability_id": "apple_search_ads",
+      "connection_slug": "apple_search_ads",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:apple_search_ads"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["apple_search_ads"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-apple-search-ads",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "attentive",
       "connection_slug": "attentive",
       "delegation_safe_tools": [],
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "21bfaf909e6fefdb65763b68d6b6495867d21120c8dc546a1dbd23ce8c6c41d2",
   "schema_version": 1
 }
