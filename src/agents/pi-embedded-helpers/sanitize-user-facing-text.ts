@@ -40,6 +40,16 @@ export function formatBillingErrorMessage(provider?: string, model?: string): st
 
 export const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
 
+// The Magister Gateway's sentence for a refused customer key. It says whose
+// account it is and what happens next; the generic billing copy names
+// "magister-gateway", which reads as the customer's Magister credit.
+const OWN_KEY_REFUSAL_RE = /Your organization's own .{1,60} API key was refused by [\s\S]+/;
+
+export function formatOwnKeyRefusalCopy(raw: string): string | undefined {
+  const sentence = (parseApiErrorInfo(raw)?.message ?? raw).match(OWN_KEY_REFUSAL_RE)?.[0].trim();
+  return sentence ? `⚠️ ${sentence}` : undefined;
+}
+
 const RATE_LIMIT_ERROR_USER_MESSAGE = "⚠️ API rate limit reached. Please try again later.";
 const MODEL_CAPACITY_ERROR_USER_MESSAGE =
   "⚠️ Selected model is at capacity. Try a different model, or wait and retry.";
@@ -425,6 +435,11 @@ export function sanitizeUserFacingText(text: unknown, opts?: { errorContext?: bo
     const execDeniedMessage = formatExecDeniedUserMessage(trimmed);
     if (execDeniedMessage) {
       return execDeniedMessage;
+    }
+
+    const ownKeyCopy = formatOwnKeyRefusalCopy(trimmed);
+    if (ownKeyCopy) {
+      return ownKeyCopy;
     }
 
     const diskSpaceCopy = formatDiskSpaceErrorCopy(trimmed);

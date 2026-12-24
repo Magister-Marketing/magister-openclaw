@@ -130,6 +130,25 @@ describe("formatAssistantErrorText", () => {
     const result = formatAssistantErrorText(msg, { provider: "Anthropic" });
     expect(result).toBe(formatBillingErrorMessage("Anthropic", "claude-3-5-sonnet"));
   });
+  it.each([
+    [
+      "out of credit",
+      `400 Your organization's own Anthropic API key was refused by Anthropic (out of credit or quota) while running anthropic/claude-sonnet-5-6. This is your Anthropic account, not your Magister credit. Magister has paused that key, so your next message uses your Magister plan credits. Anthropic said: Your credit balance is too low to access the Anthropic API.`,
+    ],
+    [
+      "revoked",
+      `400 Your organization's own OpenAI API key was refused by OpenAI (HTTP 401) while running openai/gpt-6.2-sol. This is your OpenAI account, not your Magister credit. Check that key and its billing in Settings > API keys. OpenAI said: Incorrect API key provided.`,
+    ],
+  ])("keeps the Gateway's sentence for a refused customer key: %s", (_name, raw) => {
+    const shown = `⚠️ ${raw.slice(4)}`;
+    const wrapped = `400 ${JSON.stringify({ error: { type: "invalid_request_error", message: raw.slice(4) } })}`;
+    for (const errorMessage of [raw, wrapped]) {
+      const msg = makeAssistantError(errorMessage);
+      expect(formatAssistantErrorText(msg, { provider: "magister-gateway" })).toBe(shown);
+    }
+    // The formatted text is sanitized again on its way to the chat.
+    expect(sanitizeUserFacingText(shown, { errorContext: true })).toBe(shown);
+  });
   it("returns generic billing message when provider is not given", () => {
     const msg = makeAssistantError("insufficient credits");
     const result = formatAssistantErrorText(msg);

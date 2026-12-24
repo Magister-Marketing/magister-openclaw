@@ -21,6 +21,7 @@ import {
 import { isCliProvider, resolveModelRefFromString } from "../../agents/model-selection.js";
 import {
   BILLING_ERROR_USER_MESSAGE,
+  formatOwnKeyRefusalCopy,
   formatRateLimitOrOverloadedErrorCopy,
   isCompactionFailureError,
   isContextOverflowError,
@@ -519,7 +520,7 @@ export function buildKnownAgentRunFailureReplyPayload(params: {
   if (isBilling) {
     return markAgentRunFailureReplyPayload({
       text: resolveExternalRunFailureTextForConversation({
-        text: BILLING_ERROR_USER_MESSAGE,
+        text: formatOwnKeyRefusalCopy(message) ?? BILLING_ERROR_USER_MESSAGE,
         sessionCtx: params.sessionCtx,
         isGenericRunnerFailure: false,
       }),
@@ -2128,7 +2129,7 @@ export async function runAgentTurnWithFallback(params: {
             })
           : undefined;
       const fallbackText = isBilling
-        ? BILLING_ERROR_USER_MESSAGE
+        ? (formatOwnKeyRefusalCopy(message) ?? BILLING_ERROR_USER_MESSAGE)
         : isRateLimit && !isOverloadedErrorMessage(message)
           ? buildRateLimitCooldownMessage(err)
           : rateLimitOrOverloadedCopy
