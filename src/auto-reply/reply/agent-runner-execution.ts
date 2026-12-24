@@ -514,13 +514,16 @@ export function buildKnownAgentRunFailureReplyPayload(params: {
 }): ReplyPayload | undefined {
   const message = formatErrorMessage(params.err);
   const isFallbackSummary = isFallbackSummaryError(params.err);
-  const isBilling = isFallbackSummary
-    ? isPureBillingSummary(params.err)
-    : isBillingErrorMessage(message);
+  // Asked first: the kept sentence leaves out the provider's words, so nothing in
+  // it reads as billing, and a channel would otherwise get no reply at all.
+  const ownKeyCopy = formatOwnKeyRefusalCopy(message);
+  const isBilling =
+    ownKeyCopy !== undefined ||
+    (isFallbackSummary ? isPureBillingSummary(params.err) : isBillingErrorMessage(message));
   if (isBilling) {
     return markAgentRunFailureReplyPayload({
       text: resolveExternalRunFailureTextForConversation({
-        text: formatOwnKeyRefusalCopy(message) ?? BILLING_ERROR_USER_MESSAGE,
+        text: ownKeyCopy ?? BILLING_ERROR_USER_MESSAGE,
         sessionCtx: params.sessionCtx,
         isGenericRunnerFailure: false,
       }),
@@ -1954,9 +1957,10 @@ export async function runAgentTurnWithFallback(params: {
         continue;
       }
       const message = formatErrorMessage(err);
-      const isBilling = isFallbackSummaryError(err)
-        ? isPureBillingSummary(err)
-        : isBillingErrorMessage(message);
+      const ownKeyCopy = formatOwnKeyRefusalCopy(message);
+      const isBilling =
+        ownKeyCopy !== undefined ||
+        (isFallbackSummaryError(err) ? isPureBillingSummary(err) : isBillingErrorMessage(message));
       const isContextOverflow = !isBilling && isLikelyContextOverflowError(message);
       const isCompactionFailure = !isBilling && isCompactionFailureError(message);
       const isSessionCorruption = /function call turn comes immediately after/i.test(message);
@@ -2129,7 +2133,7 @@ export async function runAgentTurnWithFallback(params: {
             })
           : undefined;
       const fallbackText = isBilling
-        ? (formatOwnKeyRefusalCopy(message) ?? BILLING_ERROR_USER_MESSAGE)
+        ? (ownKeyCopy ?? BILLING_ERROR_USER_MESSAGE)
         : isRateLimit && !isOverloadedErrorMessage(message)
           ? buildRateLimitCooldownMessage(err)
           : rateLimitOrOverloadedCopy
