@@ -4282,6 +4282,28 @@
       "transport_modes": ["json_v1"]
     },
     {
+      "capability_id": "podscribe",
+      "connection_slug": "podscribe",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:podscribe"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["podscribe"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-podscribe",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "postscript",
       "connection_slug": "postscript",
       "delegation_safe_tools": [],
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "88e0a9270ba51076e16b5c4b5526b56b7dad446a34c3b38047c43293abd4587d",
   "schema_version": 1
 }
