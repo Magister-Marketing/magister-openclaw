@@ -350,6 +350,19 @@
           },
           "status": {
             "items": {
+              "enum": [
+                "approved",
+                "blocked",
+                "completed",
+                "failed",
+                "impact_detected",
+                "impact_pending",
+                "planned",
+                "ready",
+                "running",
+                "skipped",
+                "waiting_approval"
+              ],
               "type": "string"
             },
             "maxItems": 24,
@@ -9181,6 +9194,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "3d8fb7e7307fab545dd868899e363ba0213fecc96495e0f5b85947ad7686f1fd",
+  "registry_revision": "998a9079ecf1f3afb860ea958bc4dde9dbdb9797c2931376ae734ad25430f0f8",
   "schema_version": 1
 }
