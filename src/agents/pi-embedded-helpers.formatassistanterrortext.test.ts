@@ -5,6 +5,7 @@ import {
   BILLING_ERROR_USER_MESSAGE,
   formatBillingErrorMessage,
   formatAssistantErrorText,
+  formatOwnKeyRefusalCopy,
   getApiErrorPayloadFingerprint,
   formatRawAssistantErrorForUi,
   isRawApiErrorPayload,
@@ -140,12 +141,17 @@ describe("formatAssistantErrorText", () => {
       `400 Your organization's own OpenAI API key was refused by OpenAI (HTTP 401) while running openai/gpt-6.2-sol. This is your OpenAI account, not your Magister credit. Check that key and its billing in Settings > API keys. OpenAI said: Incorrect API key provided.`,
     ],
   ])("keeps the Gateway's sentence for a refused customer key: %s", (_name, raw) => {
-    const shown = `⚠️ ${raw.slice(4)}`;
+    const shown = `⚠️ ${raw.slice(4).split(/ (?:Anthropic|OpenAI) said: /)[0]}`;
     const wrapped = `400 ${JSON.stringify({ error: { type: "invalid_request_error", message: raw.slice(4) } })}`;
     for (const errorMessage of [raw, wrapped]) {
       const msg = makeAssistantError(errorMessage);
       expect(formatAssistantErrorText(msg, { provider: "magister-gateway" })).toBe(shown);
     }
+    // A fallback summary joins every attempt's error; only this sentence is ours to show.
+    const joined = `All models failed (2): ${raw.slice(4)} | openai/x: 500 internal detail`;
+    expect(formatOwnKeyRefusalCopy(joined)).toBe(shown);
+    expect(formatOwnKeyRefusalCopy(`${shown} | openai/x: 500 internal detail`)).toBe(shown);
+    expect(formatOwnKeyRefusalCopy(`${shown}\ninternal detail`)).toBe(shown);
     // The formatted text is sanitized again on its way to the chat.
     expect(sanitizeUserFacingText(shown, { errorContext: true })).toBe(shown);
   });

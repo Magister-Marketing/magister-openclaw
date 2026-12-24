@@ -42,8 +42,11 @@ export const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
 
 // The Magister Gateway's sentence for a refused customer key. It says whose
 // account it is and what happens next; the generic billing copy names
-// "magister-gateway", which reads as the customer's Magister credit.
-const OWN_KEY_REFUSAL_RE = /Your organization's own .{1,60} API key was refused by [\s\S]+/;
+// "magister-gateway", which reads as the customer's Magister credit. The match
+// ends before the provider's quoted words, a joined fallback error or a new line:
+// only the Gateway's own text is shown, in a shared channel too.
+const OWN_KEY_REFUSAL_RE =
+  /Your organization's own (.{1,60}?) API key was refused by .{1,600}?(?= \1 said: | \| |\n|$)/;
 
 export function formatOwnKeyRefusalCopy(raw: string): string | undefined {
   const sentence = (parseApiErrorInfo(raw)?.message ?? raw).match(OWN_KEY_REFUSAL_RE)?.[0].trim();
