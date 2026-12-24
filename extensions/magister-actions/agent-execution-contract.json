@@ -4532,6 +4532,28 @@
       "transport_modes": ["native_json"]
     },
     {
+      "capability_id": "tolt",
+      "connection_slug": "tolt",
+      "delegation_safe_tools": [],
+      "hosted_agent_tools": [
+        {
+          "action": "integration_read",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_integration_read"
+        }
+      ],
+      "mcp_tool_actions": ["proxy:tolt"],
+      "minimum_native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
+      "proxy_services": ["tolt"],
+      "remediation": null,
+      "rollout_service": null,
+      "skill_name": "magister-tolt",
+      "status": "typed",
+      "transport_modes": ["json_v1"]
+    },
+    {
       "capability_id": "treg",
       "connection_slug": null,
       "delegation_safe_tools": [],
@@ -5951,6 +5973,6 @@
     }
   ],
   "native_action_registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
-  "registry_revision": "f2949e5c4f6c2b4a7f6d49b59994f740ff3c590fc2af4b8d6c148ea600574991",
+  "registry_revision": "b32e6242e14a7e3e6d7225eec16530d8d3b40ca32293c2d1bd741b5cbba0f98e",
   "schema_version": 1
 }
