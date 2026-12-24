@@ -1107,6 +1107,11 @@
             "maxItems": 8,
             "type": "array"
           },
+          "review_first": {
+            "default": false,
+            "description": "Preserve on suggested tasks. Require a private draft and human review before completion.",
+            "type": "boolean"
+          },
           "task_prompt": {
             "maxLength": 4000,
             "minLength": 1,
@@ -9135,6 +9140,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "19698fc8e3944229c484aa536c74441a258f6413bb5ecefe3fd928139798b748",
+  "registry_revision": "aa33aa689fb2de5924d540f303596e113c3be32b0a4ff6c4d607b3bc57133245",
   "schema_version": 1
 }
