@@ -338,12 +338,28 @@
       "action": "get_marketing_plan",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Read the active live marketing plan, sections, and executable items.",
+      "description": "Read the live plan, goals and summary.suggested_follow_up. For task instructions, use full_items=true and narrow by title_contains or status.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "full_items": {
+            "default": false,
+            "type": "boolean"
+          },
+          "status": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          },
+          "title_contains": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "retry_policy": "backoff",
@@ -9165,6 +9181,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "904d125aaaa5ac5f5c9d2d04e9bc84a90db7b8e0c76d11bac46208a14204b737",
+  "registry_revision": "3d8fb7e7307fab545dd868899e363ba0213fecc96495e0f5b85947ad7686f1fd",
   "schema_version": 1
 }
