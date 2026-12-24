@@ -1320,6 +1320,36 @@
       "tool_name": "magister_set_own_goal"
     },
     {
+      "action": "decide_plan_follow_up",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Only when asked in this chat, add the plan's suggested_follow_up as a private draft task or pause that channel's suggestions. Use its exact id. Never recreate it by hand. If it has changed, refresh the plan and ask again. Does not start or publish anything.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": ["add", "pause"],
+            "type": "string"
+          },
+          "suggestion_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": ["suggestion_id", "decision"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_decide_plan_follow_up"
+    },
+    {
       "action": "decide_plan_item",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
@@ -9135,6 +9165,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "19698fc8e3944229c484aa536c74441a258f6413bb5ecefe3fd928139798b748",
+  "registry_revision": "904d125aaaa5ac5f5c9d2d04e9bc84a90db7b8e0c76d11bac46208a14204b737",
   "schema_version": 1
 }
