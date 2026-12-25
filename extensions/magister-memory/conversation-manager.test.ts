@@ -7,7 +7,11 @@ import {
   type DiagnosticEventPayload,
 } from "openclaw/plugin-sdk/diagnostic-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readConversationSessionState } from "./checkpoint-state.js";
+import {
+  createConversationSessionState,
+  readConversationSessionState,
+  writeConversationSessionState,
+} from "./checkpoint-state.js";
 import { parseCheckpointRecords } from "./checkpoint-store.js";
 import { summaryMaxOutputTokens } from "./checkpoint-summarizer.js";
 import { resolveConversationCheckpointConfig } from "./conversation-config.js";
@@ -343,6 +347,8 @@ describe("conversation checkpoint integration", () => {
         "short launch-planning chat",
       );
     });
+    // The state write follows the summary; cleanup must not race it.
+    await vi.waitFor(() => expect(manager["activeFinalizations"].size).toBe(0));
     manager.stop();
     expect(runEmbeddedPiAgent).toHaveBeenCalledOnce();
   });
@@ -585,6 +591,143 @@ describe("conversation checkpoint integration", () => {
       expect(run).toHaveBeenCalledTimes(3);
       expect(losses).toHaveLength(1);
       expect(losses[0]).toMatchObject({ failureKind: "invalid_output", attempts: 3 });
+    });
+
+    it("marks a stub for a team without credits as refused, not failed", async () => {
+      const run = vi.fn(async () => ({
+        payloads: [{ text: "402 Monthly budget exceeded", isError: true }],
+        meta: { durationMs: 200 },
+      }));
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({
+        failureKind: "billing",
+        reasonCode: "credit_or_plan_refused",
+      });
+    });
+
+    describe("in an active chat", () => {
+      const MINUTE_MS = 60_000;
+      const marker = (turn: number, role: string) => `[${role}-${turn}]`;
+      const half = (turn: number, role: string) => marker(turn, role).padEnd(2_250, "x");
+
+      // The real paths: agent_end captures, the service tick retries.
+      async function chatThroughOutage(params: {
+        turns: number;
+        turnEveryMs: number;
+        outageMs: number;
+      }) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(startedAt);
+        const answeredAt: number[] = [];
+        let covered = "";
+        const run = vi.fn(async ({ prompt }: { prompt: string }) => {
+          if (Date.now() < startedAt + params.outageMs) {
+            return timedOut;
+          }
+          answeredAt.push(Date.now());
+          covered += prompt;
+          return summarized;
+        });
+        const manager = makeManager(run);
+        manager["knownWorkspaces"].add(dir);
+        const settle = () =>
+          vi.waitFor(() => expect(manager["activeFinalizations"].size).toBe(0), { interval: 1 });
+        const messages: { role: string; content: string }[] = [];
+        const endAt = startedAt + params.outageMs + 2 * HOUR_MS;
+        for (let now = startedAt, turn = 0; now < endAt; now += MINUTE_MS) {
+          vi.setSystemTime(now);
+          if (turn < params.turns && now >= startedAt + turn * params.turnEveryMs) {
+            messages.push({ role: "user", content: half(turn, "user") });
+            messages.push({ role: "assistant", content: half(turn, "assistant") });
+            turn += 1;
+            await manager.captureAgentEnd(
+              { success: true, messages: [...messages] },
+              { agentId: "marketing", sessionId, workspaceDir: dir, trigger: "user" },
+            );
+            await settle();
+          }
+          await manager["tick"]();
+          await settle();
+        }
+        return { answeredAt, covered };
+      }
+
+      it("covers every turn of a four-hour outage, one chunk at a time", async () => {
+        const { answeredAt, covered } = await chatThroughOutage({
+          turns: 8,
+          turnEveryMs: 30 * MINUTE_MS,
+          outageMs: 4 * HOUR_MS,
+        });
+        for (let turn = 0; turn < 8; turn += 1) {
+          expect(covered).toContain(marker(turn, "user"));
+          expect(covered).toContain(marker(turn, "assistant"));
+        }
+        expect(answeredAt).toHaveLength(4);
+        for (let index = 1; index < answeredAt.length; index += 1) {
+          expect(answeredAt[index] - answeredAt[index - 1]).toBeGreaterThan(MINUTE_MS / 2);
+        }
+        expect((await readState()).pending).toEqual([]);
+        expect(losses).toEqual([]);
+      });
+
+      it("reports the turns dropped at the cap once, and covers the rest", async () => {
+        const { covered } = await chatThroughOutage({
+          turns: 60,
+          turnEveryMs: 4 * MINUTE_MS,
+          outageMs: 4 * HOUR_MS,
+        });
+        // 200,000 characters hold the last 44 of 60 turns of 4,500.
+        expect(covered).not.toContain(marker(15, "user"));
+        for (let turn = 16; turn < 60; turn += 1) {
+          expect(covered).toContain(marker(turn, "user"));
+          expect(covered).toContain(marker(turn, "assistant"));
+        }
+        expect(losses).toHaveLength(1);
+        expect(losses[0]).toMatchObject({
+          failureKind: "backlog_overflow",
+          reasonCode: "pending_cap_reached",
+          userTurns: 16,
+        });
+      });
+
+      it("gives up on the whole backlog with one stub and one event", async () => {
+        await chatThroughOutage({
+          turns: 8,
+          turnEveryMs: 30 * MINUTE_MS,
+          outageMs: 25 * HOUR_MS,
+        });
+        expect(losses).toHaveLength(1);
+        expect(losses[0]).toMatchObject({ reasonCode: "retry_horizon_reached", userTurns: 8 });
+        expect((await readState()).pending).toEqual([]);
+      });
+    });
+
+    it("splits a message longer than a prompt instead of dropping its start", async () => {
+      const text = `START ${"x".repeat(15_000)} END`;
+      const run = vi.fn(async (_params: unknown) => summarized);
+      const state = createConversationSessionState({ sessionHash, agentId: "marketing" });
+      // As an older version left it: claimed whole, then restarted.
+      state.lastActivityAt = startedAt;
+      state.inFlight = {
+        checkpointId: "older",
+        entries: [{ role: "user", text, fingerprint: "a".repeat(64) }],
+        startedAt,
+        sequence: 1,
+        startFingerprint: "a".repeat(64),
+        endFingerprint: "a".repeat(64),
+      };
+      await writeConversationSessionState(dir, state);
+      await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+      vi.setSystemTime(startedAt + HOUR_MS);
+      await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+      const prompts = run.mock.calls.map(([params]) => (params as { prompt: string }).prompt);
+      expect(prompts).toHaveLength(2);
+      expect(prompts[0]).toContain("START");
+      expect(prompts[1]).toContain("END");
+      expect((await readState()).pending).toEqual([]);
     });
 
     it("retries a backlog of sessions two at a time", async () => {

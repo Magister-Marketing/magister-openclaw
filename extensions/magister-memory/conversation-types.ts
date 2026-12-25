@@ -14,6 +14,9 @@ export type TranscriptEntry = {
   role: "user" | "assistant";
   text: string;
   fingerprint: string;
+  /** What is left of a turn: its start went to an earlier summary ("split"), or
+   *  was dropped at the cap and counted then ("trimmed"). */
+  continued?: "split" | "trimmed";
 };
 
 export type CheckpointSummary = {
@@ -37,7 +40,13 @@ export type CheckpointRecord = {
 /** Why a stub replaced a conversation's details. Labels and counts, never text. */
 export type CheckpointLoss = {
   failureKind: string;
-  reasonCode: "retry_horizon_reached" | "attempt_limit_reached";
+  reasonCode:
+    | "retry_horizon_reached"
+    | "attempt_limit_reached"
+    /** Out of credits or not on the plan: expected, so a warning only. */
+    | "credit_or_plan_refused"
+    /** The backlog outgrew its cap and the oldest turns were dropped. */
+    | "pending_cap_reached";
   attempts: number;
   userTurns: number;
 };
@@ -70,6 +79,8 @@ export type ConversationSessionState = {
   retryCount: number;
   /** Failures an outage caused. Absent in state written before 2026-12-24. */
   transientRetryCount?: number;
+  /** Turns dropped at the pending cap, reported with the next stored checkpoint. */
+  droppedUserTurns?: number;
   retryAt?: number;
   previousSummary?: string;
   inFlight?: CheckpointInFlight;

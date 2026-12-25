@@ -8,31 +8,51 @@ const TRANSIENT_KINDS = new Set(["timeout", "rate_limit", "overloaded"]);
 // The runner's reader-facing copy for transport errors (formatTransportErrorCopy),
 // which its own classifier no longer recognizes.
 const TRANSPORT_COPY_RE =
-  /connection refused by|connection was interrupted|DNS lookup for|endpoint is unreachable/i;
+  /connection refused by|connection was interrupted|DNS lookup for|endpoint is unreachable|returned an HTML error page/i;
+// The LLM proxy's own refusals (`_is_own_proxy_refusal` in the Gateway's
+// machine_telemetry.py), which it reports itself. They reach here word for word.
+// A provider's 402 is not one of them.
+const GATEWAY_REFUSAL_RE =
+  /^402 (?:free trial budget exhausted|monthly budget exceeded|trial credits used|overage limit exceeded|workflow run spend cap reached|magister's agent (?:needs an active plan|comes with the agent plan)|\{.*hosted_agent_not_on_plan|.*reached its monthly credit cap)/i;
 // This process is restarting; the model was never asked.
 const RESTART_ERROR_NAMES = new Set(["GatewayDrainingError", "CommandLaneClearedError"]);
 
-export type CheckpointFailure = { kind: string; transient: boolean };
+export type CheckpointFailure = {
+  kind: string;
+  transient: boolean;
+  /** The Gateway refused the call for credits or plan: expected, not an error. */
+  refusedByGateway?: true;
+};
+
+const GATEWAY_REFUSAL: CheckpointFailure = {
+  kind: "billing",
+  transient: false,
+  refusedByGateway: true,
+};
+
+export const RUN_TIMEOUT: CheckpointFailure = { kind: "timeout", transient: true };
 
 /** A summary run that answered with an error instead of throwing one. */
 export class CheckpointRunError extends Error {
-  constructor(readonly kind: string) {
-    super(`checkpoint_run_${kind}`);
+  constructor(readonly failure: CheckpointFailure) {
+    super(`checkpoint_run_${failure.kind}`);
     this.name = "CheckpointRunError";
   }
 }
 
 /** The failure class of a run's error text. The text itself is not kept. */
 export function checkpointRunErrorFromText(text: string): CheckpointRunError {
-  if (TRANSPORT_COPY_RE.test(text)) {
-    return new CheckpointRunError("timeout");
-  }
-  return new CheckpointRunError(describeFailoverError(new Error(text)).reason ?? "unclassified");
+  return new CheckpointRunError(
+    TRANSPORT_COPY_RE.test(text) ? RUN_TIMEOUT : classifyCheckpointFailure(new Error(text)),
+  );
 }
 
 export function classifyCheckpointFailure(error: unknown): CheckpointFailure {
   if (error instanceof CheckpointRunError) {
-    return { kind: error.kind, transient: TRANSIENT_KINDS.has(error.kind) };
+    return error.failure;
+  }
+  if (error instanceof Error && GATEWAY_REFUSAL_RE.test(error.message)) {
+    return GATEWAY_REFUSAL;
   }
   if (error instanceof Error && RESTART_ERROR_NAMES.has(error.name)) {
     return { kind: "restarting", transient: true };

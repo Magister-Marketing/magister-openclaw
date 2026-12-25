@@ -13,16 +13,21 @@ import {
   writeShadowCheckpoint,
 } from "./checkpoint-state.js";
 import { appendCheckpoint, listRecentCheckpoints } from "./checkpoint-store.js";
-import { buildFallbackSummary, summarizeCheckpoint } from "./checkpoint-summarizer.js";
+import {
+  buildFallbackSummary,
+  summarizeCheckpoint,
+  summaryTranscriptBudget,
+} from "./checkpoint-summarizer.js";
 import { withContextLock } from "./context-lock.js";
 import {
-  boundEntriesFromEnd,
   containsToolWorkInLatestTurn,
   countUserTurns,
+  dropOldestTurns,
   extractConversationDelta,
   extractTranscriptEntries,
   hashIdentifier,
   isMeaningfulConversation,
+  takeOldestChunk,
   transcriptCharCount,
 } from "./conversation-text.js";
 import type {
@@ -31,6 +36,7 @@ import type {
   CheckpointRecord,
   ConversationCheckpointConfig,
   ConversationSessionState,
+  TranscriptEntry,
 } from "./conversation-types.js";
 import { buildRecentConversationContext } from "./recent-recall.js";
 
@@ -42,6 +48,8 @@ const MAX_MODEL_ATTEMPTS = 3;
 // Attempts are counted, not hours: a suspended machine makes none, so waking
 // after a weekend must not find the horizon already passed.
 const MAX_TRANSIENT_ATTEMPTS = 50;
+// Room for a day of an active chat (about 45 long turns, 20 summaries).
+const MAX_PENDING_CHARS = 200_000;
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
 // An outage leaves many sessions due at once. The rest wait for the next tick.
 const MAX_CONCURRENT_SERVICE_FINALIZATIONS = 2;
@@ -248,11 +256,7 @@ export class ConversationCheckpointManager {
           hasToolWork: containsToolWorkInLatestTurn(messages),
         })
       ) {
-        state.pending = boundEntriesFromEnd(
-          [...state.pending, ...delta],
-          this.config.maxInputChars * 2,
-        );
-        state.pendingUserTurns = countUserTurns(state.pending);
+        this.setPending(state, [...state.pending, ...delta]);
       }
       await writeConversationSessionState(workspaceDir, state);
       const forceFinalize =
@@ -365,16 +369,30 @@ export class ConversationCheckpointManager {
           );
           return;
         }
+        // An outage or a refusal covers the whole backlog. Giving up on it one
+        // chunk at a time would take a day, a stub and an event for each.
+        if (failure.transient || failure.refusedByGateway) {
+          claimed.inFlight = await this.claimBacklog(
+            workspaceDir,
+            sessionHash,
+            claimed.inFlight.checkpointId,
+          );
+        }
+        const { entries } = claimed.inFlight;
         summary = buildFallbackSummary(
-          claimed.inFlight.entries,
+          entries,
           this.config.maxCheckpointChars,
           claimed.previousSummary,
         );
         loss = {
           failureKind: failure.kind,
-          reasonCode: failure.transient ? "retry_horizon_reached" : "attempt_limit_reached",
+          reasonCode: failure.refusedByGateway
+            ? "credit_or_plan_refused"
+            : failure.transient
+              ? "retry_horizon_reached"
+              : "attempt_limit_reached",
           attempts,
-          userTurns: countUserTurns(claimed.inFlight.entries),
+          userTurns: countUserTurns(entries),
         };
       }
       await this.persistPreparedSummary(
@@ -464,7 +482,7 @@ export class ConversationCheckpointManager {
       if (state.retryAt !== undefined && state.retryAt > Date.now()) {
         return undefined;
       }
-      if (state.inFlight) {
+      if (state.inFlight?.prepared) {
         return {
           agentId: state.agentId,
           previousSummary: state.previousSummary,
@@ -474,28 +492,39 @@ export class ConversationCheckpointManager {
         };
       }
       const nowMs = Date.now();
+      // A restart cut this attempt short, and nothing of it was stored.
+      const interrupted = state.inFlight;
+      if (interrupted) {
+        this.setPending(state, [...interrupted.entries, ...state.pending]);
+        delete state.inFlight;
+      }
       if (state.pending.length === 0) {
-        if (state.endedAt !== undefined && !state.inFlight) {
+        if (state.endedAt !== undefined) {
           await removeConversationSessionState(workspaceDir, sessionHash);
         }
         return undefined;
       }
-      if (!force && !this.isDue(state, nowMs)) {
+      if (!interrupted && !force && !this.isDue(state, nowMs)) {
         return undefined;
       }
-      const entries = state.pending;
+      // Oldest first, and only what this one call can read: the rest stays
+      // pending until its own call succeeds.
+      const { chunk: entries, rest } = takeOldestChunk(
+        state.pending,
+        summaryTranscriptBudget(this.config),
+      );
       const inFlight: CheckpointInFlight = {
         checkpointId: randomUUID(),
         entries,
         // A retry can land a day later: file the checkpoint under the day of
         // the conversation, not the day the outage ended.
-        startedAt: state.retryAt === undefined ? nowMs : state.lastActivityAt || nowMs,
+        startedAt: state.lastActivityAt || nowMs,
         sequence: state.sequence + 1,
         startFingerprint: entries[0].fingerprint,
         endFingerprint: entries.at(-1)?.fingerprint ?? entries[0].fingerprint,
       };
-      state.pending = [];
-      state.pendingUserTurns = 0;
+      state.pending = rest;
+      state.pendingUserTurns = countUserTurns(rest);
       state.inFlight = inFlight;
       await writeConversationSessionState(workspaceDir, state);
       return {
@@ -505,6 +534,42 @@ export class ConversationCheckpointManager {
         transientRetryCount: state.transientRetryCount ?? 0,
         inFlight,
       };
+    });
+  }
+
+  private setPending(state: ConversationSessionState, entries: TranscriptEntry[]): void {
+    const kept = dropOldestTurns(
+      entries,
+      Math.max(MAX_PENDING_CHARS, this.config.maxInputChars * 2),
+    );
+    state.pending = kept.entries;
+    state.pendingUserTurns = countUserTurns(kept.entries);
+    if (kept.droppedTurns > 0) {
+      state.droppedUserTurns = (state.droppedUserTurns ?? 0) + kept.droppedTurns;
+    }
+  }
+
+  private async claimBacklog(
+    workspaceDir: string,
+    sessionHash: string,
+    checkpointId: string,
+  ): Promise<CheckpointInFlight> {
+    return this.stateQueue.enqueue(`${workspaceDir}:${sessionHash}`, async () => {
+      const state = await readConversationSessionState({
+        workspaceDir,
+        sessionHash,
+        agentId: "main",
+      });
+      if (state.inFlight?.checkpointId !== checkpointId) {
+        throw new Error("checkpoint_claim_changed");
+      }
+      const { inFlight } = state;
+      inFlight.entries = [...inFlight.entries, ...state.pending];
+      inFlight.endFingerprint = inFlight.entries.at(-1)?.fingerprint ?? inFlight.endFingerprint;
+      state.pending = [];
+      state.pendingUserTurns = 0;
+      await writeConversationSessionState(workspaceDir, state);
+      return inFlight;
     });
   }
 
@@ -548,11 +613,7 @@ export class ConversationCheckpointManager {
       if (state.inFlight?.checkpointId !== params.checkpointId) {
         return;
       }
-      state.pending = boundEntriesFromEnd(
-        [...state.inFlight.entries, ...state.pending],
-        this.config.maxInputChars * 2,
-      );
-      state.pendingUserTurns = countUserTurns(state.pending);
+      this.setPending(state, [...state.inFlight.entries, ...state.pending]);
       state.retryCount = params.retryCount;
       state.transientRetryCount = params.transientRetryCount;
       const attempts = params.retryCount + params.transientRetryCount;
@@ -578,9 +639,18 @@ export class ConversationCheckpointManager {
       if (state.inFlight?.checkpointId !== params.checkpointId) {
         return;
       }
+      const { droppedUserTurns } = state;
+      const attempts = state.retryCount + (state.transientRetryCount ?? 0) + 1;
       delete state.inFlight;
-      delete state.retryAt;
+      delete state.droppedUserTurns;
       delete state.transientRetryCount;
+      if (this.hasBacklog(state)) {
+        // One chunk a tick, so the end of an outage is not a burst of calls. A
+        // whole interval from now would miss the next tick.
+        state.retryAt = Date.now() + SERVICE_INTERVAL_MS / 2;
+      } else {
+        delete state.retryAt;
+      }
       state.retryCount = 0;
       state.sequence = Math.max(state.sequence, params.sequence);
       state.previousSummary = params.summary;
@@ -588,6 +658,14 @@ export class ConversationCheckpointManager {
         await removeConversationSessionState(params.workspaceDir, params.sessionHash);
       } else {
         await writeConversationSessionState(params.workspaceDir, state);
+      }
+      if (droppedUserTurns) {
+        reportCheckpointLoss({
+          failureKind: "backlog_overflow",
+          reasonCode: "pending_cap_reached",
+          attempts,
+          userTurns: droppedUserTurns,
+        });
       }
     });
   }
@@ -677,7 +755,13 @@ export class ConversationCheckpointManager {
     if (state.pending.length === 0 || (state.retryAt && state.retryAt > nowMs)) {
       return false;
     }
-    return nowMs - state.lastActivityAt >= this.config.idleMinutes * 60_000;
+    return (
+      this.hasBacklog(state) || nowMs - state.lastActivityAt >= this.config.idleMinutes * 60_000
+    );
+  }
+
+  private hasBacklog(state: ConversationSessionState): boolean {
+    return transcriptCharCount(state.pending) >= CHECKPOINT_CHAR_THRESHOLD;
   }
 
   private isInteractiveContext(ctx: AgentContext): boolean {

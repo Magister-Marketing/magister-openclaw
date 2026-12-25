@@ -1,5 +1,6 @@
 import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { countUserTurns } from "./conversation-text.js";
 import type {
   CheckpointInFlight,
   CheckpointLoss,
@@ -232,7 +233,7 @@ function parseSessionState(
       ? { lastMessageCount: readNonNegativeInteger(value.lastMessageCount) }
       : {}),
     pending,
-    pendingUserTurns: readNonNegativeInteger(value.pendingUserTurns) ?? countUsers(pending),
+    pendingUserTurns: readNonNegativeInteger(value.pendingUserTurns) ?? countUserTurns(pending),
     lastActivityAt: readNonNegativeNumber(value.lastActivityAt) ?? 0,
     updatedAt:
       readNonNegativeNumber(value.updatedAt) ?? readNonNegativeNumber(value.lastActivityAt) ?? 0,
@@ -243,6 +244,9 @@ function parseSessionState(
     retryCount: readNonNegativeInteger(value.retryCount) ?? 0,
     ...(readNonNegativeInteger(value.transientRetryCount)
       ? { transientRetryCount: readNonNegativeInteger(value.transientRetryCount) }
+      : {}),
+    ...(readNonNegativeInteger(value.droppedUserTurns)
+      ? { droppedUserTurns: readNonNegativeInteger(value.droppedUserTurns) }
       : {}),
     ...(readNonNegativeNumber(value.retryAt) !== undefined
       ? { retryAt: readNonNegativeNumber(value.retryAt) }
@@ -289,7 +293,9 @@ function parseCheckpointLoss(value: unknown): CheckpointLoss | undefined {
   const { reasonCode } = value;
   if (
     !failureKind ||
-    (reasonCode !== "retry_horizon_reached" && reasonCode !== "attempt_limit_reached")
+    (reasonCode !== "retry_horizon_reached" &&
+      reasonCode !== "attempt_limit_reached" &&
+      reasonCode !== "credit_or_plan_refused")
   ) {
     return undefined;
   }
@@ -331,7 +337,14 @@ function parseTranscriptEntries(value: unknown): TranscriptEntry[] {
     const text = readString(item.text);
     const fingerprint = readString(item.fingerprint);
     if (text && fingerprint && /^[a-f0-9]{64}$/.test(fingerprint)) {
-      entries.push({ role: item.role, text, fingerprint });
+      entries.push({
+        role: item.role,
+        text,
+        fingerprint,
+        ...(item.continued === "split" || item.continued === "trimmed"
+          ? { continued: item.continued }
+          : {}),
+      });
     }
   }
   return entries;
@@ -348,10 +361,6 @@ function readNonNegativeNumber(value: unknown): number | undefined {
 function readNonNegativeInteger(value: unknown): number | undefined {
   const number = readNonNegativeNumber(value);
   return number === undefined ? undefined : Math.floor(number);
-}
-
-function countUsers(entries: TranscriptEntry[]): number {
-  return entries.filter((entry) => entry.role === "user").length;
 }
 
 function isQuiescentSessionState(state: ConversationSessionState): boolean {
