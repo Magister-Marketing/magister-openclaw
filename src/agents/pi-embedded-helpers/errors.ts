@@ -40,6 +40,7 @@ import {
   BILLING_ERROR_USER_MESSAGE,
   formatBillingErrorMessage,
   formatDiskSpaceErrorCopy,
+  formatOwnKeyRefusalCopy,
   formatRateLimitOrOverloadedErrorCopy,
   formatTransportErrorCopy,
   getApiErrorPayloadFingerprint,
@@ -54,6 +55,7 @@ import type { FailoverReason } from "./types.js";
 export {
   BILLING_ERROR_USER_MESSAGE,
   formatBillingErrorMessage,
+  formatOwnKeyRefusalCopy,
   formatRateLimitOrOverloadedErrorCopy,
   getApiErrorPayloadFingerprint,
   isRawApiErrorPayload,
@@ -979,6 +981,11 @@ export function formatAssistantErrorText(
   }
   if (!raw) {
     return "LLM request failed with an unknown error.";
+  }
+
+  const ownKeyCopy = formatOwnKeyRefusalCopy(raw);
+  if (ownKeyCopy) {
+    return ownKeyCopy;
   }
 
   const providerRuntimeFailureKind = classifyProviderRuntimeFailureKind({

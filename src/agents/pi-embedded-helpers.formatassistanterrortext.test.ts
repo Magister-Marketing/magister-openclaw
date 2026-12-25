@@ -5,6 +5,7 @@ import {
   BILLING_ERROR_USER_MESSAGE,
   formatBillingErrorMessage,
   formatAssistantErrorText,
+  formatOwnKeyRefusalCopy,
   getApiErrorPayloadFingerprint,
   formatRawAssistantErrorForUi,
   isRawApiErrorPayload,
@@ -129,6 +130,30 @@ describe("formatAssistantErrorText", () => {
     msg.model = "claude-3-5-sonnet";
     const result = formatAssistantErrorText(msg, { provider: "Anthropic" });
     expect(result).toBe(formatBillingErrorMessage("Anthropic", "claude-3-5-sonnet"));
+  });
+  it.each([
+    [
+      "out of credit",
+      `400 Your organization's own Anthropic API key was refused by Anthropic (out of credit or quota) while running anthropic/claude-sonnet-5-6. This is your Anthropic account, not your Magister credit. Magister has paused that key, so your next message uses your Magister plan credits. Anthropic said: Your credit balance is too low to access the Anthropic API.`,
+    ],
+    [
+      "revoked",
+      `400 Your organization's own OpenAI API key was refused by OpenAI (HTTP 401) while running openai/gpt-6.2-sol. This is your OpenAI account, not your Magister credit. Check that key and its billing in Settings > API keys. OpenAI said: Incorrect API key provided.`,
+    ],
+  ])("keeps the Gateway's sentence for a refused customer key: %s", (_name, raw) => {
+    const shown = `⚠️ ${raw.slice(4).split(/ (?:Anthropic|OpenAI) said: /)[0]}`;
+    const wrapped = `400 ${JSON.stringify({ error: { type: "invalid_request_error", message: raw.slice(4) } })}`;
+    for (const errorMessage of [raw, wrapped]) {
+      const msg = makeAssistantError(errorMessage);
+      expect(formatAssistantErrorText(msg, { provider: "magister-gateway" })).toBe(shown);
+    }
+    // A fallback summary joins every attempt's error; only this sentence is ours to show.
+    const joined = `All models failed (2): ${raw.slice(4)} | openai/x: 500 internal detail`;
+    expect(formatOwnKeyRefusalCopy(joined)).toBe(shown);
+    expect(formatOwnKeyRefusalCopy(`${shown} | openai/x: 500 internal detail`)).toBe(shown);
+    expect(formatOwnKeyRefusalCopy(`${shown}\ninternal detail`)).toBe(shown);
+    // The formatted text is sanitized again on its way to the chat.
+    expect(sanitizeUserFacingText(shown, { errorContext: true })).toBe(shown);
   });
   it("returns generic billing message when provider is not given", () => {
     const msg = makeAssistantError("insufficient credits");
