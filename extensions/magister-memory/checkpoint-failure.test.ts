@@ -15,6 +15,9 @@ describe("checkpoint failure classification", () => {
       "a 5xx the runner could not name",
       withFields("x", { name: "FailoverError", reason: "unknown", status: 500 }),
     ],
+    ["a refused login", withFields("Unauthorized", { status: 401 })],
+    ["a provider's billing failure", withFields("Payment required", { status: 402 })],
+    ["a missing model", withFields("Not found", { status: 404 })],
     ["a restart", withFields("draining", { name: "GatewayDrainingError" })],
     ...[
       "Request timed out before a response was generated.",
@@ -32,8 +35,8 @@ describe("checkpoint failure classification", () => {
   it.each<[string, Error]>([
     ["invalid_output", new Error("checkpoint_summary_invalid")],
     ["format", withFields("Bad request", { status: 400 })],
-    ["billing", withFields("Payment required", { status: 402 })],
-    ["unclassified", checkpointRunErrorFromText("Provider finish_reason: content_filter")],
+    ["content_refused", checkpointRunErrorFromText("Provider finish_reason: content_filter")],
+    ["unclassified", new Error("something else")],
   ])("keeps the small limit for %s", (kind, error) => {
     expect(classifyCheckpointFailure(error)).toEqual({ kind, transient: false });
   });
@@ -49,7 +52,7 @@ describe("checkpoint failure classification", () => {
     "402 Magister's agent comes with the Agent plan in the Shopify app.",
     "402 Acme reached its monthly credit cap of 5,000 credits: it has used 5,001 this billing period.",
   ])("reads the Gateway's own refusal: %s", (text) => {
-    const refusal = { kind: "billing", transient: false, refusedByGateway: true };
+    const refusal = { kind: "billing", transient: true, refusedByGateway: true };
     expect(classifyCheckpointFailure(checkpointRunErrorFromText(text))).toEqual(refusal);
     expect(classifyCheckpointFailure(new Error(text))).toEqual(refusal);
   });
@@ -59,7 +62,7 @@ describe("checkpoint failure classification", () => {
       "⚠️ magister-gateway returned a billing error — your API key has run out of credits or has an insufficient balance.";
     expect(classifyCheckpointFailure(checkpointRunErrorFromText(text))).toEqual({
       kind: "billing",
-      transient: false,
+      transient: true,
     });
   });
 });

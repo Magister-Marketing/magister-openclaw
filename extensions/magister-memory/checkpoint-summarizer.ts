@@ -8,7 +8,11 @@ import {
   checkpointRunErrorFromText,
   RUN_TIMEOUT,
 } from "./checkpoint-failure.js";
-import { renderTranscriptEntry, sanitizeReferenceText } from "./conversation-text.js";
+import {
+  countUserTurns,
+  renderTranscriptEntry,
+  sanitizeReferenceText,
+} from "./conversation-text.js";
 import type {
   CheckpointSummary,
   ConversationCheckpointConfig,
@@ -129,7 +133,7 @@ export function buildFallbackSummary(
   maxCheckpointChars: number,
   previousSummary?: string,
 ): CheckpointSummary {
-  const userTurns = entries.filter((entry) => entry.role === "user").length;
+  const userTurns = countUserTurns(entries);
   const safePrevious =
     previousSummary && !scanMemoryContent(previousSummary)
       ? sanitizeReferenceText(previousSummary, Math.floor(maxCheckpointChars * 0.7))

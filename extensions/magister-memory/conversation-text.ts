@@ -75,7 +75,7 @@ export function extractConversationDelta(
     return [];
   }
   if (!lastFingerprint) {
-    return boundEntriesFromEnd(entries, 24_000);
+    return entries;
   }
   if (
     lastMessageCount !== undefined &&

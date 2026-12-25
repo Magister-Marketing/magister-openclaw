@@ -3,8 +3,19 @@ import { emitTrustedDiagnosticEvent } from "openclaw/plugin-sdk/diagnostic-runti
 import { describeFailoverError } from "openclaw/plugin-sdk/image-generation-core";
 import type { CheckpointLoss } from "./conversation-types.js";
 
+// Kinds that can clear within a day: an outage, or an account someone has to fix.
 // The classifier files 5xx, socket resets and refused connections under "timeout".
-const TRANSIENT_KINDS = new Set(["timeout", "rate_limit", "overloaded"]);
+const TRANSIENT_KINDS = new Set([
+  "timeout",
+  "rate_limit",
+  "overloaded",
+  "auth",
+  "auth_permanent",
+  "billing",
+  "model_not_found",
+]);
+// The only failures another chunk of the same backlog might not share.
+const CHUNK_KINDS = new Set(["invalid_output", "content_refused"]);
 // The runner's reader-facing copy for transport errors (formatTransportErrorCopy),
 // which its own classifier no longer recognizes.
 const TRANSPORT_COPY_RE =
@@ -26,7 +37,7 @@ export type CheckpointFailure = {
 
 const GATEWAY_REFUSAL: CheckpointFailure = {
   kind: "billing",
-  transient: false,
+  transient: true,
   refusedByGateway: true,
 };
 
@@ -60,12 +71,19 @@ export function classifyCheckpointFailure(error: unknown): CheckpointFailure {
   if (error instanceof Error && error.message === "checkpoint_summary_invalid") {
     return { kind: "invalid_output", transient: false };
   }
+  if (error instanceof Error && error.message.includes("content_filter")) {
+    return { kind: "content_refused", transient: false };
+  }
   const { reason, status } = describeFailoverError(error);
   const kind = reason ?? "unclassified";
   return {
     kind,
     transient: TRANSIENT_KINDS.has(kind) || (status !== undefined && status >= 500),
   };
+}
+
+export function failsWholeBacklog(failure: CheckpointFailure): boolean {
+  return !CHUNK_KINDS.has(failure.kind);
 }
 
 /** The one error event for a conversation whose details were dropped. */

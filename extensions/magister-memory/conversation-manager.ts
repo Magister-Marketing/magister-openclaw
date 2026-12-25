@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/agent-runtime";
 import { KeyedAsyncQueue, type OpenClawPluginApi } from "openclaw/plugin-sdk/core";
-import { classifyCheckpointFailure, reportCheckpointLoss } from "./checkpoint-failure.js";
+import {
+  classifyCheckpointFailure,
+  failsWholeBacklog,
+  reportCheckpointLoss,
+} from "./checkpoint-failure.js";
 import {
   createConversationSessionState,
   listConversationSessionStates,
@@ -284,7 +288,9 @@ export class ConversationCheckpointManager {
           await this.maintainCheckpointState(workspaceDir, states, nowMs);
           this.lastMaintenanceAt.set(workspaceDir, nowMs);
         }
-        for (const state of states) {
+        // Longest untouched first: every attempt writes the state, so one long
+        // backlog cannot keep a slot.
+        for (const state of states.toSorted((a, b) => a.updatedAt - b.updatedAt)) {
           if (this.activeFinalizations.size >= MAX_CONCURRENT_SERVICE_FINALIZATIONS) {
             break;
           }
@@ -369,9 +375,9 @@ export class ConversationCheckpointManager {
           );
           return;
         }
-        // An outage or a refusal covers the whole backlog. Giving up on it one
-        // chunk at a time would take a day, a stub and an event for each.
-        if (failure.transient || failure.refusedByGateway) {
+        // The rest of the backlog would fail the same way. Giving up one chunk at a
+        // time would cost more attempts, a stub and an event for each.
+        if (failsWholeBacklog(failure)) {
           claimed.inFlight = await this.claimBacklog(
             workspaceDir,
             sessionHash,

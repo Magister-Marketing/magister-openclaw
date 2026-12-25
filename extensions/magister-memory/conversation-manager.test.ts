@@ -593,19 +593,88 @@ describe("conversation checkpoint integration", () => {
       expect(losses[0]).toMatchObject({ failureKind: "invalid_output", attempts: 3 });
     });
 
-    it("marks a stub for a team without credits as refused, not failed", async () => {
-      const run = vi.fn(async () => ({
-        payloads: [{ text: "402 Monthly budget exceeded", isError: true }],
-        meta: { durationMs: 200 },
-      }));
+    const refused = {
+      payloads: [{ text: "402 Monthly budget exceeded", isError: true }],
+      meta: { durationMs: 200 },
+    };
+
+    it("keeps the conversation when a team tops up an hour later", async () => {
+      const run = vi.fn(async () => (Date.now() < startedAt + HOUR_MS ? refused : summarized));
       await capture(run);
       await retryUntilStored(run);
-      expect(run).toHaveBeenCalledTimes(3);
+      expect(await readFile(join(dir, "memory", "2026-12-24.md"), "utf8")).toContain(
+        "dental launch plan was approved",
+      );
+      expect(losses).toEqual([]);
+    });
+
+    it("marks the stub of a team that never tops up as refused, not failed", async () => {
+      const run = vi.fn(async () => refused);
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(50);
       expect(losses).toHaveLength(1);
       expect(losses[0]).toMatchObject({
         failureKind: "billing",
         reasonCode: "credit_or_plan_refused",
       });
+    });
+
+    // Three prompts' worth of pending text.
+    const seedBacklog = async (id: string, lastActivityAt: number) => {
+      const state = createConversationSessionState({
+        sessionHash: hashIdentifier(id),
+        agentId: "marketing",
+      });
+      state.lastActivityAt = lastActivityAt;
+      state.pending = ["a", "b", "c"].map((name) => ({
+        role: "user" as const,
+        text: `${id} `.padEnd(9_000, name),
+        fingerprint: name.repeat(64),
+      }));
+      await writeConversationSessionState(dir, state);
+    };
+
+    it("settles a failure every chunk shares once, for the whole backlog", async () => {
+      const run = vi.fn(async () => {
+        throw Object.assign(new Error("Bad request"), { status: 400 });
+      });
+      await seedBacklog(sessionId, startedAt);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({ failureKind: "format", userTurns: 3 });
+      expect((await readState()).pending).toEqual([]);
+    });
+
+    it("gives up only on the chunk whose summary is unusable", async () => {
+      const run = vi.fn(async () => ({ payloads: [{ text: "not json" }] }));
+      await seedBacklog(sessionId, startedAt);
+      await retryUntilStored(run);
+      expect(losses[0]).toMatchObject({ failureKind: "invalid_output", userTurns: 1 });
+      expect((await readState()).pending).toHaveLength(2);
+    });
+
+    it("serves the longest-waiting session before more of a long backlog", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const ids = ["wait-a", "wait-b", "wait-c", "wait-d"];
+      for (const [index, id] of ids.entries()) {
+        await seedBacklog(id, startedAt - HOUR_MS + index);
+      }
+      const served: string[] = [];
+      const run = vi.fn(async ({ prompt }: { prompt: string }) => {
+        served.push(ids.find((id) => prompt.includes(`user: ${id} `)) ?? "unknown");
+        return summarized;
+      });
+      const manager = makeManager(run);
+      manager["knownWorkspaces"].add(dir);
+      for (let tick = 0; tick < 4; tick += 1) {
+        vi.setSystemTime(startedAt + tick * 60_000);
+        await manager["tick"]();
+        await vi.waitFor(() => expect(manager["activeFinalizations"].size).toBe(0));
+      }
+      expect(served.slice(0, 4).toSorted()).toEqual(ids);
+      expect(served.slice(4).toSorted()).toEqual(ids);
     });
 
     describe("in an active chat", () => {

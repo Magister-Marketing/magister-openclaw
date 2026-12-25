@@ -98,6 +98,18 @@ describe("conversation text capture", () => {
   });
 });
 
+describe("a session's first capture", () => {
+  it("keeps the whole transcript for the pending cap to bound and count", () => {
+    const entries = extractTranscriptEntries(
+      Array.from({ length: 10 }, (_, turn) => ({
+        role: "user",
+        content: `${turn} `.padEnd(5_000, "x"),
+      })),
+    );
+    expect(extractConversationDelta(entries)).toEqual(entries);
+  });
+});
+
 describe("dropOldestTurns", () => {
   const entry = (role: "user" | "assistant", length: number) => ({
     role,

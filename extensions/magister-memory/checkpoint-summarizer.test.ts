@@ -70,6 +70,12 @@ describe("checkpoint summarizer output", () => {
     expect(fallback.summary).toContain("details were not persisted");
   });
 
+  it("counts a split message as one turn in the stub", () => {
+    const part = { role: "user" as const, text: "long", fingerprint: "1".repeat(64) };
+    const fallback = buildFallbackSummary([part, { ...part, continued: "split" }], 250);
+    expect(fallback.summary).toContain("with 1 user turn was");
+  });
+
   it("reserves bounded prompt space for the newest transcript tail", async () => {
     const workspaceDir = await mkdtemp(join(tmpdir(), "magister-summary-prompt-"));
     temporaryDirectories.push(workspaceDir);
