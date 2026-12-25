@@ -2,6 +2,10 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
+import {
+  onInternalDiagnosticEvent,
+  type DiagnosticEventPayload,
+} from "openclaw/plugin-sdk/diagnostic-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readConversationSessionState } from "./checkpoint-state.js";
 import { parseCheckpointRecords } from "./checkpoint-store.js";
@@ -405,6 +409,211 @@ describe("conversation checkpoint integration", () => {
     });
     expect(state).toMatchObject({ retryCount: 0, sequence: 1, pending: [] });
     expect(state.inFlight).toBeUndefined();
+  });
+
+  describe("while the Gateway is unavailable", () => {
+    const startedAt = Date.UTC(2026, 11, 24, 22);
+    const sessionId = "outage-session";
+    const sessionHash = hashIdentifier(sessionId);
+    const HOUR_MS = 60 * 60_000;
+    // What the embedded runner really answers for a run past its 30 s limit.
+    const timedOut = {
+      payloads: [
+        { text: "Request timed out before a response was generated. Try again.", isError: true },
+      ],
+      meta: { durationMs: 30_000, aborted: true },
+    };
+    const summarized = {
+      payloads: [
+        {
+          text: JSON.stringify({
+            summary: "The dental launch plan was approved with a spring start.",
+            topics: ["launch plan"],
+          }),
+        },
+      ],
+    };
+    let losses: DiagnosticEventPayload[];
+    let stopListening: () => void;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(startedAt);
+      losses = [];
+      stopListening = onInternalDiagnosticEvent((event) => {
+        if (event.type === "memory.checkpoint.details_lost") {
+          losses.push(event);
+        }
+      });
+    });
+
+    afterEach(() => stopListening());
+
+    // Each attempt runs in a new manager, as after a restart: only the state
+    // on disk carries the retries.
+    const makeManager = (run: ReturnType<typeof vi.fn>) =>
+      new ConversationCheckpointManager(
+        makeApi(run),
+        resolveConversationCheckpointConfig({ conversationCheckpoints: { mode: "active" } }, null),
+      );
+
+    const readState = () =>
+      readConversationSessionState({ workspaceDir: dir, sessionHash, agentId: "marketing" });
+
+    const capture = (run: ReturnType<typeof vi.fn>, id = sessionId) =>
+      makeManager(run).captureAgentEnd(
+        {
+          success: true,
+          messages: [
+            { role: "user", content: "Please prepare the launch plan for our dental campaign." },
+            { role: "assistant", content: "I prepared the launch plan and captured next steps." },
+          ],
+        },
+        { agentId: "marketing", sessionId: id, workspaceDir: dir, trigger: "user" },
+      );
+
+    const retryUntilStored = async (run: ReturnType<typeof vi.fn>, maxAttempts = 100) => {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+        const state = await readState();
+        if (state.sequence > 0) {
+          return;
+        }
+        vi.setSystemTime((state.retryAt ?? Date.now()) + 1);
+      }
+      throw new Error("checkpoint was never stored");
+    };
+
+    it("keeps the conversation through a three-hour outage", async () => {
+      const run = vi.fn(async () => (Date.now() < startedAt + 3 * HOUR_MS ? timedOut : summarized));
+      await capture(run);
+      await retryUntilStored(run);
+
+      expect(Date.now()).toBeLessThan(startedAt + 4 * HOUR_MS);
+      // 1 min, 5 min, then every 30 min: one model run per attempt.
+      expect(run).toHaveBeenCalledTimes(9);
+      // Filed under the day of the conversation, though it was stored after midnight.
+      const daily = await readFile(join(dir, "memory", "2026-12-24.md"), "utf8");
+      expect(daily).toContain("dental launch plan was approved");
+      expect(daily).not.toContain("not persisted");
+      expect(losses).toEqual([]);
+      const state = await readState();
+      expect(state).toMatchObject({ retryCount: 0, pending: [] });
+      expect(state.transientRetryCount).toBeUndefined();
+    });
+
+    it("reports nothing when a retry succeeds after two failures", async () => {
+      const run = vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error("Too many requests"), { status: 429 }))
+        .mockRejectedValueOnce(Object.assign(new Error("Bad gateway"), { status: 502 }))
+        .mockResolvedValue(summarized);
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toEqual([]);
+    });
+
+    it("stores a stub and reports one loss when the outage outlasts the retries", async () => {
+      const run = vi.fn(async () => timedOut);
+      await capture(run);
+      await retryUntilStored(run);
+
+      const hours = (Date.now() - startedAt) / HOUR_MS;
+      expect(hours).toBeGreaterThan(23);
+      expect(hours).toBeLessThan(24.5);
+      expect(await readFile(join(dir, "memory", "2026-12-24.md"), "utf8")).toContain(
+        "not persisted",
+      );
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({
+        failureKind: "timeout",
+        reasonCode: "retry_horizon_reached",
+        attempts: 50,
+        userTurns: 1,
+      });
+      expect(JSON.stringify(losses)).not.toContain("dental");
+    });
+
+    it("gives up on unusable output after three attempts, whatever the outage added", async () => {
+      const run = vi
+        .fn()
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValue({ payloads: [{ text: "I cannot summarize this." }] });
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(5);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({
+        failureKind: "invalid_output",
+        reasonCode: "attempt_limit_reached",
+        attempts: 5,
+      });
+    });
+
+    it("does not lose a conversation to one failure after a long suspend", async () => {
+      const run = vi
+        .fn()
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValue(summarized);
+      await capture(run);
+      await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+      vi.setSystemTime(startedAt + 72 * HOUR_MS);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toEqual([]);
+    });
+
+    it("reports a loss once when writing the stub has to be retried", async () => {
+      const run = vi.fn(async () => ({ payloads: [{ text: "not json" }] }));
+      await capture(run);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+        vi.setSystemTime(((await readState()).retryAt ?? 0) + 1);
+      }
+      await writeFile(join(dir, "memory"), "blocks the daily directory", "utf8");
+      await expect(
+        makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash }),
+      ).rejects.toMatchObject({ code: "EEXIST" });
+      expect(losses).toEqual([]);
+
+      await rm(join(dir, "memory"), { force: true });
+      vi.setSystemTime(((await readState()).retryAt ?? 0) + 1);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({ failureKind: "invalid_output", attempts: 3 });
+    });
+
+    it("retries a backlog of sessions two at a time", async () => {
+      let release: (value: typeof summarized) => void = () => undefined;
+      const answered = new Promise<typeof summarized>((resolve) => {
+        release = resolve;
+      });
+      const run = vi.fn(() => answered);
+      for (let index = 0; index < 5; index += 1) {
+        await capture(run, `backlog-${index}`);
+      }
+      vi.setSystemTime(startedAt + HOUR_MS);
+      vi.useRealTimers();
+      vi.spyOn(Date, "now").mockReturnValue(startedAt + HOUR_MS);
+      const manager = makeManager(run);
+      manager.start(dir);
+      try {
+        await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(run).toHaveBeenCalledTimes(2);
+      } finally {
+        manager.stop();
+        release(summarized);
+      }
+      await vi.waitFor(async () => {
+        const daily = await readFile(join(dir, "memory", "2026-12-24.md"), "utf8");
+        expect(parseCheckpointRecords(daily)).toHaveLength(2);
+      });
+    });
   });
 
   it("records proposals without touching canonical memory in shadow mode", async () => {

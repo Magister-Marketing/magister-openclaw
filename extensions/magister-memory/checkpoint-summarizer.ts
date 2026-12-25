@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
+import { CheckpointRunError, checkpointRunErrorFromText } from "./checkpoint-failure.js";
 import { sanitizeReferenceText } from "./conversation-text.js";
 import type {
   CheckpointSummary,
@@ -31,6 +32,7 @@ export async function summarizeCheckpoint(params: {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), "magister-conversation-checkpoint-"));
   const sessionFile = join(temporaryDirectory, `${runId}.jsonl`);
   let raw: string;
+  let aborted: boolean;
   try {
     const result = await params.api.runtime.agent.runEmbeddedPiAgent({
       sessionId: runId,
@@ -73,6 +75,15 @@ export async function summarizeCheckpoint(params: {
       authProfileFailurePolicy: "local",
       cleanupBundleMcpOnRunEnd: true,
     });
+    aborted = result.meta?.aborted === true;
+    // The runner answers a timeout with an error payload rather than a throw.
+    // Read as a summary, that text would pass for invalid output.
+    const failed = result.payloads?.find((payload) => payload.isError);
+    if (failed) {
+      throw aborted
+        ? new CheckpointRunError("timeout")
+        : checkpointRunErrorFromText(failed.text ?? "");
+    }
     raw = (result.payloads ?? [])
       .map((payload) => payload.text?.trim() ?? "")
       .filter(Boolean)
@@ -83,7 +94,7 @@ export async function summarizeCheckpoint(params: {
   }
   const parsed = parseSummaryResponse(raw, params.config.maxCheckpointChars);
   if (!parsed) {
-    throw new Error("checkpoint_summary_invalid");
+    throw aborted ? new CheckpointRunError("timeout") : new Error("checkpoint_summary_invalid");
   }
   return parsed;
 }

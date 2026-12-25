@@ -103,6 +103,17 @@ export type DiagnosticPluginCallerUnattributedEvent = DiagnosticBaseEvent & {
   reasonCode: "no_call" | "ambiguous";
 };
 
+/** A conversation-memory checkpoint gave up on the summary model and stored a
+ *  stub: the conversation's details are gone. */
+export type DiagnosticMemoryCheckpointDetailsLostEvent = DiagnosticBaseEvent & {
+  type: "memory.checkpoint.details_lost";
+  failureKind: string;
+  /** Which limit was reached: the outage retries, or the few for a bad answer. */
+  reasonCode: "retry_horizon_reached" | "attempt_limit_reached";
+  attempts: number;
+  userTurns: number;
+};
+
 export type DiagnosticMessageQueuedEvent = DiagnosticBaseEvent & {
   type: "message.queued";
   sessionKey?: string;
@@ -567,6 +578,7 @@ export type DiagnosticEventPayload =
   | DiagnosticHttpRequestErrorEvent
   | DiagnosticPluginCleanupFailedEvent
   | DiagnosticPluginCallerUnattributedEvent
+  | DiagnosticMemoryCheckpointDetailsLostEvent
   | DiagnosticMessageQueuedEvent
   | DiagnosticMessageProcessedEvent
   | DiagnosticMessageDeliveryStartedEvent

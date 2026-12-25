@@ -34,6 +34,14 @@ export type CheckpointRecord = {
   topics: string[];
 };
 
+/** Why a stub replaced a conversation's details. Labels and counts, never text. */
+export type CheckpointLoss = {
+  failureKind: string;
+  reasonCode: "retry_horizon_reached" | "attempt_limit_reached";
+  attempts: number;
+  userTurns: number;
+};
+
 export type CheckpointInFlight = {
   checkpointId: string;
   entries: TranscriptEntry[];
@@ -42,6 +50,8 @@ export type CheckpointInFlight = {
   startFingerprint: string;
   endFingerprint: string;
   prepared?: CheckpointSummary;
+  /** Kept with a prepared stub, so a retried write still reports the loss. */
+  loss?: CheckpointLoss;
 };
 
 export type ConversationSessionState = {
@@ -56,7 +66,10 @@ export type ConversationSessionState = {
   updatedAt: number;
   endedAt?: number;
   sequence: number;
+  /** Failures the summary itself caused (refused, invalid output). */
   retryCount: number;
+  /** Failures an outage caused. Absent in state written before 2026-12-24. */
+  transientRetryCount?: number;
   retryAt?: number;
   previousSummary?: string;
   inFlight?: CheckpointInFlight;

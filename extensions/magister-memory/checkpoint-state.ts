@@ -2,6 +2,7 @@ import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   CheckpointInFlight,
+  CheckpointLoss,
   CheckpointSummary,
   ConversationSessionState,
   TranscriptEntry,
@@ -240,6 +241,9 @@ function parseSessionState(
       : {}),
     sequence: readNonNegativeInteger(value.sequence) ?? 0,
     retryCount: readNonNegativeInteger(value.retryCount) ?? 0,
+    ...(readNonNegativeInteger(value.transientRetryCount)
+      ? { transientRetryCount: readNonNegativeInteger(value.transientRetryCount) }
+      : {}),
     ...(readNonNegativeNumber(value.retryAt) !== undefined
       ? { retryAt: readNonNegativeNumber(value.retryAt) }
       : {}),
@@ -264,6 +268,7 @@ function parseInFlight(value: unknown): CheckpointInFlight | undefined {
     return undefined;
   }
   const prepared = parseCheckpointSummary(value.prepared);
+  const loss = parseCheckpointLoss(value.loss);
   return {
     checkpointId,
     entries,
@@ -272,6 +277,27 @@ function parseInFlight(value: unknown): CheckpointInFlight | undefined {
     startFingerprint,
     endFingerprint,
     ...(prepared ? { prepared } : {}),
+    ...(loss ? { loss } : {}),
+  };
+}
+
+function parseCheckpointLoss(value: unknown): CheckpointLoss | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const failureKind = readString(value.failureKind);
+  const { reasonCode } = value;
+  if (
+    !failureKind ||
+    (reasonCode !== "retry_horizon_reached" && reasonCode !== "attempt_limit_reached")
+  ) {
+    return undefined;
+  }
+  return {
+    failureKind,
+    reasonCode,
+    attempts: readNonNegativeInteger(value.attempts) ?? 0,
+    userTurns: readNonNegativeInteger(value.userTurns) ?? 0,
   };
 }
 

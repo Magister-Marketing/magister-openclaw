@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/agent-runtime";
 import { KeyedAsyncQueue, type OpenClawPluginApi } from "openclaw/plugin-sdk/core";
+import { classifyCheckpointFailure, reportCheckpointLoss } from "./checkpoint-failure.js";
 import {
   createConversationSessionState,
   listConversationSessionStates,
@@ -26,6 +27,7 @@ import {
 } from "./conversation-text.js";
 import type {
   CheckpointInFlight,
+  CheckpointLoss,
   CheckpointRecord,
   ConversationCheckpointConfig,
   ConversationSessionState,
@@ -36,7 +38,13 @@ const SERVICE_INTERVAL_MS = 60_000;
 const CHECKPOINT_CHAR_THRESHOLD = 10_000;
 const CHECKPOINT_USER_TURN_THRESHOLD = 20;
 const MAX_MODEL_ATTEMPTS = 3;
+// An outage gets about a day of retries (1 min, 5 min, then every 30 min).
+// Attempts are counted, not hours: a suspended machine makes none, so waking
+// after a weekend must not find the horizon already passed.
+const MAX_TRANSIENT_ATTEMPTS = 50;
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
+// An outage leaves many sessions due at once. The rest wait for the next tick.
+const MAX_CONCURRENT_SERVICE_FINALIZATIONS = 2;
 const STATE_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
 const STATE_MAINTENANCE_INTERVAL_MS = 60 * 60 * 1_000;
 const MAX_SESSION_STATE_FILES = 500;
@@ -273,6 +281,9 @@ export class ConversationCheckpointManager {
           this.lastMaintenanceAt.set(workspaceDir, nowMs);
         }
         for (const state of states) {
+          if (this.activeFinalizations.size >= MAX_CONCURRENT_SERVICE_FINALIZATIONS) {
+            break;
+          }
           if (
             (state.inFlight && (!state.retryAt || state.retryAt <= nowMs)) ||
             this.isDue(state, nowMs)
@@ -319,6 +330,7 @@ export class ConversationCheckpointManager {
       return;
     }
     let summary = claimed.inFlight.prepared;
+    let loss = claimed.inFlight.loss;
     if (!summary) {
       try {
         summary = await summarizeCheckpoint({
@@ -333,16 +345,23 @@ export class ConversationCheckpointManager {
           },
         });
       } catch (error) {
-        const retryCount = claimed.retryCount + 1;
-        if (retryCount < MAX_MODEL_ATTEMPTS) {
+        const failure = classifyCheckpointFailure(error);
+        const retryCount = claimed.retryCount + (failure.transient ? 0 : 1);
+        const transientRetryCount = claimed.transientRetryCount + (failure.transient ? 1 : 0);
+        const attempts = retryCount + transientRetryCount;
+        const retry = failure.transient
+          ? transientRetryCount < MAX_TRANSIENT_ATTEMPTS
+          : retryCount < MAX_MODEL_ATTEMPTS;
+        if (retry) {
           await this.requeueFailedCheckpoint({
             workspaceDir,
             sessionHash,
             checkpointId: claimed.inFlight.checkpointId,
             retryCount,
+            transientRetryCount,
           });
           this.api.logger.warn(
-            `magister-memory: checkpoint summary retry scheduled (retry=${retryCount}, duration_ms=${Date.now() - finalizeStartedAt}, error=${errorCode(error)})`,
+            `magister-memory: checkpoint summary retry scheduled (retry=${attempts}, failure=${failure.kind}, duration_ms=${Date.now() - finalizeStartedAt}, error=${errorCode(error)})`,
           );
           return;
         }
@@ -351,12 +370,19 @@ export class ConversationCheckpointManager {
           this.config.maxCheckpointChars,
           claimed.previousSummary,
         );
+        loss = {
+          failureKind: failure.kind,
+          reasonCode: failure.transient ? "retry_horizon_reached" : "attempt_limit_reached",
+          attempts,
+          userTurns: countUserTurns(claimed.inFlight.entries),
+        };
       }
       await this.persistPreparedSummary(
         workspaceDir,
         sessionHash,
         claimed.inFlight.checkpointId,
         summary,
+        loss,
       );
     }
 
@@ -407,6 +433,9 @@ export class ConversationCheckpointManager {
       }).catch(() => undefined);
       throw error;
     }
+    if (loss) {
+      reportCheckpointLoss(loss);
+    }
     this.api.logger.info(
       `magister-memory: conversation checkpoint stored (mode=${this.config.mode}, duration_ms=${Date.now() - finalizeStartedAt}, summary_source=${summary.source}, summary_chars=${summary.summary.length})`,
     );
@@ -421,6 +450,7 @@ export class ConversationCheckpointManager {
         agentId: string;
         previousSummary?: string;
         retryCount: number;
+        transientRetryCount: number;
         inFlight: CheckpointInFlight;
       }
     | undefined
@@ -439,6 +469,7 @@ export class ConversationCheckpointManager {
           agentId: state.agentId,
           previousSummary: state.previousSummary,
           retryCount: state.retryCount,
+          transientRetryCount: state.transientRetryCount ?? 0,
           inFlight: state.inFlight,
         };
       }
@@ -456,7 +487,9 @@ export class ConversationCheckpointManager {
       const inFlight: CheckpointInFlight = {
         checkpointId: randomUUID(),
         entries,
-        startedAt: Date.now(),
+        // A retry can land a day later: file the checkpoint under the day of
+        // the conversation, not the day the outage ended.
+        startedAt: state.retryAt === undefined ? nowMs : state.lastActivityAt || nowMs,
         sequence: state.sequence + 1,
         startFingerprint: entries[0].fingerprint,
         endFingerprint: entries.at(-1)?.fingerprint ?? entries[0].fingerprint,
@@ -469,6 +502,7 @@ export class ConversationCheckpointManager {
         agentId: state.agentId,
         previousSummary: state.previousSummary,
         retryCount: state.retryCount,
+        transientRetryCount: state.transientRetryCount ?? 0,
         inFlight,
       };
     });
@@ -479,6 +513,7 @@ export class ConversationCheckpointManager {
     sessionHash: string,
     checkpointId: string,
     summary: NonNullable<CheckpointInFlight["prepared"]>,
+    loss: CheckpointLoss | undefined,
   ): Promise<void> {
     await this.stateQueue.enqueue(`${workspaceDir}:${sessionHash}`, async () => {
       const state = await readConversationSessionState({
@@ -490,6 +525,9 @@ export class ConversationCheckpointManager {
         throw new Error("checkpoint_claim_changed");
       }
       state.inFlight.prepared = summary;
+      if (loss) {
+        state.inFlight.loss = loss;
+      }
       await writeConversationSessionState(workspaceDir, state);
     });
   }
@@ -499,6 +537,7 @@ export class ConversationCheckpointManager {
     sessionHash: string;
     checkpointId: string;
     retryCount: number;
+    transientRetryCount: number;
   }): Promise<void> {
     await this.stateQueue.enqueue(`${params.workspaceDir}:${params.sessionHash}`, async () => {
       const state = await readConversationSessionState({
@@ -515,7 +554,9 @@ export class ConversationCheckpointManager {
       );
       state.pendingUserTurns = countUserTurns(state.pending);
       state.retryCount = params.retryCount;
-      state.retryAt = Date.now() + RETRY_DELAYS_MS[Math.min(params.retryCount - 1, 2)];
+      state.transientRetryCount = params.transientRetryCount;
+      const attempts = params.retryCount + params.transientRetryCount;
+      state.retryAt = Date.now() + RETRY_DELAYS_MS[Math.min(attempts - 1, 2)];
       delete state.inFlight;
       await writeConversationSessionState(params.workspaceDir, state);
     });
@@ -539,6 +580,7 @@ export class ConversationCheckpointManager {
       }
       delete state.inFlight;
       delete state.retryAt;
+      delete state.transientRetryCount;
       state.retryCount = 0;
       state.sequence = Math.max(state.sequence, params.sequence);
       state.previousSummary = params.summary;
