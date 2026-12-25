@@ -338,12 +338,41 @@
       "action": "get_marketing_plan",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Read the active live marketing plan, sections, and executable items.",
+      "description": "Read the live plan, goals and summary.suggested_follow_up. For task instructions, use full_items=true and narrow by title_contains or status.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "full_items": {
+            "default": false,
+            "type": "boolean"
+          },
+          "status": {
+            "items": {
+              "enum": [
+                "approved",
+                "blocked",
+                "completed",
+                "failed",
+                "impact_detected",
+                "impact_pending",
+                "planned",
+                "ready",
+                "running",
+                "skipped",
+                "waiting_approval"
+              ],
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          },
+          "title_contains": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "retry_policy": "backoff",
@@ -1107,6 +1136,11 @@
             "maxItems": 8,
             "type": "array"
           },
+          "review_first": {
+            "default": false,
+            "description": "Preserve on suggested tasks. Require a private draft and human review before completion.",
+            "type": "boolean"
+          },
           "task_prompt": {
             "maxLength": 4000,
             "minLength": 1,
@@ -1318,6 +1352,36 @@
       "side_effect": "internal_write",
       "spend_limited": false,
       "tool_name": "magister_set_own_goal"
+    },
+    {
+      "action": "decide_plan_follow_up",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Only when asked in this chat, add the plan's suggested_follow_up as a private draft task or pause that channel's suggestions. Use its exact id. Never recreate it by hand. If it has changed, refresh the plan and ask again. Does not start or publish anything.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": ["add", "pause"],
+            "type": "string"
+          },
+          "suggestion_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": ["suggestion_id", "decision"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "internal_write",
+      "spend_limited": false,
+      "tool_name": "magister_decide_plan_follow_up"
     },
     {
       "action": "decide_plan_item",
@@ -9135,6 +9199,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "19698fc8e3944229c484aa536c74441a258f6413bb5ecefe3fd928139798b748",
+  "registry_revision": "8e3915350052c876018b5d9a318e11e39eae3332d6bfd7918c88cdeb3b1d28d1",
   "schema_version": 1
 }

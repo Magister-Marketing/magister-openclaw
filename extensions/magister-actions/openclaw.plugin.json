@@ -37,6 +37,7 @@
       "magister_update_plan_item",
       "magister_set_focus_goal",
       "magister_set_own_goal",
+      "magister_decide_plan_follow_up",
       "magister_decide_plan_item",
       "magister_list_firehose_matches",
       "magister_list_firehose_rules",
