@@ -75,7 +75,7 @@ export function extractConversationDelta(
     return [];
   }
   if (!lastFingerprint) {
-    return boundEntriesFromEnd(entries, 24_000);
+    return entries;
   }
   if (
     lastMessageCount !== undefined &&
@@ -128,8 +128,75 @@ export function containsToolWorkInLatestTurn(messages: unknown[]): boolean {
   return turn.some((message) => valueContainsToolWork(message));
 }
 
+function startsTurn(entry: TranscriptEntry): boolean {
+  return entry.role === "user" && !entry.continued;
+}
+
 export function countUserTurns(entries: TranscriptEntry[]): number {
-  return entries.filter((entry) => entry.role === "user").length;
+  return entries.filter(startsTurn).length;
+}
+
+export function renderTranscriptEntry(entry: TranscriptEntry): string {
+  return `${entry.role}: ${entry.text}`;
+}
+
+/**
+ * Cut the oldest entries that fit one summary prompt from the rest. A message
+ * longer than a whole prompt is split, so its remainder waits its turn.
+ */
+export function takeOldestChunk(
+  entries: TranscriptEntry[],
+  maxChars: number,
+): { chunk: TranscriptEntry[]; rest: TranscriptEntry[] } {
+  let chars = 0;
+  for (const [index, entry] of entries.entries()) {
+    const size = renderTranscriptEntry(entry).length + 1;
+    if (chars + size <= maxChars) {
+      chars += size;
+      continue;
+    }
+    if (index > 0) {
+      return { chunk: entries.slice(0, index), rest: entries.slice(index) };
+    }
+    const cut = Math.max(1, maxChars - (size - entry.text.length));
+    const part = (text: string): TranscriptEntry => ({
+      ...entry,
+      text,
+      fingerprint: fingerprintTranscriptEntry(entry.role, text),
+    });
+    return {
+      chunk: [part(entry.text.slice(0, cut))],
+      rest: [{ ...part(entry.text.slice(cut)), continued: "split" }, ...entries.slice(1)],
+    };
+  }
+  return { chunk: entries, rest: [] };
+}
+
+/** Drop whole turns from the front until the rest fits, counting each once. */
+export function dropOldestTurns(
+  entries: TranscriptEntry[],
+  maxChars: number,
+): { entries: TranscriptEntry[]; droppedTurns: number } {
+  let chars = transcriptCharCount(entries);
+  if (chars <= maxChars) {
+    return { entries, droppedTurns: 0 };
+  }
+  let start = 0;
+  let droppedTurns = 0;
+  while (chars > maxChars) {
+    const next = entries.findIndex((entry, index) => index > start && startsTurn(entry));
+    if (entries[start].continued !== "trimmed") {
+      droppedTurns += 1;
+    }
+    if (next < 0) {
+      // One turn larger than the whole cap: keep its end.
+      const [first, ...rest] = boundEntriesFromEnd(entries.slice(start), maxChars);
+      return { entries: [{ ...first, continued: "trimmed" }, ...rest], droppedTurns };
+    }
+    chars -= transcriptCharCount(entries.slice(start, next));
+    start = next;
+  }
+  return { entries: entries.slice(start), droppedTurns };
 }
 
 export function transcriptCharCount(entries: TranscriptEntry[]): number {

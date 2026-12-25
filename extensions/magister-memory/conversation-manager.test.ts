@@ -2,8 +2,16 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
+import {
+  onInternalDiagnosticEvent,
+  type DiagnosticEventPayload,
+} from "openclaw/plugin-sdk/diagnostic-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readConversationSessionState } from "./checkpoint-state.js";
+import {
+  createConversationSessionState,
+  readConversationSessionState,
+  writeConversationSessionState,
+} from "./checkpoint-state.js";
 import { parseCheckpointRecords } from "./checkpoint-store.js";
 import { summaryMaxOutputTokens } from "./checkpoint-summarizer.js";
 import { resolveConversationCheckpointConfig } from "./conversation-config.js";
@@ -339,6 +347,8 @@ describe("conversation checkpoint integration", () => {
         "short launch-planning chat",
       );
     });
+    // The state write follows the summary; cleanup must not race it.
+    await vi.waitFor(() => expect(manager["activeFinalizations"].size).toBe(0));
     manager.stop();
     expect(runEmbeddedPiAgent).toHaveBeenCalledOnce();
   });
@@ -405,6 +415,417 @@ describe("conversation checkpoint integration", () => {
     });
     expect(state).toMatchObject({ retryCount: 0, sequence: 1, pending: [] });
     expect(state.inFlight).toBeUndefined();
+  });
+
+  describe("while the Gateway is unavailable", () => {
+    const startedAt = Date.UTC(2026, 11, 24, 22);
+    const sessionId = "outage-session";
+    const sessionHash = hashIdentifier(sessionId);
+    const HOUR_MS = 60 * 60_000;
+    // What the embedded runner really answers for a run past its 30 s limit.
+    const timedOut = {
+      payloads: [
+        { text: "Request timed out before a response was generated. Try again.", isError: true },
+      ],
+      meta: { durationMs: 30_000, aborted: true },
+    };
+    const summarized = {
+      payloads: [
+        {
+          text: JSON.stringify({
+            summary: "The dental launch plan was approved with a spring start.",
+            topics: ["launch plan"],
+          }),
+        },
+      ],
+    };
+    let losses: DiagnosticEventPayload[];
+    let stopListening: () => void;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(startedAt);
+      losses = [];
+      stopListening = onInternalDiagnosticEvent((event) => {
+        if (event.type === "memory.checkpoint.details_lost") {
+          losses.push(event);
+        }
+      });
+    });
+
+    afterEach(() => stopListening());
+
+    // Each attempt runs in a new manager, as after a restart: only the state
+    // on disk carries the retries.
+    const makeManager = (run: ReturnType<typeof vi.fn>) =>
+      new ConversationCheckpointManager(
+        makeApi(run),
+        resolveConversationCheckpointConfig({ conversationCheckpoints: { mode: "active" } }, null),
+      );
+
+    const readState = () =>
+      readConversationSessionState({ workspaceDir: dir, sessionHash, agentId: "marketing" });
+
+    const capture = (run: ReturnType<typeof vi.fn>, id = sessionId) =>
+      makeManager(run).captureAgentEnd(
+        {
+          success: true,
+          messages: [
+            { role: "user", content: "Please prepare the launch plan for our dental campaign." },
+            { role: "assistant", content: "I prepared the launch plan and captured next steps." },
+          ],
+        },
+        { agentId: "marketing", sessionId: id, workspaceDir: dir, trigger: "user" },
+      );
+
+    const retryUntilStored = async (run: ReturnType<typeof vi.fn>, maxAttempts = 100) => {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+        const state = await readState();
+        if (state.sequence > 0) {
+          return;
+        }
+        vi.setSystemTime((state.retryAt ?? Date.now()) + 1);
+      }
+      throw new Error("checkpoint was never stored");
+    };
+
+    it("keeps the conversation through a three-hour outage", async () => {
+      const run = vi.fn(async () => (Date.now() < startedAt + 3 * HOUR_MS ? timedOut : summarized));
+      await capture(run);
+      await retryUntilStored(run);
+
+      expect(Date.now()).toBeLessThan(startedAt + 4 * HOUR_MS);
+      // 1 min, 5 min, then every 30 min: one model run per attempt.
+      expect(run).toHaveBeenCalledTimes(9);
+      // Filed under the day of the conversation, though it was stored after midnight.
+      const daily = await readFile(join(dir, "memory", "2026-12-24.md"), "utf8");
+      expect(daily).toContain("dental launch plan was approved");
+      expect(daily).not.toContain("not persisted");
+      expect(losses).toEqual([]);
+      const state = await readState();
+      expect(state).toMatchObject({ retryCount: 0, pending: [] });
+      expect(state.transientRetryCount).toBeUndefined();
+    });
+
+    it("reports nothing when a retry succeeds after two failures", async () => {
+      const run = vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error("Too many requests"), { status: 429 }))
+        .mockRejectedValueOnce(Object.assign(new Error("Bad gateway"), { status: 502 }))
+        .mockResolvedValue(summarized);
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toEqual([]);
+    });
+
+    it("stores a stub and reports one loss when the outage outlasts the retries", async () => {
+      const run = vi.fn(async () => timedOut);
+      await capture(run);
+      await retryUntilStored(run);
+
+      const hours = (Date.now() - startedAt) / HOUR_MS;
+      expect(hours).toBeGreaterThan(23);
+      expect(hours).toBeLessThan(24.5);
+      expect(await readFile(join(dir, "memory", "2026-12-24.md"), "utf8")).toContain(
+        "not persisted",
+      );
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({
+        failureKind: "timeout",
+        reasonCode: "retry_horizon_reached",
+        attempts: 50,
+        userTurns: 1,
+      });
+      expect(JSON.stringify(losses)).not.toContain("dental");
+    });
+
+    it("gives up on unusable output after three attempts, whatever the outage added", async () => {
+      const run = vi
+        .fn()
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValue({ payloads: [{ text: "I cannot summarize this." }] });
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(5);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({
+        failureKind: "invalid_output",
+        reasonCode: "attempt_limit_reached",
+        attempts: 5,
+      });
+    });
+
+    it("does not lose a conversation to one failure after a long suspend", async () => {
+      const run = vi
+        .fn()
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValueOnce(timedOut)
+        .mockResolvedValue(summarized);
+      await capture(run);
+      await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+      vi.setSystemTime(startedAt + 72 * HOUR_MS);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toEqual([]);
+    });
+
+    it("reports a loss once when writing the stub has to be retried", async () => {
+      const run = vi.fn(async () => ({ payloads: [{ text: "not json" }] }));
+      await capture(run);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+        vi.setSystemTime(((await readState()).retryAt ?? 0) + 1);
+      }
+      await writeFile(join(dir, "memory"), "blocks the daily directory", "utf8");
+      await expect(
+        makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash }),
+      ).rejects.toMatchObject({ code: "EEXIST" });
+      expect(losses).toEqual([]);
+
+      await rm(join(dir, "memory"), { force: true });
+      vi.setSystemTime(((await readState()).retryAt ?? 0) + 1);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({ failureKind: "invalid_output", attempts: 3 });
+    });
+
+    const refused = {
+      payloads: [{ text: "402 Monthly budget exceeded", isError: true }],
+      meta: { durationMs: 200 },
+    };
+
+    it("keeps the conversation when a team tops up an hour later", async () => {
+      const run = vi.fn(async () => (Date.now() < startedAt + HOUR_MS ? refused : summarized));
+      await capture(run);
+      await retryUntilStored(run);
+      expect(await readFile(join(dir, "memory", "2026-12-24.md"), "utf8")).toContain(
+        "dental launch plan was approved",
+      );
+      expect(losses).toEqual([]);
+    });
+
+    it("marks the stub of a team that never tops up as refused, not failed", async () => {
+      const run = vi.fn(async () => refused);
+      await capture(run);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(50);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({
+        failureKind: "billing",
+        reasonCode: "credit_or_plan_refused",
+      });
+    });
+
+    // Three prompts' worth of pending text.
+    const seedBacklog = async (id: string, lastActivityAt: number) => {
+      const state = createConversationSessionState({
+        sessionHash: hashIdentifier(id),
+        agentId: "marketing",
+      });
+      state.lastActivityAt = lastActivityAt;
+      state.pending = ["a", "b", "c"].map((name) => ({
+        role: "user" as const,
+        text: `${id} `.padEnd(9_000, name),
+        fingerprint: name.repeat(64),
+      }));
+      await writeConversationSessionState(dir, state);
+    };
+
+    it("settles a failure every chunk shares once, for the whole backlog", async () => {
+      const run = vi.fn(async () => {
+        throw Object.assign(new Error("Bad request"), { status: 400 });
+      });
+      await seedBacklog(sessionId, startedAt);
+      await retryUntilStored(run);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(losses).toHaveLength(1);
+      expect(losses[0]).toMatchObject({ failureKind: "format", userTurns: 3 });
+      expect((await readState()).pending).toEqual([]);
+    });
+
+    it("gives up only on the chunk whose summary is unusable", async () => {
+      const run = vi.fn(async () => ({ payloads: [{ text: "not json" }] }));
+      await seedBacklog(sessionId, startedAt);
+      await retryUntilStored(run);
+      expect(losses[0]).toMatchObject({ failureKind: "invalid_output", userTurns: 1 });
+      expect((await readState()).pending).toHaveLength(2);
+    });
+
+    it("serves the longest-waiting session before more of a long backlog", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const ids = ["wait-a", "wait-b", "wait-c", "wait-d"];
+      for (const [index, id] of ids.entries()) {
+        await seedBacklog(id, startedAt - HOUR_MS + index);
+      }
+      const served: string[] = [];
+      const run = vi.fn(async ({ prompt }: { prompt: string }) => {
+        served.push(ids.find((id) => prompt.includes(`user: ${id} `)) ?? "unknown");
+        return summarized;
+      });
+      const manager = makeManager(run);
+      manager["knownWorkspaces"].add(dir);
+      for (let tick = 0; tick < 4; tick += 1) {
+        vi.setSystemTime(startedAt + tick * 60_000);
+        await manager["tick"]();
+        await vi.waitFor(() => expect(manager["activeFinalizations"].size).toBe(0));
+      }
+      expect(served.slice(0, 4).toSorted()).toEqual(ids);
+      expect(served.slice(4).toSorted()).toEqual(ids);
+    });
+
+    describe("in an active chat", () => {
+      const MINUTE_MS = 60_000;
+      const marker = (turn: number, role: string) => `[${role}-${turn}]`;
+      const half = (turn: number, role: string) => marker(turn, role).padEnd(2_250, "x");
+
+      // The real paths: agent_end captures, the service tick retries.
+      async function chatThroughOutage(params: {
+        turns: number;
+        turnEveryMs: number;
+        outageMs: number;
+      }) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(startedAt);
+        const answeredAt: number[] = [];
+        let covered = "";
+        const run = vi.fn(async ({ prompt }: { prompt: string }) => {
+          if (Date.now() < startedAt + params.outageMs) {
+            return timedOut;
+          }
+          answeredAt.push(Date.now());
+          covered += prompt;
+          return summarized;
+        });
+        const manager = makeManager(run);
+        manager["knownWorkspaces"].add(dir);
+        const settle = () =>
+          vi.waitFor(() => expect(manager["activeFinalizations"].size).toBe(0), { interval: 1 });
+        const messages: { role: string; content: string }[] = [];
+        const endAt = startedAt + params.outageMs + 2 * HOUR_MS;
+        for (let now = startedAt, turn = 0; now < endAt; now += MINUTE_MS) {
+          vi.setSystemTime(now);
+          if (turn < params.turns && now >= startedAt + turn * params.turnEveryMs) {
+            messages.push({ role: "user", content: half(turn, "user") });
+            messages.push({ role: "assistant", content: half(turn, "assistant") });
+            turn += 1;
+            await manager.captureAgentEnd(
+              { success: true, messages: [...messages] },
+              { agentId: "marketing", sessionId, workspaceDir: dir, trigger: "user" },
+            );
+            await settle();
+          }
+          await manager["tick"]();
+          await settle();
+        }
+        return { answeredAt, covered };
+      }
+
+      it("covers every turn of a four-hour outage, one chunk at a time", async () => {
+        const { answeredAt, covered } = await chatThroughOutage({
+          turns: 8,
+          turnEveryMs: 30 * MINUTE_MS,
+          outageMs: 4 * HOUR_MS,
+        });
+        for (let turn = 0; turn < 8; turn += 1) {
+          expect(covered).toContain(marker(turn, "user"));
+          expect(covered).toContain(marker(turn, "assistant"));
+        }
+        expect(answeredAt).toHaveLength(4);
+        for (let index = 1; index < answeredAt.length; index += 1) {
+          expect(answeredAt[index] - answeredAt[index - 1]).toBeGreaterThan(MINUTE_MS / 2);
+        }
+        expect((await readState()).pending).toEqual([]);
+        expect(losses).toEqual([]);
+      });
+
+      it("reports the turns dropped at the cap once, and covers the rest", async () => {
+        const { covered } = await chatThroughOutage({
+          turns: 60,
+          turnEveryMs: 4 * MINUTE_MS,
+          outageMs: 4 * HOUR_MS,
+        });
+        // 200,000 characters hold the last 44 of 60 turns of 4,500.
+        expect(covered).not.toContain(marker(15, "user"));
+        for (let turn = 16; turn < 60; turn += 1) {
+          expect(covered).toContain(marker(turn, "user"));
+          expect(covered).toContain(marker(turn, "assistant"));
+        }
+        expect(losses).toHaveLength(1);
+        expect(losses[0]).toMatchObject({
+          failureKind: "backlog_overflow",
+          reasonCode: "pending_cap_reached",
+          userTurns: 16,
+        });
+      });
+
+      it("gives up on the whole backlog with one stub and one event", async () => {
+        await chatThroughOutage({
+          turns: 8,
+          turnEveryMs: 30 * MINUTE_MS,
+          outageMs: 25 * HOUR_MS,
+        });
+        expect(losses).toHaveLength(1);
+        expect(losses[0]).toMatchObject({ reasonCode: "retry_horizon_reached", userTurns: 8 });
+        expect((await readState()).pending).toEqual([]);
+      });
+    });
+
+    it("splits a message longer than a prompt instead of dropping its start", async () => {
+      const text = `START ${"x".repeat(15_000)} END`;
+      const run = vi.fn(async (_params: unknown) => summarized);
+      const state = createConversationSessionState({ sessionHash, agentId: "marketing" });
+      // As an older version left it: claimed whole, then restarted.
+      state.lastActivityAt = startedAt;
+      state.inFlight = {
+        checkpointId: "older",
+        entries: [{ role: "user", text, fingerprint: "a".repeat(64) }],
+        startedAt,
+        sequence: 1,
+        startFingerprint: "a".repeat(64),
+        endFingerprint: "a".repeat(64),
+      };
+      await writeConversationSessionState(dir, state);
+      await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+      vi.setSystemTime(startedAt + HOUR_MS);
+      await makeManager(run).finalizeSessionForTest({ workspaceDir: dir, sessionHash });
+      const prompts = run.mock.calls.map(([params]) => (params as { prompt: string }).prompt);
+      expect(prompts).toHaveLength(2);
+      expect(prompts[0]).toContain("START");
+      expect(prompts[1]).toContain("END");
+      expect((await readState()).pending).toEqual([]);
+    });
+
+    it("retries a backlog of sessions two at a time", async () => {
+      let release: (value: typeof summarized) => void = () => undefined;
+      const answered = new Promise<typeof summarized>((resolve) => {
+        release = resolve;
+      });
+      const run = vi.fn(() => answered);
+      for (let index = 0; index < 5; index += 1) {
+        await capture(run, `backlog-${index}`);
+      }
+      vi.setSystemTime(startedAt + HOUR_MS);
+      vi.useRealTimers();
+      vi.spyOn(Date, "now").mockReturnValue(startedAt + HOUR_MS);
+      const manager = makeManager(run);
+      manager.start(dir);
+      try {
+        await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(run).toHaveBeenCalledTimes(2);
+      } finally {
+        manager.stop();
+        release(summarized);
+      }
+      await vi.waitFor(async () => {
+        const daily = await readFile(join(dir, "memory", "2026-12-24.md"), "utf8");
+        expect(parseCheckpointRecords(daily)).toHaveLength(2);
+      });
+    });
   });
 
   it("records proposals without touching canonical memory in shadow mode", async () => {

@@ -103,6 +103,22 @@ export type DiagnosticPluginCallerUnattributedEvent = DiagnosticBaseEvent & {
   reasonCode: "no_call" | "ambiguous";
 };
 
+/** Conversation details are gone: a memory checkpoint gave up on the summary
+ *  model and stored a stub, or its backlog outgrew the cap. */
+export type DiagnosticMemoryCheckpointDetailsLostEvent = DiagnosticBaseEvent & {
+  type: "memory.checkpoint.details_lost";
+  failureKind: string;
+  /** Which limit was reached: the outage retries, the few for a bad answer, the
+   *  team's credits or plan (expected, a warning), or the backlog cap. */
+  reasonCode:
+    | "retry_horizon_reached"
+    | "attempt_limit_reached"
+    | "credit_or_plan_refused"
+    | "pending_cap_reached";
+  attempts: number;
+  userTurns: number;
+};
+
 export type DiagnosticMessageQueuedEvent = DiagnosticBaseEvent & {
   type: "message.queued";
   sessionKey?: string;
@@ -567,6 +583,7 @@ export type DiagnosticEventPayload =
   | DiagnosticHttpRequestErrorEvent
   | DiagnosticPluginCleanupFailedEvent
   | DiagnosticPluginCallerUnattributedEvent
+  | DiagnosticMemoryCheckpointDetailsLostEvent
   | DiagnosticMessageQueuedEvent
   | DiagnosticMessageProcessedEvent
   | DiagnosticMessageDeliveryStartedEvent

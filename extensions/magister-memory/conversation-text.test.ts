@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   containsToolWorkInLatestTurn,
+  dropOldestTurns,
   extractConversationDelta,
   extractTranscriptEntries,
   isMeaningfulConversation,
@@ -94,5 +95,42 @@ describe("conversation text capture", () => {
         { role: "assistant", content: "You are welcome" },
       ]),
     ).toBe(false);
+  });
+});
+
+describe("a session's first capture", () => {
+  it("keeps the whole transcript for the pending cap to bound and count", () => {
+    const entries = extractTranscriptEntries(
+      Array.from({ length: 10 }, (_, turn) => ({
+        role: "user",
+        content: `${turn} `.padEnd(5_000, "x"),
+      })),
+    );
+    expect(extractConversationDelta(entries)).toEqual(entries);
+  });
+});
+
+describe("dropOldestTurns", () => {
+  const entry = (role: "user" | "assistant", length: number) => ({
+    role,
+    text: "x".repeat(length),
+    fingerprint: "a".repeat(64),
+  });
+
+  it("drops whole turns and leaves a list that fits alone", () => {
+    const turns = [entry("user", 60), entry("assistant", 60), entry("user", 50)];
+    expect(dropOldestTurns(turns, 200)).toEqual({ entries: turns, droppedTurns: 0 });
+    expect(dropOldestTurns(turns, 120)).toEqual({ entries: [turns[2]], droppedTurns: 1 });
+  });
+
+  it("counts a turn larger than the cap once, when trimmed and when dropped later", () => {
+    const trimmed = dropOldestTurns([entry("user", 250)], 200);
+    expect(trimmed.droppedTurns).toBe(1);
+    expect(trimmed.entries[0].text).toHaveLength(200);
+    const next = entry("user", 50);
+    expect(dropOldestTurns([...trimmed.entries, next], 200)).toEqual({
+      entries: [next],
+      droppedTurns: 0,
+    });
   });
 });
