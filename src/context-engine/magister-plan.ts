@@ -14,7 +14,10 @@ import type {
 
 const DEFAULT_PLAN_MD_PATH = "/data/.openclaw/workspace/PLAN.md";
 const DEFAULT_GATEWAY_BASE_URL = "http://magister-gateway.internal:8081";
-const DEFAULT_TIMEOUT_MS = 750;
+// A ceiling, not a wait: an answer is used the moment it lands. At 750 ms the
+// first turn after every start gave up while the gateway's answer was under a
+// second away, so the agent was told its plan was out of date (2026-12-27).
+const DEFAULT_TIMEOUT_MS = 3_000;
 const MAX_PLAN_CHARS = 2500;
 
 type FetchLike = (
