@@ -102,6 +102,61 @@ describe("MagisterPlanContextEngine", () => {
     expect(res.systemPromptAddition).not.toContain("source=live_marketing_plan");
   });
 
+  describe("a gateway that is slow to answer", () => {
+    // Answers after `delayMs`, or rejects the moment the request is aborted.
+    const slowGateway = (delayMs: number) =>
+      vi.fn(
+        (_input: string, init?: { signal?: AbortSignal }) =>
+          new Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>(
+            (resolve, reject) => {
+              const timer = setTimeout(
+                () =>
+                  resolve({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ summary: "- [impact_pending] Draft page" }),
+                  }),
+                delayMs,
+              );
+              init?.signal?.addEventListener("abort", () => {
+                clearTimeout(timer);
+                reject(new Error("This operation was aborted"));
+              });
+            },
+          ),
+      );
+    const planSource = async (delayMs: number, elapsedMs: number) => {
+      await writeFile(fallbackPath, "- [waiting_approval] Draft page");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const engine = new MagisterPlanContextEngine({
+          gatewayToken: "machine-token",
+          fallbackPath,
+          fetchImpl: slowGateway(delayMs),
+          inner: new LegacyContextEngine(),
+        });
+        const assembled = engine.assemble({ sessionId: "s1", messages: [] });
+        await vi.advanceTimersByTimeAsync(elapsedMs);
+        return (await assembled).systemPromptAddition ?? "";
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+
+    it("still gives the first turn after a start the live plan", async () => {
+      // 2026-12-27: every machine whose log was read gave up at 750 ms on its
+      // first turn, and the gateway's 200 landed within a second of that.
+      const prompt = await planSource(1_750, 1_750);
+      expect(prompt).toContain("source=live_marketing_plan");
+      expect(prompt).not.toContain("snapshot may be outdated");
+    });
+
+    it("falls back rather than hold the turn when no answer comes", async () => {
+      const prompt = await planSource(60_000, 3_000);
+      expect(prompt).toContain("source=cached_marketing_plan");
+    });
+  });
+
   it("labels a fallback read as cached and the next good read as live", async () => {
     await writeFile(fallbackPath, "- [waiting_approval] Draft page");
     const fetchImpl = vi
