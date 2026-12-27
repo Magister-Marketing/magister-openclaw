@@ -18,7 +18,7 @@ import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE, type AssembleTurnContext } fro
  *
  * So the block a session starts with is stored and replayed byte for byte on
  * every later turn. A change to the live sections (the plan, workflows,
- * integrations) reaches the model as a hidden "project state update" message
+ * integrations, a failed refresh of shared memory) reaches the model as a hidden "project state update" message
  * beside the turn's user message; it stays in the transcript, so later turns
  * read it from the cache instead of re-writing the history. Which updates the
  * model has already seen is read from those messages, not kept here: an
@@ -42,6 +42,8 @@ import { CONTEXT_ENGINE_TURN_CONTEXT_CUSTOM_TYPE, type AssembleTurnContext } fro
 const STATE_VERSION = 4;
 const STATE_MAX_IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const PLAN_KEY = "marketing_plan";
+/** Says this turn's shared context could not be refreshed. */
+export const SHARED_CONTEXT_STATUS_SOURCE = "shared_marketing_context_status";
 const LIVE_PLAN_SOURCE = "live_marketing_plan";
 const CACHED_PLAN_SOURCE = "cached_marketing_plan";
 // A plan read that falls back to PLAN.md is reported like any change, with
@@ -49,7 +51,17 @@ const CACHED_PLAN_SOURCE = "cached_marketing_plan";
 // every plan change, so it can be newer than the live plan the model last had.
 // A read that flips between the two costs a short update, never a re-write.
 /** Sections reported as updates; a change anywhere else takes a new snapshot. */
-const LIVE_KEYS = new Set([PLAN_KEY, "workflow_summary", "integration_readiness"]);
+const LIVE_KEYS = new Set([
+  PLAN_KEY,
+  "workflow_summary",
+  "integration_readiness",
+  SHARED_CONTEXT_STATUS_SOURCE,
+]);
+/**
+ * Sections whose absence is not a change: a plan that could not be read this
+ * turn is unknown, not gone, and a refresh that works again has nothing to say.
+ */
+const MAY_BE_ABSENT_KEYS = new Set([PLAN_KEY, SHARED_CONTEXT_STATUS_SOURCE]);
 const BLOCK_PATTERN =
   /<!-- MAGISTER_CONTEXT_START provenance=\S+ source=(\S+) -->[\s\S]*?<!-- MAGISTER_CONTEXT_END source=\1 -->/g;
 
@@ -316,8 +328,9 @@ export function planSessionContext(params: {
     (section) => !LIVE_KEYS.has(section.key) && delivered[section.key] !== sectionDigest(section),
   );
   // Memory, the brand or a live file that went away: a new snapshot drops it.
-  // A plan that could not be read this turn is unknown, not gone.
-  const gone = Object.keys(delivered).some((key) => key !== PLAN_KEY && !freshKeys.has(key));
+  const gone = Object.keys(delivered).some(
+    (key) => !MAY_BE_ABSENT_KEYS.has(key) && !freshKeys.has(key),
+  );
   if (nonLiveChanged || gone) {
     return renew();
   }

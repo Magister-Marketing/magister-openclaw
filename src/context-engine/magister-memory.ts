@@ -12,6 +12,7 @@ import {
   readSessionContextState,
   type SessionContextPlan,
   sessionContextStateDir,
+  SHARED_CONTEXT_STATUS_SOURCE,
   touchSessionContextState,
   writeSessionContextState,
 } from "./magister-session-context.js";
@@ -257,15 +258,13 @@ export class MagisterMemoryContextEngine implements ContextEngine {
 
     const blocks: string[] = [];
     let shared: string | undefined;
+    let stale = false;
     if (marketingContext) {
       try {
         const context = JSON.parse(marketingContext) as { rendered?: unknown; stale?: unknown };
         if (typeof context.rendered === "string") {
-          shared =
-            context.rendered +
-            (context.stale
-              ? "\nRefresh failed. This is the last known context; verify freshness before relying on performance claims."
-              : "");
+          shared = context.rendered;
+          stale = Boolean(context.stale);
         }
       } catch {
         // A malformed cache supplies no shared context.
@@ -280,6 +279,18 @@ export class MagisterMemoryContextEngine implements ContextEngine {
           content: shared,
         }),
       );
+      if (stale) {
+        // Its own block: inside the one above, one slow refresh changed the
+        // chat's context block, and the next good one changed it back.
+        blocks.push(
+          renderMagisterContextBlock({
+            provenance: "trusted_project_state",
+            source: SHARED_CONTEXT_STATUS_SOURCE,
+            content:
+              "Refresh failed. The shared marketing context is the last known one; verify freshness before relying on performance claims.",
+          }),
+        );
+      }
     }
     if (user) {
       blocks.push(

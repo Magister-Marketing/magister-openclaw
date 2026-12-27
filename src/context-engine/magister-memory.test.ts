@@ -215,6 +215,38 @@ describe("MagisterMemoryContextEngine", () => {
     expect(next.turnContext).toBeUndefined();
   });
 
+  it("keeps the block when a refresh of the shared context fails and then works", async () => {
+    const sharedPath = join(dir, ".magister", "state", "marketing-context.json");
+    await mkdir(join(dir, ".magister", "state"), { recursive: true });
+    const shared = { revision: 2, rendered: "Confirmed rules: use short sentences." };
+    const refresh = (stale: boolean) =>
+      writeFile(sharedPath, JSON.stringify(stale ? { ...shared, stale } : shared));
+
+    await refresh(false);
+    const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
+
+    await refresh(true);
+    const failed = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    expect(failed.systemPromptAddition).toBe(first.systemPromptAddition);
+    expect(failed.turnContext?.content).toContain("Refresh failed");
+    // The facts did not change, so they are not sent again.
+    expect(failed.turnContext?.content).not.toContain("use short sentences");
+
+    await refresh(false);
+    const messages = [delivered(failed)];
+    const recovered = await newEngine().assemble({ sessionId: "s1", messages });
+    expect(recovered.systemPromptAddition).toBe(first.systemPromptAddition);
+    expect(recovered.turnContext).toBeUndefined();
+
+    // A chat that starts on a failed refresh keeps its block too.
+    await refresh(true);
+    const late = await newEngine().assemble({ sessionId: "s2", messages: [] });
+    await refresh(false);
+    const next = await newEngine().assemble({ sessionId: "s2", messages: [] });
+    expect(late.systemPromptAddition).toContain("Refresh failed");
+    expect(next.systemPromptAddition).toBe(late.systemPromptAddition);
+  });
+
   it("picks up memory that appears after the session started (the provision race)", async () => {
     const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
     expect(first.systemPromptAddition).toBeUndefined();
