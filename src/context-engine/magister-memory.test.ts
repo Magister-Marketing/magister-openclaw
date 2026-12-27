@@ -215,36 +215,61 @@ describe("MagisterMemoryContextEngine", () => {
     expect(next.turnContext).toBeUndefined();
   });
 
-  it("keeps the block when a refresh of the shared context fails and then works", async () => {
-    const sharedPath = join(dir, ".magister", "state", "marketing-context.json");
-    await mkdir(join(dir, ".magister", "state"), { recursive: true });
+  describe("a refresh of the shared context that fails", () => {
     const shared = { revision: 2, rendered: "Confirmed rules: use short sentences." };
-    const refresh = (stale: boolean) =>
-      writeFile(sharedPath, JSON.stringify(stale ? { ...shared, stale } : shared));
+    const cache = async (content: object) => {
+      await mkdir(join(dir, ".magister", "state"), { recursive: true });
+      await writeFile(
+        join(dir, ".magister", "state", "marketing-context.json"),
+        JSON.stringify(content),
+      );
+    };
+    /** One chat, a turn per outcome; what each turn was told, with the block it had. */
+    const chat = async (outcomes: Array<"ok" | "failed">) => {
+      const messages: AgentMessage[] = [];
+      const blocks: Array<string | undefined> = [];
+      const told: Array<string | undefined> = [];
+      for (const outcome of outcomes) {
+        await cache(outcome === "ok" ? shared : { ...shared, stale: true });
+        const result = await newEngine().assemble({ sessionId: "s1", messages: [...messages] });
+        blocks.push(result.systemPromptAddition);
+        told.push(result.turnContext?.content.match(/Refresh failed|The refresh works again/)?.[0]);
+        if (result.turnContext) {
+          // The facts did not change, so they are not sent again.
+          expect(result.turnContext.content).not.toContain("use short sentences");
+          messages.push(delivered(result));
+        }
+      }
+      return { blocks: new Set(blocks), told };
+    };
 
-    await refresh(false);
-    const first = await newEngine().assemble({ sessionId: "s1", messages: [] });
+    it("keeps the block, and says once when it fails and once when it works again", async () => {
+      const { blocks, told } = await chat(["ok", "failed", "failed", "ok", "ok", "failed"]);
+      expect(blocks.size).toBe(1);
+      expect([...blocks][0]).not.toContain("Refresh failed");
+      expect(told).toEqual([
+        undefined,
+        "Refresh failed",
+        undefined,
+        "The refresh works again",
+        undefined,
+        "Refresh failed",
+      ]);
+    });
 
-    await refresh(true);
-    const failed = await newEngine().assemble({ sessionId: "s1", messages: [] });
-    expect(failed.systemPromptAddition).toBe(first.systemPromptAddition);
-    expect(failed.turnContext?.content).toContain("Refresh failed");
-    // The facts did not change, so they are not sent again.
-    expect(failed.turnContext?.content).not.toContain("use short sentences");
+    it("takes the note back in a chat that started with it", async () => {
+      const { blocks, told } = await chat(["failed", "ok", "ok"]);
+      expect(blocks.size).toBe(1);
+      expect([...blocks][0]).toContain("Refresh failed");
+      expect(told).toEqual([undefined, "The refresh works again", undefined]);
+    });
 
-    await refresh(false);
-    const messages = [delivered(failed)];
-    const recovered = await newEngine().assemble({ sessionId: "s1", messages });
-    expect(recovered.systemPromptAddition).toBe(first.systemPromptAddition);
-    expect(recovered.turnContext).toBeUndefined();
-
-    // A chat that starts on a failed refresh keeps its block too.
-    await refresh(true);
-    const late = await newEngine().assemble({ sessionId: "s2", messages: [] });
-    await refresh(false);
-    const next = await newEngine().assemble({ sessionId: "s2", messages: [] });
-    expect(late.systemPromptAddition).toContain("Refresh failed");
-    expect(next.systemPromptAddition).toBe(late.systemPromptAddition);
+    it("does not call memory that never loaded the last known one", async () => {
+      await cache({ available: false, stale: true, rendered: "Memory could not be loaded." });
+      const result = await newEngine().assemble({ sessionId: "s1", messages: [] });
+      expect(result.systemPromptAddition).toContain("Memory could not be loaded.");
+      expect(result.systemPromptAddition).not.toContain("Refresh failed");
+    });
   });
 
   it("picks up memory that appears after the session started (the provision race)", async () => {
