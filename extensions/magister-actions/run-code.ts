@@ -1565,8 +1565,9 @@ const RUN_DESCRIPTION =
   "Run Python or Node on this brand's machine to process many items or filter large results. " +
   "Print what you need. `magister.search(words)` lists actions and parameters. " +
   "Use `magister.call(action, **args)` or in Node `await magister.call(action, args)`. " +
-  "For up to four independent GA4, Search Console or Google Ads reads, use " +
-  "`magister.reports(jobs)` (await in Node). Pass a list of " +
+  "For up to four independent GA4, Search Console or Google Ads reads, " +
+  "Python `rows = magister.reports(jobs)` is synchronous. Node `const rows = await magister.reports(jobs)`. " +
+  "Pass a list of " +
   "`{'tool': 'magister_integration_read', 'arguments': args}` for read-only POSTs. Check each result's `ok` in input order. " +
   "Keep successes and flag unavailable reports. Page sequentially. " +
   "An action needing approval waits. It returns {'approval_state': 'queued', 'step': n} " +

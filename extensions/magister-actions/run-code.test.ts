@@ -945,7 +945,8 @@ describe("a run", () => {
       runner: recording().runner,
       bridge: async () => true,
     });
-    expect(tool.description).toContain("magister.reports(");
+    expect(tool.description).toContain("Python `rows = magister.reports(jobs)`");
+    expect(tool.description).toContain("Node `const rows = await magister.reports(jobs)`");
     expect(tool.description).toContain("magister_integration_read");
     expect(tool.description).toContain("four independent");
     expect(tool.description).toContain("input order");
