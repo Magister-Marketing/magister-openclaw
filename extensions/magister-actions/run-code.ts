@@ -1569,7 +1569,7 @@ const RUN_DESCRIPTION =
   "Python `rows = magister.reports(jobs)` is synchronous. Node `const rows = await magister.reports(jobs)`. " +
   "Pass a list of " +
   "`{'tool': 'magister_integration_read', 'arguments': args}` for read-only POSTs. Check each result's `ok` in input order. " +
-  "Keep successes and flag unavailable reports. Page sequentially. " +
+  "Flag failures. Never repeat successful jobs. Page sequentially. " +
   "An action needing approval waits. It returns {'approval_state': 'queued', 'step': n} " +
   "and the script continues. On success the person decides once for all queued steps. " +
   "See `approval` for their decision and each outcome. A failed script asks for nothing. " +

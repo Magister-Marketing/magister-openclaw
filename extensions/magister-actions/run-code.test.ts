@@ -951,6 +951,7 @@ describe("a run", () => {
     expect(tool.description).toContain("four independent");
     expect(tool.description).toContain("input order");
     expect(tool.description).toContain("each result's `ok`");
+    expect(tool.description).toContain("Never repeat successful jobs.");
   });
 
   it("warns that a queued field can print or take a branch before approval", () => {
