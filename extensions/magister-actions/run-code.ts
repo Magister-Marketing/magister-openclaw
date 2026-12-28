@@ -1558,27 +1558,27 @@ export function createOutsideRunHandlers(params: {
 }
 
 const RUN_DESCRIPTION =
-  "Run a Python or Node script on the brand's machine that calls Magister's actions in a loop, " +
-  "instead of one tool call per item: `magister.call(action, **args)` (Node: " +
-  "`await magister.call(action, {...})`) returns the action's result, `magister.search(words)` " +
-  "lists matching actions with their parameters. Print what you need; stdout comes back. " +
-  "Use it for work over many items (every blocked task, all drafts) or to filter a large " +
-  "result. An action that needs the person's approval does not happen inside the script: " +
-  "the call returns {'approval_state': 'queued', 'step': n} and the script goes on. When " +
-  "the script ends the person is asked once for every queued step, and the result's " +
-  "`approval` says what they decided and how each step went; a script that fails asks " +
-  "for nothing. A later call that also needs approval may use a queued step's result before " +
+  "Run Python or Node on this brand's machine to process many items or filter large results. " +
+  "Print what you need. `magister.search(words)` lists actions and parameters. " +
+  "Use `magister.call(action, **args)` or in Node `await magister.call(action, args)`. " +
+  "For up to four independent GA4, Search Console or Google Ads reads, use " +
+  "`magister.reports(jobs)` (await in Node). Pass a list of " +
+  "`{'tool': 'magister_integration_read', 'arguments': args}` for read-only POSTs. Check each result's `ok` in input order. " +
+  "Keep successes and flag unavailable reports. Page sequentially. " +
+  "An action needing approval waits. It returns {'approval_state': 'queued', 'step': n} " +
+  "and the script continues. On success the person decides once for all queued steps. " +
+  "See `approval` for their decision and each outcome. A failed script asks for nothing. " +
+  "A later call that also needs approval may use a queued step's result before " +
   "it exists: read it as you would the real one (`post['receipt']['url']`) and pass it in, " +
   "alone or inside text. Magister fills it in when that step runs. Do not print, compare or " +
   "branch on it. Printing can show a placeholder and a JavaScript condition can treat it as true. " +
   "A call that runs at once cannot take it. If the script pauses, wait for approval and continue " +
   "with the real values. For list_ads or get_ad_breakdown, set timeout_seconds to 360 or " +
-  "more and limit the number of reports. The script reaches package registries, brand " +
-  "sites, configured browser hosts and domains a member approved. No secrets. Ask for other hosts " +
-  "with request_network_access. The workspace is read-only. Use /tmp for files. Python starts " +
-  "with `import magister` and installs a package with `uv pip install --target /tmp/p <name>` " +
-  "(there is no pip; then `sys.path.insert(0, '/tmp/p')`); in Node `magister` is already " +
-  "defined (do not import it) and packages install with `npm install --prefix /tmp/n <name>`.";
+  "more and limit reports. Network access covers package registries, brand sites, configured " +
+  "browser hosts and approved domains. No secrets. Use request_network_access for other hosts. " +
+  "Read-only workspace. Write to /tmp. Python needs `import magister`. No pip. Use " +
+  "`uv pip install --target /tmp/p <name>` then `sys.path.insert(0, '/tmp/p')`. " +
+  "Node defines `magister` for you (do not import it). Use `npm install --prefix /tmp/n <name>`.";
 
 export function createRunCodeTool(params: {
   context: OpenClawPluginToolContext;

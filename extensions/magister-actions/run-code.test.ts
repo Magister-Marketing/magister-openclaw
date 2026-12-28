@@ -926,6 +926,19 @@ describe("a run", () => {
     expect(args.slice(9)).toEqual(["--", ...python]);
   });
 
+  it("shows the bounded parallel read helper and how to handle partial results", () => {
+    const tool = createRunCodeTool({
+      context: { workspaceDir: "/w" },
+      runner: recording().runner,
+      bridge: async () => true,
+    });
+    expect(tool.description).toContain("magister.reports(");
+    expect(tool.description).toContain("magister_integration_read");
+    expect(tool.description).toContain("four independent");
+    expect(tool.description).toContain("input order");
+    expect(tool.description).toContain("each result's `ok`");
+  });
+
   it("warns that a queued field can print or take a branch before approval", () => {
     const tool = createRunCodeTool({
       context: { workspaceDir: "/w" },
