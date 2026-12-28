@@ -384,6 +384,35 @@ export function answerFromToolPayload(payload: unknown): CallAnswer {
   return { ok: true, result: payload };
 }
 
+// A script can inspect a Google report refusal just like an empty report.
+// Count it in the call trace without changing what magister.call returns.
+const REPORT_ERRORS = new Set([
+  "validation_error",
+  "needs_connection",
+  "unsupported_operation",
+  "not_found",
+  "conflict",
+  "rate_limited",
+  "upstream_failed",
+]);
+
+function reportError(answer: CallAnswer): string | null {
+  const result = answer.ok ? asObject(answer.result) : null;
+  if (result?.ok !== false || result.operation_class !== "read") {
+    return null;
+  }
+  const status = result.status_code;
+  const code = result.report_error_code;
+  return typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 400 &&
+    status <= 599 &&
+    typeof code === "string" &&
+    REPORT_ERRORS.has(code)
+    ? code
+    : null;
+}
+
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -900,10 +929,11 @@ export function createBridgeHandler(now: () => number = Date.now) {
               "from the approval's outcome.",
           };
         }
+        const refused = reportError(answer);
         grant.calls.push({
           action: name,
-          ok: answer.ok,
-          error_code: answer.approval ? "approval_required" : (answer.error?.code ?? null),
+          ok: answer.ok && !refused,
+          error_code: answer.approval ? "approval_required" : (answer.error?.code ?? refused),
         });
         if (!answer.approval) {
           send(res, 200, answer);
