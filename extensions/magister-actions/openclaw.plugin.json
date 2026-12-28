@@ -173,6 +173,7 @@
       "magister_set_ad_campaign_budget",
       "magister_add_negative_keywords",
       "magister_pause_ad_campaign",
+      "magister_get_blog_post",
       "magister_create_blog_post",
       "magister_update_blog_post",
       "magister_open_pull_request",
