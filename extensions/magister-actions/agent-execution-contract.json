@@ -1672,7 +1672,7 @@
     {
       "capability_id": "posthog",
       "connection_slug": "posthog",
-      "delegation_safe_tools": [],
+      "delegation_safe_tools": ["magister_list_analytics_properties"],
       "hosted_agent_tools": [
         {
           "action": "integration_read",
@@ -1694,16 +1694,34 @@
           "idempotency_policy": "idempotency_key",
           "side_effect": "delete",
           "tool_name": "magister_integration_delete"
+        },
+        {
+          "action": "list_analytics_properties",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_list_analytics_properties"
+        },
+        {
+          "action": "get_posthog_event_counts",
+          "approval_policy": "none",
+          "idempotency_policy": "safe_retry",
+          "side_effect": "none",
+          "tool_name": "magister_get_posthog_event_counts"
         }
       ],
-      "mcp_tool_actions": ["proxy:posthog"],
+      "mcp_tool_actions": [
+        "proxy:posthog",
+        "list_analytics_properties",
+        "get_posthog_event_counts"
+      ],
       "minimum_native_action_registry_revision": "e64da803ef4f02d7faee0f4c6b463e0d31207042e42c11d8434c33edd1ef7e12",
       "proxy_services": ["posthog"],
       "remediation": null,
       "rollout_service": null,
       "skill_name": "magister-posthog",
       "status": "typed",
-      "transport_modes": ["json_v1"]
+      "transport_modes": ["json_v1", "native_json"]
     },
     {
       "capability_id": "google_analytics",
@@ -7366,6 +7384,6 @@
     }
   ],
   "native_action_registry_revision": "e64da803ef4f02d7faee0f4c6b463e0d31207042e42c11d8434c33edd1ef7e12",
-  "registry_revision": "259c7ad66bb27236821d2e52fe6bd7936f53520cb7802fb5740f3ad075141adb",
+  "registry_revision": "4ce8e4a1bcf540f42dae04db48c45e33bc863ead080caf4298a6b101b650c683",
   "schema_version": 1
 }
