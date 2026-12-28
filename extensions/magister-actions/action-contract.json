@@ -2714,6 +2714,10 @@
                 "enum": ["number", "trend", "breakdown", "compare", "list"],
                 "type": "string"
               },
+              "reason": {
+                "maxLength": 500,
+                "type": "string"
+              },
               "section": {
                 "default": "",
                 "maxLength": 120,
@@ -9204,6 +9208,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "d5f3bb50ee3daa2157b82a3f093671dc645c1d26f2f4e37e2d46b7d12b36347a",
+  "registry_revision": "ec53c51bc8d3f03d09b5168b78b3aecccd5ab98fa217bb0c7f92a33863d17e68",
   "schema_version": 1
 }
