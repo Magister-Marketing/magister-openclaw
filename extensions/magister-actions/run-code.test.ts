@@ -309,6 +309,19 @@ describe("the tools socket", () => {
     const rows = { ...empty, body: { rows: [{ clicks: 3 }] } };
     const cases = [
       ["run_ga4_report", refused, "validation_error"],
+      [
+        "query_google_ads",
+        {
+          ok: false,
+          operation_class: "read",
+          status: "needs_connection",
+          report_error_code: "needs_connection",
+          connect_url: "https://example.test/connect",
+        },
+        "needs_connection",
+      ],
+      ["get_sitemap_status", { status: "needs_connection" }, null],
+      ["query_google_ads", { ...refused, status_code: undefined }, null],
       ["query_search_console", empty, null],
       ["query_google_ads", rows, null],
       [

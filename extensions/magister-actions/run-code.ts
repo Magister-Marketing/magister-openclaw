@@ -403,6 +403,10 @@ function reportError(answer: CallAnswer): string | null {
   }
   const status = result.status_code;
   const code = result.report_error_code;
+  // A setup link means the report did not reach Google. It has no HTTP status.
+  if (status === undefined && result.status === "needs_connection" && code === "needs_connection") {
+    return code;
+  }
   return typeof status === "number" &&
     Number.isInteger(status) &&
     status >= 400 &&
