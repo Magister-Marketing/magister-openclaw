@@ -39,6 +39,7 @@ import {
   formatReasoningMessage,
   promoteThinkingTagsToBlocks,
 } from "./pi-embedded-utils.js";
+import { isLookupToolName } from "./tool-mutation.js";
 
 function shouldSuppressAssistantVisibleOutput(message: AgentMessage | undefined): boolean {
   return resolveAssistantMessagePhase(message) === "commentary";
@@ -777,12 +778,17 @@ export function handleMessageEnd(
     addedDuringMessage,
     chunkerHasBuffered,
   });
+  const { assistantTexts, assistantMessageTextStart, lastLookupTextIndexes } = ctx.state;
   if (hasToolCall(assistantMessage)) {
-    const { assistantTexts, assistantMessageTextStart, lastToolCallTextIndexes } = ctx.state;
-    // The work went on, so what was written beside the calls before was a note.
-    lastToolCallTextIndexes.forEach((index) => ctx.state.progressNoteIndexes.add(index));
-    ctx.state.lastToolCallTextIndexes = [...assistantTexts.keys()].slice(assistantMessageTextStart);
+    // The work went on, so what was written beside the lookups before was a note.
+    lastLookupTextIndexes.forEach((index) => ctx.state.progressNoteIndexes.add(index));
   }
+  // Beside anything but a lookup, a text may be what was saved or sent.
+  const toolCalls = assistantMessage.content.filter((block) => block.type === "toolCall");
+  ctx.state.lastLookupTextIndexes =
+    toolCalls.length > 0 && toolCalls.every((call) => isLookupToolName(call.name))
+      ? [...assistantTexts.keys()].slice(assistantMessageTextStart)
+      : [];
 
   const onBlockReply = ctx.params.onBlockReply;
   const shouldEmitReasoning = Boolean(

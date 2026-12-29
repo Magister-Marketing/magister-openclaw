@@ -51,4 +51,30 @@ describe("subscribeEmbeddedPiSession progress notes", () => {
 
     expect([...subscription.progressNoteIndexes]).toEqual([]);
   });
+
+  it.each(["write", "magister_create_social_draft", "a_tool_added_later"])(
+    "does not mark the text beside %s, which may be what it saved",
+    (tool) => {
+      const subscription = run([
+        message("Here is the tagline: Ship proof, not promises.", tool),
+        message("", "read"),
+        message(
+          "Saved it to your Library and checked the file. It also fits a Google Ads headline.",
+        ),
+      ]);
+
+      expect([...subscription.progressNoteIndexes]).toEqual([]);
+    },
+  );
+
+  it("does not mark a text once an answer has followed it", () => {
+    const subscription = run([
+      message("You spent $412 on Meta last week.", "read"),
+      message("That is up 12%."),
+      message("", "read"),
+      message("And this is the answer to your second question."),
+    ]);
+
+    expect([...subscription.progressNoteIndexes]).toEqual([]);
+  });
 });

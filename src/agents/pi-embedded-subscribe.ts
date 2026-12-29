@@ -127,7 +127,7 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
   const state: EmbeddedPiSubscribeState = {
     assistantTexts: [],
     progressNoteIndexes: new Set(),
-    lastToolCallTextIndexes: [],
+    lastLookupTextIndexes: [],
     assistantMessageTextStart: 0,
     toolMetas: [],
     toolMetaById: new Map(),
@@ -881,7 +881,7 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
       state.successfulCronAdds > 0;
     assistantTexts.length = 0;
     state.progressNoteIndexes.clear();
-    state.lastToolCallTextIndexes = [];
+    state.lastLookupTextIndexes = [];
     state.assistantMessageTextStart = 0;
     toolMetas.length = 0;
     toolMetaById.clear();

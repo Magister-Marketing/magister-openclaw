@@ -182,9 +182,10 @@ const NEEDED_IN_A_REPLY = /[\n?]|:\/\/|\]\(/;
  * A run's reply without the updates it wrote on the way ("I'm checking the
  * signups now"). A channel that posts once, at the end, joined them to the
  * answer: Slack opened a finished answer with a sentence about work still to
- * do (2026-12-28). Only a note goes: a line written before more tool calls
- * (`progressNoteIndexes`), shorter than what follows it, with no link and no
- * question. Anything else may be a draft, an approval link or the answer.
+ * do (2026-12-28). Only a note goes: a line written beside lookups that more
+ * tool calls followed (`progressNoteIndexes`), shorter than what follows it,
+ * with no link and no question. Anything else may be a draft, an approval link
+ * or the answer.
  */
 function withoutProgressNotes(texts: string[], notes?: ReadonlySet<number>): string[] {
   if (!notes?.size) {
