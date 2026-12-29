@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isLookupToolName,
   buildToolActionFingerprint,
   buildToolMutationState,
   isLikelyMutatingToolName,
@@ -94,5 +95,35 @@ describe("tool mutation helpers", () => {
     expect(isLikelyMutatingToolName("browser_actions")).toBe(true);
     expect(isLikelyMutatingToolName("message_slack")).toBe(true);
     expect(isLikelyMutatingToolName("browser")).toBe(false);
+  });
+});
+
+describe("isLookupToolName", () => {
+  it.each([
+    "read",
+    "exec",
+    "run_code",
+    "tool_describe",
+    "memory_search",
+    "web_search",
+    "magister_list_ads",
+    "magister_get_ad_analytics",
+    "magister_integration_read",
+    "magister_read_asset",
+  ])("takes %s for a lookup", (name) => {
+    expect(isLookupToolName(name)).toBe(true);
+  });
+
+  it.each([
+    "write",
+    "edit",
+    "message",
+    "magister_pause_ad_campaign",
+    "magister_create_social_draft",
+    "magister_integration_change",
+    "unknown_tool",
+    "",
+  ])("does not take %j for one", (name) => {
+    expect(isLookupToolName(name)).toBe(false);
   });
 });

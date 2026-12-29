@@ -170,8 +170,45 @@ function resolveToolErrorWarningPolicy(params: {
   };
 }
 
+function carriesMedia(text: string): boolean {
+  const parsed = parseReplyDirectives(text);
+  return (parsed.mediaUrls?.length ?? 0) > 0 || parsed.audioAsVoice === true;
+}
+
+/** A line break, a question, or a link (bare or Markdown). */
+const NEEDED_IN_A_REPLY = /[\n?]|:\/\/|\]\(/;
+
+/**
+ * A run's reply without the updates it wrote on the way ("I'm checking the
+ * signups now"). A channel that posts once, at the end, joined them to the
+ * answer: Slack opened a finished answer with a sentence about work still to
+ * do (2026-12-28). Only a note goes: a line written beside lookups that more
+ * lookups followed (`progressNoteIndexes`), shorter than what follows it,
+ * with no link and no question. Anything else may be a draft, an approval link
+ * or the answer.
+ */
+function withoutProgressNotes(texts: string[], notes?: ReadonlySet<number>): string[] {
+  if (!notes?.size) {
+    return texts;
+  }
+  const kept: string[] = [];
+  let answerLength = 0;
+  for (let i = texts.length - 1; i >= 0; i -= 1) {
+    const text = texts[i];
+    const length = text.trim().length;
+    if (!notes.has(i)) {
+      answerLength += length;
+    } else if (length < answerLength && !NEEDED_IN_A_REPLY.test(text) && !carriesMedia(text)) {
+      continue;
+    }
+    kept.unshift(text);
+  }
+  return kept;
+}
+
 export function buildEmbeddedRunPayloads(params: {
   assistantTexts: string[];
+  progressNoteIndexes?: ReadonlySet<number>;
   toolMetas: ToolMetaEntry[];
   lastAssistant: AssistantMessage | undefined;
   lastToolError?: ToolErrorSummary;
@@ -348,11 +385,12 @@ export function buildEmbeddedRunPayloads(params: {
     : null;
   const rawAnswerHasMedia =
     (rawAnswerDirectiveState?.mediaUrls?.length ?? 0) > 0 || rawAnswerDirectiveState?.audioAsVoice;
-  const assistantTextsHaveMedia = params.assistantTexts.some((text) => {
-    const parsed = parseReplyDirectives(text);
-    return (parsed.mediaUrls?.length ?? 0) > 0 || parsed.audioAsVoice;
-  });
-  const nonEmptyAssistantTexts = params.assistantTexts.filter((text) => text.trim().length > 0);
+  // A run that failed before its answer keeps everything it said.
+  const assistantTexts = lastAssistantErrored
+    ? params.assistantTexts
+    : withoutProgressNotes(params.assistantTexts, params.progressNoteIndexes);
+  const assistantTextsHaveMedia = assistantTexts.some(carriesMedia);
+  const nonEmptyAssistantTexts = assistantTexts.filter((text) => text.trim().length > 0);
   const normalizedAssistantTexts = normalizeTextForComparison(nonEmptyAssistantTexts.join("\n\n"));
   const normalizedRawAnswerText = normalizeTextForComparison(rawAnswerDirectiveState?.text ?? "");
   const shouldPreferRawAnswerText =

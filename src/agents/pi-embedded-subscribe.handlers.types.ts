@@ -29,6 +29,16 @@ export type ToolCallSummary = {
 
 export type EmbeddedPiSubscribeState = {
   assistantTexts: string[];
+  /**
+   * Which `assistantTexts` were written beside lookups (`isLookupToolName`) that
+   * more lookups followed. The text beside the last tool call, or beside or just
+   * before one that may have saved or sent it, is not one: it may be the answer.
+   */
+  progressNoteIndexes: Set<number>;
+  /** The `assistantTexts` of the newest message, when it only looked things up. */
+  lastLookupTextIndexes: number[];
+  /** Where the current message's texts start in `assistantTexts`. */
+  assistantMessageTextStart: number;
   toolMetas: Array<{ toolName?: string; meta?: string }>;
   toolMetaById: Map<string, ToolCallSummary>;
   toolSummaryById: Set<string>;
