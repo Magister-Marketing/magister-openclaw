@@ -29,6 +29,10 @@ export type ToolCallSummary = {
 
 export type EmbeddedPiSubscribeState = {
   assistantTexts: string[];
+  /** Which `assistantTexts` came from a message that also called tools. */
+  progressNoteIndexes: Set<number>;
+  /** Where the current message's texts start in `assistantTexts`. */
+  assistantMessageTextStart: number;
   toolMetas: Array<{ toolName?: string; meta?: string }>;
   toolMetaById: Map<string, ToolCallSummary>;
   toolSummaryById: Set<string>;

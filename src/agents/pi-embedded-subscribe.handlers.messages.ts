@@ -16,6 +16,7 @@ import {
   type AssistantPhase,
 } from "../shared/chat-message-content.js";
 import { normalizeOptionalString } from "../shared/string-coerce.js";
+import { hasToolCall } from "./draft-verification-stream.js";
 import {
   isMessagingToolDuplicateNormalized,
   normalizeTextForComparison,
@@ -393,6 +394,7 @@ export function handleMessageStart(
   // may deliver late text_end updates after message_end, which would otherwise
   // re-trigger block replies.
   ctx.resetAssistantMessageState(ctx.state.assistantTexts.length);
+  ctx.state.assistantMessageTextStart = ctx.state.assistantTexts.length;
   // Use assistant message_start as the earliest "writing" signal for typing.
   void ctx.params.onAssistantMessageStart?.();
 }
@@ -775,6 +777,12 @@ export function handleMessageEnd(
     addedDuringMessage,
     chunkerHasBuffered,
   });
+  if (hasToolCall(assistantMessage)) {
+    const { assistantTexts, assistantMessageTextStart, progressNoteIndexes } = ctx.state;
+    for (let i = assistantMessageTextStart; i < assistantTexts.length; i += 1) {
+      progressNoteIndexes.add(i);
+    }
+  }
 
   const onBlockReply = ctx.params.onBlockReply;
   const shouldEmitReasoning = Boolean(

@@ -248,7 +248,7 @@ function toolFreePayloadGuard(
   };
 }
 
-function hasToolCall(message: AssistantMessage): boolean {
+export function hasToolCall(message: AssistantMessage): boolean {
   return (
     message.stopReason === "toolUse" || message.content.some((block) => block.type === "toolCall")
   );

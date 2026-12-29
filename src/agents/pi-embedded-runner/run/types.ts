@@ -110,6 +110,8 @@ export type EmbeddedRunAttemptResult = {
   finalPromptText?: string;
   messagesSnapshot: AgentMessage[];
   assistantTexts: string[];
+  /** Which `assistantTexts` were written beside tool calls (`withoutProgressNotes`). */
+  progressNoteIndexes?: ReadonlySet<number>;
   toolMetas: Array<{ toolName: string; meta?: string }>;
   lastAssistant: AssistantMessage | undefined;
   currentAttemptAssistant?: AssistantMessage | undefined;
