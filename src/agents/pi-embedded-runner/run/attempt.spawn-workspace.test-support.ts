@@ -91,6 +91,7 @@ type AttemptSpawnWorkspaceHoisted = {
 export function createSubscriptionMock(): SubscriptionMock {
   return {
     assistantTexts: [] as string[],
+    progressNoteIndexes: new Set<number>(),
     toolMetas: [] as Array<{ toolName: string; meta?: string }>,
     unsubscribe: () => {},
     setTerminalLifecycleMeta: () => {},

@@ -313,3 +313,60 @@ describe("buildEmbeddedRunPayloads tool-error warnings", () => {
     expectSinglePayloadText(payloads, "THINKING-OFF-OK");
   });
 });
+
+describe("buildEmbeddedRunPayloads progress notes", () => {
+  const note = "Google Search is paused. I'm checking the signups now.";
+  const answer = "Meta reported 128 registrations on $1,136.59, and one of those signups has paid.";
+  const texts = (assistantTexts: string[], notes: number[], extra = {}) =>
+    buildPayloads({ assistantTexts, progressNoteIndexes: new Set(notes), ...extra }).map(
+      (payload) => payload.text,
+    );
+
+  it("sends only the answer when a longer one follows the note", () => {
+    expect(texts([note, answer], [0])).toEqual([answer]);
+  });
+
+  it("keeps an answer written beside a tool call when only a short closing line follows", () => {
+    expect(texts([answer, "Saved to your Library."], [0])).toEqual([
+      answer,
+      "Saved to your Library.",
+    ]);
+  });
+
+  it.each([
+    ["more than one line", "Shipping beats polish.\nPost the draft."],
+    ["a link", "Approve it here: https://example.com/a/1"],
+    ["a Markdown link", "Approve it [here](/approvals/1)"],
+    ["a question", "Should I pause the retargeting campaign too?"],
+  ])("keeps a text with %s, however long the answer", (_what, text) => {
+    expect(texts([text, answer], [0])).toEqual([text, answer]);
+  });
+
+  it("keeps a note nothing follows, and an earlier answer that called no tool", () => {
+    expect(texts([note], [0])).toEqual([note]);
+    expect(texts([answer, note], [1])).toEqual([answer, note]);
+    expect(texts(["Yes.", note, answer], [1])).toEqual(["Yes.", answer]);
+  });
+
+  it("keeps a note that carries a file", () => {
+    const withFile = "Here it is.\nMEDIA:https://example.com/a.png";
+    const payloads = buildPayloads({
+      assistantTexts: [withFile, answer],
+      progressNoteIndexes: new Set([0]),
+    });
+    expect(payloads.map((payload) => payload.mediaUrl)).toEqual([
+      "https://example.com/a.png",
+      undefined,
+    ]);
+  });
+
+  it("keeps the note when the run failed before a finished answer", () => {
+    const lastAssistant = {
+      role: "assistant",
+      stopReason: "error",
+      errorMessage: "terminated",
+      content: [{ type: "text", text: answer }],
+    } as AssistantMessage;
+    expect(texts([note, answer], [0], { lastAssistant })).toContain(note);
+  });
+});

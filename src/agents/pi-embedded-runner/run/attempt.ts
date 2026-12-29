@@ -2496,6 +2496,7 @@ export async function runEmbeddedAttempt(
 
       const {
         assistantTexts,
+        progressNoteIndexes,
         toolMetas,
         unsubscribe,
         waitForCompactionRetry,
@@ -3767,6 +3768,7 @@ export async function runEmbeddedAttempt(
         finalPromptText,
         messagesSnapshot,
         assistantTexts,
+        progressNoteIndexes,
         toolMetas: toolMetasNormalized,
         lastAssistant,
         currentAttemptAssistant,

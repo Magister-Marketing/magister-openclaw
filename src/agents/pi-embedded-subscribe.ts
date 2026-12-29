@@ -126,6 +126,9 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
   const initialPendingToolMediaUrls = collectPendingMediaFromInternalEvents(params.internalEvents);
   const state: EmbeddedPiSubscribeState = {
     assistantTexts: [],
+    progressNoteIndexes: new Set(),
+    lastLookupTextIndexes: [],
+    assistantMessageTextStart: 0,
     toolMetas: [],
     toolMetaById: new Map(),
     toolSummaryById: new Set(),
@@ -877,6 +880,9 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
       }) ||
       state.successfulCronAdds > 0;
     assistantTexts.length = 0;
+    state.progressNoteIndexes.clear();
+    state.lastLookupTextIndexes = [];
+    state.assistantMessageTextStart = 0;
     toolMetas.length = 0;
     toolMetaById.clear();
     toolSummaryById.clear();
@@ -982,6 +988,7 @@ export function subscribeEmbeddedPiSession(params: SubscribeEmbeddedPiSessionPar
 
   return {
     assistantTexts,
+    progressNoteIndexes: state.progressNoteIndexes,
     toolMetas,
     unsubscribe,
     setTerminalLifecycleMeta: (meta: {

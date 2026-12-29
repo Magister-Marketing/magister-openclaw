@@ -106,6 +106,9 @@ function createMessageEndContext(
     },
     state: {
       assistantTexts: [],
+      progressNoteIndexes: new Set<number>(),
+      lastLookupTextIndexes: [],
+      assistantMessageTextStart: 0,
       assistantTextBaseline: 0,
       emittedAssistantUpdate: false,
       deterministicApprovalPromptPending: false,
