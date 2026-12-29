@@ -109,6 +109,18 @@ export function isLikelyMutatingToolName(toolName: string): boolean {
   );
 }
 
+/**
+ * A tool that finds something out and saves nothing, by name. Any name not
+ * known here is not one: a caller that would drop text must keep it then.
+ * `exec` and `run_code` can save, but mostly look.
+ */
+const LOOKUP_TOOL_NAME =
+  /^(?:exec|run_code|read|tool_describe|(?:memory|web)_(?:search|fetch|get)|(?:magister_)?(?:list|get|read|search|query)_.+|magister_integration_read)$/;
+
+export function isLookupToolName(toolName: string): boolean {
+  return LOOKUP_TOOL_NAME.test(normalizeLowercaseStringOrEmpty(toolName));
+}
+
 export function isMutatingToolCall(toolName: string, args: unknown): boolean {
   const normalized = normalizeLowercaseStringOrEmpty(toolName);
   const record = asRecord(args);

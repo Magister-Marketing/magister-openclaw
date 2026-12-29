@@ -1232,6 +1232,12 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
         streamFallbackDelivered = await deliverPendingStreamFallback(finalStream, err);
       } else {
         runtime.error?.(danger(`slack-stream: failed to stop stream: ${formatErrorMessage(err)}`));
+        // As when an append fails, send any text Slack never acknowledged: for a
+        // reply shorter than the SDK's buffer, all of it. No-op when none is pending.
+        streamFallbackDelivered = await deliverPendingStreamFallback(
+          finalStream,
+          new SlackStreamNotDeliveredError(finalStream.pendingText, "unknown"),
+        );
       }
     }
   }
