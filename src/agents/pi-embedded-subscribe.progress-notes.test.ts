@@ -67,6 +67,20 @@ describe("subscribeEmbeddedPiSession progress notes", () => {
     },
   );
 
+  it.each([
+    ["tool_describe", "magister_create_social_draft"],
+    ["read", "edit"],
+  ])("does not mark the text beside %s when the next step is %s", (lookup, save) => {
+    const subscription = run([
+      message("Here is the tagline: Ship proof, not promises.", lookup),
+      message("", save),
+      message("", "read"),
+      message("Saved it to your Library and checked the file. It also fits a Google Ads headline."),
+    ]);
+
+    expect([...subscription.progressNoteIndexes]).toEqual([]);
+  });
+
   it("does not mark a text once an answer has followed it", () => {
     const subscription = run([
       message("You spent $412 on Meta last week.", "read"),

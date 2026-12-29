@@ -16,7 +16,6 @@ import {
   type AssistantPhase,
 } from "../shared/chat-message-content.js";
 import { normalizeOptionalString } from "../shared/string-coerce.js";
-import { hasToolCall } from "./draft-verification-stream.js";
 import {
   isMessagingToolDuplicateNormalized,
   normalizeTextForComparison,
@@ -779,16 +778,15 @@ export function handleMessageEnd(
     chunkerHasBuffered,
   });
   const { assistantTexts, assistantMessageTextStart, lastLookupTextIndexes } = ctx.state;
-  if (hasToolCall(assistantMessage)) {
-    // The work went on, so what was written beside the lookups before was a note.
-    lastLookupTextIndexes.forEach((index) => ctx.state.progressNoteIndexes.add(index));
-  }
-  // Beside anything but a lookup, a text may be what was saved or sent.
   const toolCalls = assistantMessage.content.filter((block) => block.type === "toolCall");
-  ctx.state.lastLookupTextIndexes =
-    toolCalls.length > 0 && toolCalls.every((call) => isLookupToolName(call.name))
-      ? [...assistantTexts.keys()].slice(assistantMessageTextStart)
-      : [];
+  if (toolCalls.length > 0 && toolCalls.every((call) => isLookupToolName(call.name))) {
+    // Still looking: what was written beside the lookups before was a note.
+    lastLookupTextIndexes.forEach((index) => ctx.state.progressNoteIndexes.add(index));
+    ctx.state.lastLookupTextIndexes = [...assistantTexts.keys()].slice(assistantMessageTextStart);
+  } else {
+    // This may have saved or sent what was written beside it, or just before.
+    ctx.state.lastLookupTextIndexes = [];
+  }
 
   const onBlockReply = ctx.params.onBlockReply;
   const shouldEmitReasoning = Boolean(
