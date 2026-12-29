@@ -778,10 +778,10 @@ export function handleMessageEnd(
     chunkerHasBuffered,
   });
   if (hasToolCall(assistantMessage)) {
-    const { assistantTexts, assistantMessageTextStart, progressNoteIndexes } = ctx.state;
-    for (let i = assistantMessageTextStart; i < assistantTexts.length; i += 1) {
-      progressNoteIndexes.add(i);
-    }
+    const { assistantTexts, assistantMessageTextStart, lastToolCallTextIndexes } = ctx.state;
+    // The work went on, so what was written beside the calls before was a note.
+    lastToolCallTextIndexes.forEach((index) => ctx.state.progressNoteIndexes.add(index));
+    ctx.state.lastToolCallTextIndexes = [...assistantTexts.keys()].slice(assistantMessageTextStart);
   }
 
   const onBlockReply = ctx.params.onBlockReply;

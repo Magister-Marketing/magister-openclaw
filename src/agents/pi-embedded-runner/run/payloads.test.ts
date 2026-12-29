@@ -333,6 +333,15 @@ describe("buildEmbeddedRunPayloads progress notes", () => {
     ]);
   });
 
+  it.each([
+    ["more than one line", "Shipping beats polish.\nPost the draft."],
+    ["a link", "Approve it here: https://example.com/a/1"],
+    ["a Markdown link", "Approve it [here](/approvals/1)"],
+    ["a question", "Should I pause the retargeting campaign too?"],
+  ])("keeps a text with %s, however long the answer", (_what, text) => {
+    expect(texts([text, answer], [0])).toEqual([text, answer]);
+  });
+
   it("keeps a note nothing follows, and an earlier answer that called no tool", () => {
     expect(texts([note], [0])).toEqual([note]);
     expect(texts([answer, note], [1])).toEqual([answer, note]);

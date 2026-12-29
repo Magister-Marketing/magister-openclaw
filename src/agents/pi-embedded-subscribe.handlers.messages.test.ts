@@ -107,6 +107,7 @@ function createMessageEndContext(
     state: {
       assistantTexts: [],
       progressNoteIndexes: new Set<number>(),
+      lastToolCallTextIndexes: [],
       assistantMessageTextStart: 0,
       assistantTextBaseline: 0,
       emittedAssistantUpdate: false,

@@ -16,17 +16,23 @@ function message(text: string, tool?: string): AssistantMessage {
 }
 
 describe("subscribeEmbeddedPiSession progress notes", () => {
-  it("marks the text of a message that also called tools, and no other", () => {
+  function run(messages: AssistantMessage[]) {
     const { emit, subscription } = createSubscribedSessionHarness({ runId: "run" });
-    for (const msg of [
-      message("Answer to the first question."),
-      message("", "exec"),
-      message(NOTE, "run_code"),
-      message("128 registrations, and one paid."),
-    ]) {
+    for (const msg of messages) {
       emit({ type: "message_start", message: msg });
       emit({ type: "message_end", message: msg });
     }
+    return subscription;
+  }
+
+  it("marks a text beside a tool call that more tool calls followed, and no other", () => {
+    const subscription = run([
+      message("Answer to the first question."),
+      message("", "exec"),
+      message(NOTE, "run_code"),
+      message("", "exec"),
+      message("128 registrations, and one paid."),
+    ]);
 
     expect(subscription.assistantTexts).toEqual([
       "Answer to the first question.",
@@ -34,5 +40,15 @@ describe("subscribeEmbeddedPiSession progress notes", () => {
       "128 registrations, and one paid.",
     ]);
     expect([...subscription.progressNoteIndexes]).toEqual([1]);
+  });
+
+  it("does not mark the text beside the last tool call: it may be the answer", () => {
+    const subscription = run([
+      message("", "read"),
+      message("Here is the post, ready to publish.", "write"),
+      message("Saved to your Library. I kept it short; want a second version, or Tuesday at 9?"),
+    ]);
+
+    expect([...subscription.progressNoteIndexes]).toEqual([]);
   });
 });

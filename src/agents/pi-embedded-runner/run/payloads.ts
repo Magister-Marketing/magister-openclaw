@@ -175,12 +175,16 @@ function carriesMedia(text: string): boolean {
   return (parsed.mediaUrls?.length ?? 0) > 0 || parsed.audioAsVoice === true;
 }
 
+/** A line break, a question, or a link (bare or Markdown). */
+const NEEDED_IN_A_REPLY = /[\n?]|:\/\/|\]\(/;
+
 /**
  * A run's reply without the updates it wrote on the way ("I'm checking the
  * signups now"). A channel that posts once, at the end, joined them to the
  * answer: Slack opened a finished answer with a sentence about work still to
- * do (2026-12-28). A model also writes its answer beside a last tool call and
- * closes with "Saved", so a note goes only when what follows it is longer.
+ * do (2026-12-28). Only a note goes: a line written before more tool calls
+ * (`progressNoteIndexes`), shorter than what follows it, with no link and no
+ * question. Anything else may be a draft, an approval link or the answer.
  */
 function withoutProgressNotes(texts: string[], notes?: ReadonlySet<number>): string[] {
   if (!notes?.size) {
@@ -193,7 +197,7 @@ function withoutProgressNotes(texts: string[], notes?: ReadonlySet<number>): str
     const length = text.trim().length;
     if (!notes.has(i)) {
       answerLength += length;
-    } else if (length < answerLength && !carriesMedia(text)) {
+    } else if (length < answerLength && !NEEDED_IN_A_REPLY.test(text) && !carriesMedia(text)) {
       continue;
     }
     kept.unshift(text);

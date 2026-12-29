@@ -29,8 +29,13 @@ export type ToolCallSummary = {
 
 export type EmbeddedPiSubscribeState = {
   assistantTexts: string[];
-  /** Which `assistantTexts` came from a message that also called tools. */
+  /**
+   * Which `assistantTexts` were written beside a tool call that later tool calls
+   * followed. The text beside the last tool call is not one: it may be the answer.
+   */
   progressNoteIndexes: Set<number>;
+  /** The `assistantTexts` written beside the newest tool calls. */
+  lastToolCallTextIndexes: number[];
   /** Where the current message's texts start in `assistantTexts`. */
   assistantMessageTextStart: number;
   toolMetas: Array<{ toolName?: string; meta?: string }>;
