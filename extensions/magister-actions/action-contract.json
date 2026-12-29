@@ -942,7 +942,7 @@
       "action": "add_plan_item_note",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Save a standalone task note (up to 2,000 characters) without changing status. Use this for a decision or progress update, even on a ready task.",
+      "description": "Save a standalone task note (up to 2,000 characters after trimming) without changing status. Use this for a decision or progress update, even on a ready task.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "idempotency_key",
       "input_schema": {
@@ -956,7 +956,6 @@
             "type": "string"
           },
           "note": {
-            "maxLength": 2000,
             "minLength": 1,
             "type": "string"
           },
@@ -9246,6 +9245,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "bb034d5be3cc37ff2896f07cc64b524aee8964e80b7b9271135e484b91eac497",
+  "registry_revision": "af36f67815fe384449df0f7115df616cbbe508138e597fa950d9839f6638142b",
   "schema_version": 1
 }
