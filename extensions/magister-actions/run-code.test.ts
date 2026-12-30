@@ -296,6 +296,58 @@ describe("the tools socket", () => {
     ]);
   });
 
+  it("records a rejected report while letting the script read it and keep the other rows", async () => {
+    const call = await bridge();
+    const refused = {
+      operation_class: "read",
+      status_code: 400,
+      ok: false,
+      report_error_code: "validation_error",
+      body: { error: { message: "private report detail" } },
+    };
+    const empty = { operation_class: "read", status_code: 200, ok: true, body: { rows: [] } };
+    const rows = { ...empty, body: { rows: [{ clicks: 3 }] } };
+    const cases = [
+      ["run_ga4_report", refused, "validation_error"],
+      [
+        "query_google_ads",
+        {
+          ok: false,
+          operation_class: "read",
+          status: "needs_connection",
+          report_error_code: "needs_connection",
+          connect_url: "https://example.test/connect",
+        },
+        "needs_connection",
+      ],
+      ["get_sitemap_status", { status: "needs_connection" }, null],
+      ["query_google_ads", { ...refused, status_code: undefined }, null],
+      ["query_search_console", empty, null],
+      ["query_google_ads", rows, null],
+      [
+        "query_google_ads",
+        { ...refused, status_code: 429, report_error_code: "rate_limited" },
+        "rate_limited",
+      ],
+      ["run_ga4_report", { ...refused, report_error_code: "private report detail" }, null],
+      ["run_ga4_report", { ...empty, report_error_code: "not_found" }, null],
+      ["save_draft", { ...refused, operation_class: "write" }, null],
+    ] as const;
+    const grant = grantForTest(
+      bareRunner(async (_name, args) => ({
+        status: 200,
+        answer: answerFromToolPayload(args.value),
+      })),
+    );
+    for (const [name, value] of cases) {
+      const response = await call(`/v1/call/${name}`, { grant, body: { arguments: { value } } });
+      expect(await response.json()).toEqual({ ok: true, result: value });
+    }
+    expect(grantRecordForTest(grant)?.calls).toEqual(
+      cases.map(([action, , code]) => ({ action, ok: code === null, error_code: code })),
+    );
+  });
+
   it("queues a step the Gateway deferred and tells the script only its number", async () => {
     const call = await bridge();
     const { calls, runner } = recording({ send_email: QUEUED });
@@ -885,6 +937,21 @@ describe("a run", () => {
       "--run-grant-from-env",
     ]);
     expect(args.slice(9)).toEqual(["--", ...python]);
+  });
+
+  it("shows the bounded parallel read helper and how to handle partial results", () => {
+    const tool = createRunCodeTool({
+      context: { workspaceDir: "/w" },
+      runner: recording().runner,
+      bridge: async () => true,
+    });
+    expect(tool.description).toContain("Python `rows = magister.reports(jobs)`");
+    expect(tool.description).toContain("Node `const rows = await magister.reports(jobs)`");
+    expect(tool.description).toContain("magister_integration_read");
+    expect(tool.description).toContain("four independent");
+    expect(tool.description).toContain("input order");
+    expect(tool.description).toContain("each result's `ok`");
+    expect(tool.description).toContain("Never repeat successful jobs.");
   });
 
   it("warns that a queued field can print or take a branch before approval", () => {

@@ -38,6 +38,7 @@ import {
   formatReasoningMessage,
   promoteThinkingTagsToBlocks,
 } from "./pi-embedded-utils.js";
+import { isLookupToolName } from "./tool-mutation.js";
 
 function shouldSuppressAssistantVisibleOutput(message: AgentMessage | undefined): boolean {
   return resolveAssistantMessagePhase(message) === "commentary";
@@ -393,6 +394,7 @@ export function handleMessageStart(
   // may deliver late text_end updates after message_end, which would otherwise
   // re-trigger block replies.
   ctx.resetAssistantMessageState(ctx.state.assistantTexts.length);
+  ctx.state.assistantMessageTextStart = ctx.state.assistantTexts.length;
   // Use assistant message_start as the earliest "writing" signal for typing.
   void ctx.params.onAssistantMessageStart?.();
 }
@@ -775,6 +777,16 @@ export function handleMessageEnd(
     addedDuringMessage,
     chunkerHasBuffered,
   });
+  const { assistantTexts, assistantMessageTextStart, lastLookupTextIndexes } = ctx.state;
+  const toolCalls = assistantMessage.content.filter((block) => block.type === "toolCall");
+  if (toolCalls.length > 0 && toolCalls.every((call) => isLookupToolName(call.name))) {
+    // Still looking: what was written beside the lookups before was a note.
+    lastLookupTextIndexes.forEach((index) => ctx.state.progressNoteIndexes.add(index));
+    ctx.state.lastLookupTextIndexes = [...assistantTexts.keys()].slice(assistantMessageTextStart);
+  } else {
+    // This may have saved or sent what was written beside it, or just before.
+    ctx.state.lastLookupTextIndexes = [];
+  }
 
   const onBlockReply = ctx.params.onBlockReply;
   const shouldEmitReasoning = Boolean(
