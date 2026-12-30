@@ -6,7 +6,9 @@ import {
 } from "@mariozechner/pi-ai";
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { CUT_OFF_TOOL_CALL_REASON, refuseCutOffToolCalls } from "./cut-off-tool-call.js";
+
+// patches/@mariozechner__pi-agent-core@0.73.0.patch: a tool call cut off by the
+// output limit is refused with the reason, before its arguments are checked.
 
 const usage = {
   input: 1,
@@ -42,8 +44,10 @@ const call = (id: string, json: string) => ({
 });
 const WHOLE = '{"path":"a.html","content":"<html></html>"}';
 const HALF = '{"path":"b.html","content":"<html><body><h1>Pri';
+/** Claude sends no part of a value it did not finish. */
+const WITHOUT_THE_FILE = '{"path":"b.html"';
 
-async function run(first: AssistantMessage, guard: boolean) {
+async function run(first: AssistantMessage) {
   const written: Array<{ path: string; content: string }> = [];
   const parameters = Type.Object({ path: Type.String(), content: Type.String() });
   const write: AgentTool<typeof parameters> = {
@@ -71,40 +75,29 @@ async function run(first: AssistantMessage, guard: boolean) {
   agent.state.tools = [write];
   const sessionHook = vi.fn(async () => undefined);
   agent.beforeToolCall = sessionHook;
-  if (guard) {
-    refuseCutOffToolCalls(agent);
-  }
   await agent.prompt("Save the page");
   const results = agent.state.messages.filter((message) => message.role === "toolResult");
   return { written, results, sessionHook, last: agent.state.messages.at(-1) };
 }
 
-describe("refuseCutOffToolCalls", () => {
-  it("shows why it is needed: without it, half a file is saved as if it were whole", async () => {
-    const { written } = await run(reply([call("1", HALF)], "length"), false);
-    expect(written).toEqual([{ path: "b.html", content: "<html><body><h1>Pri" }]);
-  });
-
-  it("refuses the cut-off call, says so, and lets the model go on", async () => {
-    const { written, results, sessionHook, last } = await run(
-      reply([call("1", HALF)], "length"),
-      true,
-    );
+describe("a tool call cut off by the output limit", () => {
+  it.each([
+    ["half of the file arrived", HALF],
+    ["none of the file arrived", WITHOUT_THE_FILE],
+  ])("does not run and says why when %s", async (_name, json) => {
+    const { written, results, sessionHook, last } = await run(reply([call("1", json)], "length"));
     expect(written).toEqual([]);
     expect(sessionHook).not.toHaveBeenCalled();
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({
       isError: true,
-      content: [{ type: "text", text: CUT_OFF_TOOL_CALL_REASON }],
+      content: [{ type: "text", text: expect.stringContaining("Send it in smaller parts") }],
     });
     expect(last).toMatchObject({ role: "assistant", stopReason: "stop" });
   });
 
-  it("still runs the calls that arrived whole before it", async () => {
-    const { written, results } = await run(
-      reply([call("1", WHOLE), call("2", HALF)], "length"),
-      true,
-    );
+  it("leaves the calls that arrived whole before it", async () => {
+    const { written, results } = await run(reply([call("1", WHOLE), call("2", HALF)], "length"));
     expect(written.map((file) => file.path)).toEqual(["a.html"]);
     expect(results.map((result) => (result as { isError: boolean }).isError)).toEqual([
       false,
@@ -112,8 +105,8 @@ describe("refuseCutOffToolCalls", () => {
     ]);
   });
 
-  it("leaves every other reply to the session's own hooks", async () => {
-    const { written, sessionHook } = await run(reply([call("1", WHOLE)], "toolUse"), true);
+  it("changes nothing for a reply that ended normally", async () => {
+    const { written, sessionHook } = await run(reply([call("1", WHOLE)], "toolUse"));
     expect(written).toHaveLength(1);
     expect(sessionHook).toHaveBeenCalledOnce();
   });

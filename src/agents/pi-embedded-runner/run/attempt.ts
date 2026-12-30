@@ -337,7 +337,6 @@ import {
   selectCompactionTimeoutSnapshot,
   shouldFlagCompactionTimeout,
 } from "./compaction-timeout.js";
-import { refuseCutOffToolCalls } from "./cut-off-tool-call.js";
 import {
   installHistoryImagePruneContextTransform,
   pruneProcessedHistoryImages,
@@ -1744,7 +1743,6 @@ export async function runEmbeddedAttempt(
       // options.sessionId (prompt_cache_key) silently drop off every request.
       session.agent.sessionId = params.sessionId;
       const activeSession = session;
-      refuseCutOffToolCalls(activeSession.agent);
       prepStages.mark("agent-session");
       if (isRawModelRun) {
         // Raw model probes should measure exactly the requested prompt against

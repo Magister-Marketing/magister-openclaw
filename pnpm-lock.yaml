@@ -54,6 +54,9 @@ patchedDependencies:
   '@agentclientprotocol/claude-agent-acp@0.32.0':
     hash: 1fe782f9679d7a725cbe59e51d61419fbb25d4c463d186c43c95644770cb2b98
     path: patches/@agentclientprotocol__claude-agent-acp@0.32.0.patch
+  '@mariozechner/pi-agent-core@0.73.0':
+    hash: 51a5784b0f02efe2ca7529c9ada70b803c505fc084bdba913b29d19f1029be37
+    path: patches/@mariozechner__pi-agent-core@0.73.0.patch
   '@mariozechner/pi-coding-agent@0.73.0':
     hash: 2b9ac4b23ffbf8707647eaeccfca4eb9d938a76ca258a9adba3bb567f7dcd3b0
     path: patches/@mariozechner__pi-coding-agent@0.73.0.patch
@@ -103,7 +106,7 @@ importers:
         version: 1.2.0-beta.12
       '@mariozechner/pi-agent-core':
         specifier: 0.73.0
-        version: 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
+        version: 0.73.0(patch_hash=51a5784b0f02efe2ca7529c9ada70b803c505fc084bdba913b29d19f1029be37)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
       '@mariozechner/pi-ai':
         specifier: 0.73.0
         version: 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
@@ -379,7 +382,7 @@ importers:
         version: 0.16.0(zod@4.4.3)
       '@mariozechner/pi-agent-core':
         specifier: 0.73.0
-        version: 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
+        version: 0.73.0(patch_hash=51a5784b0f02efe2ca7529c9ada70b803c505fc084bdba913b29d19f1029be37)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
       '@mariozechner/pi-ai':
         specifier: 0.73.0
         version: 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
@@ -10012,7 +10015,7 @@ snapshots:
       std-env: 3.10.0
       yoctocolors: 2.1.2
 
-  '@mariozechner/pi-agent-core@0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)':
+  '@mariozechner/pi-agent-core@0.73.0(patch_hash=51a5784b0f02efe2ca7529c9ada70b803c505fc084bdba913b29d19f1029be37)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)':
     dependencies:
       '@mariozechner/pi-ai': 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
       typebox: 1.1.37
@@ -10052,7 +10055,7 @@ snapshots:
   '@mariozechner/pi-coding-agent@0.73.0(patch_hash=2b9ac4b23ffbf8707647eaeccfca4eb9d938a76ca258a9adba3bb567f7dcd3b0)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)':
     dependencies:
       '@mariozechner/jiti': 2.6.5
-      '@mariozechner/pi-agent-core': 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
+      '@mariozechner/pi-agent-core': 0.73.0(patch_hash=51a5784b0f02efe2ca7529c9ada70b803c505fc084bdba913b29d19f1029be37)(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
       '@mariozechner/pi-ai': 0.73.0(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(@opentelemetry/api@1.9.1)(ws@8.21.0)(zod@4.4.3)
       '@mariozechner/pi-tui': 0.73.0
       '@silvia-odwyer/photon-node': 0.3.4
