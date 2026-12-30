@@ -4152,7 +4152,7 @@
       "action": "get_ai_visibility_citations",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Read which sources ChatGPT, Claude, Gemini and Google AI Overview cite in their answers to the brand's tracked prompts (the Analytics Citations tab). Use it, not a browser, for what AI engines answer and cite.",
+      "description": "Read saved citations from ChatGPT, Claude, Gemini, Perplexity and Google AI Overview. Never use a browser to check AI answers. With view=urls and url_contains (link or slug), matching_coverage counts distinct answers, mentions and answers citing the brand site. For share_over_time use exact hosts in watch_domains.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
@@ -4176,10 +4176,24 @@
             "default": false,
             "type": "boolean"
           },
+          "url_contains": {
+            "maxLength": 200,
+            "minLength": 3,
+            "type": "string"
+          },
           "view": {
             "default": "domains",
             "enum": ["domains", "urls", "share_over_time"],
             "type": "string"
+          },
+          "watch_domains": {
+            "items": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 12,
+            "type": "array"
           }
         },
         "type": "object"
@@ -9342,6 +9356,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "9f26e837b12b2fa11d15f51c2db0e5285d062205b64afd2ded602063c5cfece3",
+  "registry_revision": "0d9516dc4bd2a64ef10a96a82f62530851e5cfdff14b396970d393b455ccd248",
   "schema_version": 1
 }
