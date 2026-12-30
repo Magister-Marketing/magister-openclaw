@@ -1878,7 +1878,7 @@
       "action": "get_press_release",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Read a press release by release_id for its full draft, revision, editorial issues, status and results. Or supply a public EIN Presswire article_url to count distinct saved AI answers citing the release over the last 1\u2013365 days. Possible copies, mentions and sales are separate. No new checks or spending.",
+      "description": "Read a draft or order by release_id, or use article_url to count distinct saved AI answers citing a public EIN Presswire release. An ID returns the draft, revision, editorial issues, status and results. An article URL needs no order. Check 1\u2013365 days, separating exact originals, possible copies and unverified sources. Citations cannot establish sales. No new checks or spending.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
@@ -9560,6 +9560,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "bff16a0600a84ef1adf5a7a26ea1d6c83fb8da88f379f8bde63ec4a610ac1944",
+  "registry_revision": "16fc5e798dadb5077956bfa77f7f1bdcf7d7704133a928f14329b420944eff39",
   "schema_version": 1
 }
