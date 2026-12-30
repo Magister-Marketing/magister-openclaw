@@ -2244,6 +2244,62 @@
       "tool_name": "magister_query_metric"
     },
     {
+      "action": "get_posthog_event_counts",
+      "approval_policy": "none",
+      "async_status_adapter": "synchronous",
+      "description": "Count occurrences of 1 to 6 named events directly from PostHog, even without a tracker. Compares the preceding equal period by default. Repeats are not unique people.",
+      "idempotency_enforcement": "registry",
+      "idempotency_policy": "safe_retry",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "compare": {
+            "default": "previous",
+            "enum": ["previous", "none"],
+            "type": "string"
+          },
+          "daily": {
+            "default": false,
+            "description": "Include event counts aligned to the returned dates.",
+            "type": "boolean"
+          },
+          "events": {
+            "description": "Exact, distinct PostHog event names (case sensitive).",
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "type": "array"
+          },
+          "external_id": {
+            "description": "Numeric external_id from list_analytics_properties. Omit for one selected project.",
+            "pattern": "^[0-9]{1,20}$",
+            "type": "string"
+          },
+          "from_date": {
+            "description": "First project day, YYYY-MM-DD. Up to 90 days inclusive.",
+            "format": "date",
+            "type": "string"
+          },
+          "to_date": {
+            "description": "Last project day, YYYY-MM-DD. Use closed days for totals.",
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": ["events", "from_date", "to_date"],
+        "type": "object"
+      },
+      "retry_policy": "backoff",
+      "schema_delivery": "deferred",
+      "side_effect": "none",
+      "spend_limited": false,
+      "tool_name": "magister_get_posthog_event_counts"
+    },
+    {
       "action": "add_analytics_tile",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
@@ -9208,6 +9264,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "ec53c51bc8d3f03d09b5168b78b3aecccd5ab98fa217bb0c7f92a33863d17e68",
+  "registry_revision": "1fbc873798f20c05d21116f0fd75e98418b6007e685ae0acf0f3f9163c227b38",
   "schema_version": 1
 }

@@ -60,6 +60,7 @@
       "magister_get_analytics_view",
       "magister_describe_analytics_chart",
       "magister_query_metric",
+      "magister_get_posthog_event_counts",
       "magister_add_analytics_tile",
       "magister_update_analytics_tile",
       "magister_reset_analytics_tile",
