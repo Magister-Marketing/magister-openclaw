@@ -32,6 +32,7 @@
       "magister_schedule_workflow",
       "magister_unschedule_workflow",
       "magister_run_workflow",
+      "magister_add_plan_item_note",
       "magister_update_plan_item_status",
       "magister_create_plan_item",
       "magister_update_plan_item",
