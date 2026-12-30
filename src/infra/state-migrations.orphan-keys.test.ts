@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolveSession } from "../agents/command/session.js";
 import type { OpenClawConfig } from "../config/config.js";
+import { clearSessionStoreCacheForTest } from "../config/sessions/store.js";
 import { withTempDir } from "../test-helpers/temp-dir.js";
 import { migrateOrphanedSessionKeys } from "./state-migrations.js";
 
@@ -180,6 +182,32 @@ describe("migrateOrphanedSessionKeys", () => {
       expect(result.changes).toHaveLength(0);
       const store = readStore(storePath);
       expect(store["agent:main:main"]).toBeDefined();
+    });
+  });
+
+  it("leaves a chat whose key names no agent in its session, restart after restart", async () => {
+    await withStateFixture(async ({ stateDir }) => {
+      const cfg = {
+        session: { store: path.join(stateDir, "agents", "{agentId}", "sessions", "sessions.json") },
+        agents: { list: [{ id: "marketing", default: true }] },
+      } as OpenClawConfig;
+      const message = () => {
+        clearSessionStoreCacheForTest();
+        const session = resolveSession({ cfg, sessionKey: "workflow_run:r1" });
+        // As a run saves its entry: under the key it was asked with.
+        const saved = fs.existsSync(session.storePath) ? readStore(session.storePath) : {};
+        writeStore(session.storePath, {
+          ...saved,
+          "workflow_run:r1": { sessionId: session.sessionId, updatedAt: Date.now() },
+        });
+        return session.sessionId;
+      };
+
+      const first = message();
+      for (let restart = 0; restart < 2; restart += 1) {
+        await migrateFixtureState(stateDir, cfg);
+        expect(message()).toBe(first);
+      }
     });
   });
 });

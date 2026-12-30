@@ -1092,8 +1092,17 @@ function resolveExplicitDeletedLegacyMainStoreTarget(params: {
   });
   const agentMainKey = resolveAgentMainSessionKey({ cfg: params.cfg, agentId: legacyAgentId });
   const legacyAgentMainKey = `agent:${legacyAgentId}:main`;
+  const isMainKey = canonicalKey === agentMainKey || canonicalKey === legacyAgentMainKey;
   const lookupSeeds = Array.from(
-    new Set([params.key, canonicalKey, agentMainKey, legacyAgentMainKey]),
+    new Set([
+      params.key,
+      canonicalKey,
+      // The main session's aliases, only for the main session: for any other
+      // key they would find that one in its place. Another key's alias is the
+      // short form its chat requests are saved under (see
+      // buildGatewaySessionStoreScanTargets).
+      ...(isMainKey ? [agentMainKey, legacyAgentMainKey] : [parsed.rest]),
+    ]),
   );
   let best:
     | {
