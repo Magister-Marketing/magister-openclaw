@@ -124,6 +124,28 @@ describe("Magister action manifest contract", () => {
     expect(manifest.contracts.tools).toEqual(tools);
   });
 
+  it("accepts a measures continuation at the hosted tool boundary", () => {
+    const action = nativeActionContract.actions.find((row) => row.action === "list_measures")!;
+    const tool = {
+      name: action.tool_name,
+      description: action.description,
+      parameters: action.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    const check = (args: Record<string, unknown>) =>
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "next-page",
+        name: action.tool_name,
+        arguments: args,
+      });
+    const page = { limit: 20, cursor: "WyJ0YXNrIiwgIm9mZmVyIl0" };
+    expect(check(page)).toMatchObject(page);
+    expect(() => check({})).not.toThrow();
+    expect(() => check({ limit: 101 })).toThrow();
+    expect(() => check({ limit: 0 })).toThrow();
+    expect(() => check({ cursor: "x".repeat(601) })).toThrow();
+  });
+
   it("accepts both generations of signed fal receipts at the native tool boundary", () => {
     const action = nativeActionContract.actions.find((row) => row.action === "get_fal_generation")!;
     const tool = {
