@@ -328,6 +328,53 @@ describe("renderSkillsCatalogPrompt", () => {
     expect(out).toContain("resolve it against the directory containing that skill's SKILL.md");
   });
 
+  it("declares exact shared paths once and preserves explicit exceptions", () => {
+    const root = "/data/.openclaw/skills";
+    const regular = Array.from({ length: 12 }, (_, i) =>
+      makeSkill(`task-${i}`, 'Use "quotes", a newline\nand 🧪', `${root}/task-${i}/SKILL.md`),
+    );
+    const explicit = [
+      makeSkill("odd", "different directory", `${root}/another/SKILL.md`),
+      makeSkill("local", "user override", "/home/me/skills/local/SKILL.md"),
+      makeSkill("relative", "relative", "skills/relative/SKILL.md"),
+      makeSkill("a/b", "nested", `${root}/a/b/SKILL.md`),
+      makeSkill("..", "unsafe", `${root}/../SKILL.md`),
+    ];
+    const skills = [...regular, ...explicit];
+    const out = renderSkillsCatalogPrompt({ skills, maxChars: 80_000 });
+    expect(out).toBe(renderSkillsCatalogPrompt({ skills: skills.toReversed(), maxChars: 80_000 }));
+    expect(out).toContain(`For two-field rows the exact location is ${root}/<name>/SKILL.md`);
+    const rows = out
+      .split("\n")
+      .filter((line) => line.startsWith("["))
+      .map((line) => JSON.parse(line) as string[]);
+    expect(rows).toHaveLength(skills.length);
+    for (const skill of regular) {
+      expect(rows).toContainEqual([skill.name, skill.description]);
+    }
+    for (const skill of explicit) {
+      expect(rows).toContainEqual([skill.name, skill.description, skill.filePath]);
+    }
+  });
+
+  it("uses the saved space to keep full descriptions within the catalog budget", () => {
+    const skills = Array.from({ length: 30 }, (_, i) => makeSkill(`skill-${i}`, longDesc(200)));
+    const out = renderSkillsCatalogPrompt({ skills, maxChars: 7_100 });
+    expect(out.length).toBeLessThan(7_100);
+    expect(out.split(longDesc(200))).toHaveLength(31);
+    expect(out).not.toContain("descriptions are trimmed");
+  });
+
+  it("keeps unusual shared directories escaped inside JSON rows", () => {
+    const skills = Array.from({ length: 20 }, (_, i) =>
+      makeSkill(`item-${i}`, "test", `/a\nb/item-${i}/SKILL.md`),
+    );
+    const out = renderSkillsCatalogPrompt({ skills, maxChars: 80_000 });
+    expect(out).not.toContain("/a\nb");
+    expect(out).not.toContain("For two-field rows");
+    expect(out).toContain('"/a\\nb/item-0/SKILL.md"');
+  });
+
   it("renders full descriptions when the budget fits", () => {
     const skills = Array.from({ length: 5 }, (_, i) => makeSkill(`skill-${i}`, longDesc(200)));
     const out = renderSkillsCatalogPrompt({ skills, maxChars: 80_000 });
