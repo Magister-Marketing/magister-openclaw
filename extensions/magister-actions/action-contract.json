@@ -343,7 +343,7 @@
       "action": "get_marketing_plan",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "Read the live plan, goals and summary.suggested_follow_up. Given task IDs, pass plan_item_ids (1\u20135) for those tasks in order and their latest status events. Only human_approval=true records a person's approval. Start and Continue are requests. For instructions use full_items=true. Also filter by title_contains or status.",
+      "description": "Read the live plan, goals and summary.suggested_follow_up. Given task IDs, pass plan_item_ids (1\u20135) for those tasks in order with up to four recent status events. If has_older_status_events, earlier approvals may be missing. Only human_approval=true records a person's approval. Start and Continue are requests. For instructions use full_items=true. Also filter by title_contains or status.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
@@ -9378,6 +9378,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "7036a78dbf4dad4f11af864a94ead7c8f8fde95b32ffabfa56684d422d9eab0e",
+  "registry_revision": "6dfbd4942d899882bdcccdfebd6dd2386745338f1ec88080ea56029317324531",
   "schema_version": 1
 }
