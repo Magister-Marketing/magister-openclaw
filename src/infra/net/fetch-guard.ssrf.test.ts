@@ -1138,6 +1138,25 @@ describe("fetchWithSsrFGuard hardening", () => {
     await result.release();
   });
 
+  it("keeps the caller's init.signal beside a timeout", async () => {
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => okResponse());
+    const caller = new AbortController();
+
+    const result = await fetchWithSsrFGuard({
+      url: "https://public.example/resource",
+      fetchImpl,
+      lookupFn: createPublicLookup(),
+      init: { signal: caller.signal },
+      timeoutMs: 60_000,
+    });
+    const sent = fetchImpl.mock.calls[0]?.[1]?.signal;
+
+    expect(sent?.aborted).toBe(false);
+    caller.abort();
+    expect(sent?.aborted).toBe(true);
+    await result.release();
+  });
+
   it("inherits the configured global stream timeout for guarded direct dispatchers", async () => {
     const { getGlobalDispatcher, setGlobalDispatcher } = await import("undici");
     const previousDispatcher = getGlobalDispatcher();

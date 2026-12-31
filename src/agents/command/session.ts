@@ -301,7 +301,14 @@ export function resolveSession(opts: {
   });
   const now = Date.now();
 
-  const sessionEntry = sessionKey ? sessionStore[sessionKey] : undefined;
+  // A Magister chat's key can name no agent (`workflow_run:<id>`). Its entry is
+  // saved under that key, and renamed to the full one when the machine starts
+  // (migrateOrphanedSessionKeys): without the second look, the chat would
+  // forget everything at each restart.
+  const sessionEntry = sessionKey
+    ? (sessionStore[sessionKey] ??
+      sessionStore[`agent:${resolveAgentIdFromSessionKey(sessionKey)}:${sessionKey.toLowerCase()}`])
+    : undefined;
 
   const resetType = resolveSessionResetType({ sessionKey });
   const channelReset = resolveChannelResetConfig({

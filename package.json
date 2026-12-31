@@ -1846,7 +1846,8 @@
     },
     "patchedDependencies": {
       "@agentclientprotocol/claude-agent-acp@0.32.0": "patches/@agentclientprotocol__claude-agent-acp@0.32.0.patch",
-      "@mariozechner/pi-coding-agent@0.73.0": "patches/@mariozechner__pi-coding-agent@0.73.0.patch"
+      "@mariozechner/pi-coding-agent@0.73.0": "patches/@mariozechner__pi-coding-agent@0.73.0.patch",
+      "@mariozechner/pi-agent-core@0.73.0": "patches/@mariozechner__pi-agent-core@0.73.0.patch"
     }
   }
 }

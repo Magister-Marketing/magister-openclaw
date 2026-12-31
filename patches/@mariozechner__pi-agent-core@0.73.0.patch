@@ -1,0 +1,28 @@
+diff --git a/dist/agent-loop.js b/dist/agent-loop.js
+index cd31106ed82b0170e3557185d64d7c0cca91570b..4140189310ab0f4b0940f6b3656dbe316542a7c0 100644
+--- a/dist/agent-loop.js
++++ b/dist/agent-loop.js
+@@ -327,7 +327,23 @@ function prepareToolCallArguments(tool, toolCall) {
+         arguments: preparedArguments,
+     };
+ }
++// Magister fork: a reply that ends on its output limit leaves its last tool call
++// incomplete. Checked before the arguments are: a call that still parses would
++// run (half a file saved as whole), and one that does not would only tell the
++// model a field is missing, which it answers by sending the same call again.
++const CUT_OFF_TOOL_CALL_REASON = "Your reply reached its output limit partway through this call, so its arguments are incomplete and it did not run. " +
++    "The same call would be cut off again. Send it in smaller parts: for a long file, write the first part, then add the rest with separate calls.";
++function isCutOffToolCall(assistantMessage, toolCall) {
++    return assistantMessage.stopReason === "length" && assistantMessage.content.at(-1) === toolCall;
++}
+ async function prepareToolCall(currentContext, assistantMessage, toolCall, config, signal) {
++    if (isCutOffToolCall(assistantMessage, toolCall)) {
++        return {
++            kind: "immediate",
++            result: createErrorToolResult(CUT_OFF_TOOL_CALL_REASON),
++            isError: true,
++        };
++    }
+     const tool = currentContext.tools?.find((t) => t.name === toolCall.name);
+     if (!tool) {
+         return {

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { resetConfigRuntimeState, setRuntimeConfigSnapshot } from "../config/config.js";
 import type { OpenClawConfig } from "../config/config.js";
 import type { SessionEntry } from "../config/sessions.js";
+import { clearSessionStoreCacheForTest } from "../config/sessions/store.js";
 import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../plugins/runtime.js";
 import { withStateDirEnv } from "../test-helpers/state-dir-env.js";
@@ -804,6 +805,50 @@ describe("gateway session utils", () => {
         expect(loaded.canonicalKey).toBe("agent:main:work");
         expect(loaded.storePath).toBe(resolveSyncRealpath(deletedStorePath));
         expect(loaded.entry?.sessionId).toBe("sess-deleted-main");
+      });
+    } finally {
+      resetConfigRuntimeState();
+    }
+  });
+
+  test("a chat saved under a key with no agent is found by its full name, never as the main session", async () => {
+    resetConfigRuntimeState();
+    try {
+      await withStateDirEnv("session-utils-load-short-key-", async ({ stateDir }) => {
+        const sessionsDir = path.join(stateDir, "agents", "main", "sessions");
+        fs.mkdirSync(sessionsDir, { recursive: true });
+        const cfg = { agents: { list: [{ id: "marketing", default: true }] } } as OpenClawConfig;
+        setRuntimeConfigSnapshot(cfg, cfg);
+        const found = (entries: Record<string, { sessionId: string; updatedAt: number }>) => {
+          fs.writeFileSync(
+            path.join(sessionsDir, "sessions.json"),
+            JSON.stringify(entries),
+            "utf8",
+          );
+          clearSessionStoreCacheForTest();
+          return loadSessionEntry("agent:main:workflow_run:r1").entry?.sessionId;
+        };
+        const main = { "agent:main:main": { sessionId: "sess-main", updatedAt: 30 } };
+        const short = { "workflow_run:r1": { sessionId: "sess-short", updatedAt: 20 } };
+        const full = { "agent:main:workflow_run:r1": { sessionId: "sess-full", updatedAt: 10 } };
+
+        expect(found({ ...main, ...short })).toBe("sess-short");
+        expect(found({ ...main, ...full })).toBe("sess-full");
+        expect(found(main)).toBeUndefined();
+        // Both: the chat went on under the short key after a restart renamed the other.
+        expect(found({ ...main, ...full, ...short })).toBe("sess-short");
+
+        const store = { ...main, ...full, ...short } as Record<string, SessionEntry>;
+        const kept = migrateAndPruneGatewaySessionStoreKey({
+          cfg,
+          key: "agent:main:workflow_run:r1",
+          store,
+        });
+        expect(kept.entry?.sessionId).toBe("sess-short");
+        expect(Object.keys(store).toSorted()).toEqual([
+          "agent:main:main",
+          "agent:main:workflow_run:r1",
+        ]);
       });
     } finally {
       resetConfigRuntimeState();
