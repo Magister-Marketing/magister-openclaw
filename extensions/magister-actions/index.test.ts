@@ -146,6 +146,31 @@ describe("Magister action manifest contract", () => {
     expect(() => check({ cursor: "x".repeat(601) })).toThrow();
   });
 
+  it("accepts one to five exact plan task IDs at the hosted tool boundary", () => {
+    const action = nativeActionContract.actions.find((row) => row.action === "get_marketing_plan")!;
+    const tool = {
+      name: action.tool_name,
+      description: action.description,
+      parameters: action.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    const check = (args: Record<string, unknown>) =>
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "plan-lookup",
+        name: action.tool_name,
+        arguments: args,
+      });
+    const ids = Array.from({ length: 6 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+    for (const count of [1, 5]) {
+      const args = { plan_item_ids: ids.slice(0, count), full_items: true };
+      expect(check(args)).toMatchObject(args);
+    }
+    expect(() => check({})).not.toThrow();
+    for (const invalid of [[], ["not-a-task"], ids]) {
+      expect(() => check({ plan_item_ids: invalid })).toThrow();
+    }
+  });
+
   it("accepts both generations of signed fal receipts at the native tool boundary", () => {
     const action = nativeActionContract.actions.find((row) => row.action === "get_fal_generation")!;
     const tool = {
