@@ -3098,12 +3098,23 @@
       "action": "list_measures",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "List everything the project measures as the Impact view shows it: goals, and every task, published piece, experiment and monitor with its status (running, measuring, finished, unmeasured, waiting), metric, window and result.",
+      "description": "Read Impact goals, tasks, pieces, workflows, experiments, monitors and events with status, metric, dates and results. Channels on page one. Pass next_cursor as cursor until null to read all measures. Check unread and delivery before reporting totals.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "cursor": {
+            "maxLength": 600,
+            "type": "string"
+          },
+          "limit": {
+            "default": 25,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "retry_policy": "backoff",
@@ -9356,6 +9367,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "0d9516dc4bd2a64ef10a96a82f62530851e5cfdff14b396970d393b455ccd248",
+  "registry_revision": "36fdac2d1f254530d4a314f6c7756a21f7cc353ee17771b0266ad81673062855",
   "schema_version": 1
 }
