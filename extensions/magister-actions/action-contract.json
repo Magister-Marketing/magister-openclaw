@@ -4120,12 +4120,18 @@
       "action": "list_ai_visibility_sets",
       "approval_policy": "none",
       "async_status_adapter": "synchronous",
-      "description": "List this project's tracked AI-visibility prompt sets.",
+      "description": "List prompt sets or use view=comparison for matched changes in mentions and citations by set, with branded and unbranded totals.",
       "idempotency_enforcement": "registry",
       "idempotency_policy": "safe_retry",
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "view": {
+            "default": "list",
+            "enum": ["list", "comparison"],
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "retry_policy": "backoff",
@@ -9367,6 +9373,6 @@
       "tool_name": "magister_promote_artifact"
     }
   ],
-  "registry_revision": "36fdac2d1f254530d4a314f6c7756a21f7cc353ee17771b0266ad81673062855",
+  "registry_revision": "c41573770fb4b24a5490e6ee2226413f078a6a367d7b3838dce3d59545c6b8dd",
   "schema_version": 1
 }
