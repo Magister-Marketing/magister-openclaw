@@ -124,6 +124,28 @@ describe("Magister action manifest contract", () => {
     expect(manifest.contracts.tools).toEqual(tools);
   });
 
+  it("accepts saved comparisons on the visibility list and keeps the default call", () => {
+    const action = nativeActionContract.actions.find(
+      (row) => row.action === "list_ai_visibility_sets",
+    )!;
+    const tool = {
+      name: action.tool_name,
+      description: action.description,
+      parameters: action.input_schema,
+    } as unknown as Parameters<typeof validateToolArguments>[0];
+    const check = (args: Record<string, unknown>) =>
+      validateToolArguments(tool, {
+        type: "toolCall",
+        id: "compare-visibility",
+        name: action.tool_name,
+        arguments: args,
+      });
+    expect(() => check({})).not.toThrow();
+    expect(check({ view: "list" })).toMatchObject({ view: "list" });
+    expect(check({ view: "comparison" })).toMatchObject({ view: "comparison" });
+    expect(() => check({ view: "launch" })).toThrow();
+  });
+
   it("accepts a measures continuation at the hosted tool boundary", () => {
     const action = nativeActionContract.actions.find((row) => row.action === "list_measures")!;
     const tool = {
